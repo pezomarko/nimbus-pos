@@ -1,0 +1,77 @@
+use axum::http::StatusCode;
+use axum::response::{Html, IntoResponse, Redirect, Response};
+
+#[derive(Debug, thiserror::Error)]
+pub enum AppError {
+    #[error("not found")]
+    NotFound,
+    #[error("unauthorized")]
+    Unauthorized,
+    #[error("forbidden")]
+    Forbidden,
+    #[error("{0}")]
+    Bad(String),
+    #[error(transparent)]
+    Db(#[from] sqlx::Error),
+    #[error("fiscalization: {0}")]
+    Fiscal(String),
+    #[error(transparent)]
+    Other(#[from] anyhow_like::Error),
+}
+
+/// Minimal stand-in so `?` works on miscellaneous error types.
+pub mod anyhow_like {
+    #[derive(Debug)]
+    pub struct Error(pub String);
+    impl std::fmt::Display for Error {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(&self.0)
+        }
+    }
+    impl std::error::Error for Error {}
+    impl From<openssl::error::ErrorStack> for Error {
+        fn from(e: openssl::error::ErrorStack) -> Self {
+            Error(e.to_string())
+        }
+    }
+    impl From<reqwest::Error> for Error {
+        fn from(e: reqwest::Error) -> Self {
+            Error(e.to_string())
+        }
+    }
+    impl From<askama::Error> for Error {
+        fn from(e: askama::Error) -> Self {
+            Error(e.to_string())
+        }
+    }
+}
+
+pub type AppResult<T> = Result<T, AppError>;
+
+impl IntoResponse for AppError {
+    fn into_response(self) -> Response {
+        match &self {
+            AppError::Unauthorized => Redirect::to("/login").into_response(),
+            AppError::Forbidden => {
+                (StatusCode::FORBIDDEN, Html("<h1>403</h1><p>Nemate ovlasti za ovu radnju.</p>"))
+                    .into_response()
+            }
+            AppError::NotFound => {
+                (StatusCode::NOT_FOUND, Html("<h1>404</h1><p>Nije pronađeno.</p>")).into_response()
+            }
+            AppError::Bad(msg) => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Html(format!("<div class=\"alert err\">{}</div>", askama::filters::escape(askama::Html, msg).map(|v| v.to_string()).unwrap_or_default())),
+            )
+                .into_response(),
+            other => {
+                tracing::error!(error = %other, "internal error");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Html("<div class=\"alert err\">Greška na poslužitelju. Pokušajte ponovno.</div>"),
+                )
+                    .into_response()
+            }
+        }
+    }
+}

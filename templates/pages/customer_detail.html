@@ -1,0 +1,63 @@
+{% extends "shell.html" %}
+{% block title %}{{ name }} — Nimbus POS{% endblock %}
+{% block content %}
+<h1>{{ name }} {% if is_company %}<span class="badge info">pravna osoba</span>{% endif %}</h1>
+<div class="grid cols-2">
+  <div class="card">
+    <h2>Podaci</h2>
+    <form method="post" action="/customers/{{ id }}">
+      <div class="form-row">
+        <label class="field"><span>Ime / naziv</span><input name="name" value="{{ name }}" required></label>
+        <label class="field"><span>OIB</span><input name="oib" value="{{ oib }}" maxlength="11"></label>
+      </div>
+      <div class="form-row">
+        <label class="field"><span>E-mail</span><input name="email" value="{{ email }}"></label>
+        <label class="field"><span>Telefon</span><input name="phone" value="{{ phone }}"></label>
+      </div>
+      <div class="form-row">
+        <label class="field"><span>Adresa</span><input name="address" value="{{ address }}"></label>
+      </div>
+      <div class="form-row">
+        <label class="field"><span>Loyalty kartica</span><input name="loyalty_card_uid" value="{{ card }}"></label>
+        <label class="field"><span>Rođendan</span><input type="date" name="birthday" value="{{ birthday }}"></label>
+      </div>
+      <div class="form-row">
+        <label style="display:flex;gap:.4rem;align-items:center"><input style="width:auto" type="checkbox" name="is_company" value="true" {% if is_company %}checked{% endif %}> pravna osoba</label>
+        <label style="display:flex;gap:.4rem;align-items:center"><input style="width:auto" type="checkbox" name="gdpr_consent" value="true" {% if !gdpr.is_empty() %}checked{% endif %}> GDPR privola {% if !gdpr.is_empty() %}({{ gdpr }}){% endif %}</label>
+      </div>
+      <button class="btn" type="submit">Spremi</button>
+    </form>
+    <h2 style="margin-top:1.2rem">Popusti</h2>
+    <table class="data">
+      <thead><tr><th>Opis</th><th class="num">%</th><th>Status</th><th></th></tr></thead>
+      <tbody>
+        {% for d in discounts %}
+        <tr><td>{{ d.0 }}</td><td class="num">{{ d.1 }}</td><td>{{ d.2 }}</td><td class="muted">{{ d.3 }}</td></tr>
+        {% endfor %}
+        {% if discounts.is_empty() %}<tr><td colspan="4" class="muted">Nema popusta.</td></tr>{% endif %}
+      </tbody>
+    </table>
+    {% if s.role.can_manage_catalog() %}
+    <form method="post" action="/customers/{{ id }}/discounts" class="form-row" style="margin-top:.7rem">
+      <label class="field"><span>Opis</span><input name="description" required placeholder="npr. Promocija"></label>
+      <label class="field" style="max-width:90px"><span>%</span><input name="percent" required inputmode="decimal"></label>
+      <label class="field" style="max-width:150px"><span>Vrijedi do</span><input type="date" name="expires"></label>
+      <label style="display:flex;gap:.3rem;align-items:center"><input style="width:auto" type="checkbox" name="permanent" value="true"> trajni</label>
+      <button class="btn sm" style="align-self:end" type="submit">Dodaj</button>
+    </form>
+    {% endif %}
+  </div>
+  <div class="card">
+    <h2>Kupnje <span class="muted">(ukupno {{ total_spent }} €)</span></h2>
+    <table class="data">
+      <thead><tr><th>Račun</th><th>Datum</th><th class="num">Iznos</th></tr></thead>
+      <tbody>
+        {% for p in purchases %}
+        <tr><td><a href="/invoices/{{ p.0 }}">{{ p.1 }}</a></td><td>{{ p.2 }}</td><td class="num">{{ p.3 }} €</td></tr>
+        {% endfor %}
+        {% if purchases.is_empty() %}<tr><td colspan="3" class="muted">Nema kupnji.</td></tr>{% endif %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

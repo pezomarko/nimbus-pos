@@ -1,0 +1,85 @@
+<form id="cart-form" hx-post="/pos/cart" hx-target="#cart-panel" hx-trigger="change from:.cart-recalc">
+  <input type="hidden" name="cart" value="{{ cart_json }}">
+  <input type="hidden" name="op" value="recalc">
+  {% if let Some(cid) = customer_id %}
+  <input type="hidden" name="customer_id" value="{{ cid }}">
+  {% endif %}
+
+  <h2>Račun</h2>
+
+  {% if let Some(cname) = customer_name %}
+  <p>
+    <span class="badge info">👤 {{ cname }}</span>
+    <button class="btn secondary sm" type="button"
+            hx-post="/pos/cart" hx-vals='{"op":"recalc","customer_id":""}'
+            hx-include="closest form" hx-params="not customer_id"
+            hx-target="#cart-panel">×</button>
+  </p>
+  {% for opt in loyalty %}
+  <label style="display:flex;gap:.4rem;align-items:center;font-size:.85rem">
+    <input class="cart-recalc" style="width:auto" type="checkbox" name="loyalty" value="{{ opt.id }}"
+           {% if opt.checked %}checked{% endif %}>
+    {{ opt.label }}
+  </label>
+  {% endfor %}
+  {% else %}
+  <div>
+    <input type="search" name="customer_q" placeholder="Kupac / loyalty kartica…"
+           hx-post="/pos/customer" hx-trigger="input changed delay:300ms" hx-target="#customer-results"
+           autocomplete="off">
+    <div id="customer-results"></div>
+  </div>
+  {% endif %}
+
+  <div class="lines">
+    {% for l in lines %}
+    <div class="cart-line">
+      <span class="n">{{ l.name }}</span>
+      <span class="qty">
+        <button type="button" hx-post="/pos/cart" hx-vals='{"op":"dec","product_id":{{ l.product_id }}}' hx-include="closest form" hx-target="#cart-panel">−</button>
+        {{ l.qty }}
+        <button type="button" hx-post="/pos/cart" hx-vals='{"op":"inc","product_id":{{ l.product_id }}}' hx-include="closest form" hx-target="#cart-panel">+</button>
+      </span>
+      <span class="amt">{{ l.amount }}</span>
+    </div>
+    {% endfor %}
+    {% if empty %}<p class="muted">Odaberite proizvode…</p>{% endif %}
+  </div>
+
+  <div class="form-row" style="margin-top:.6rem">
+    <label class="field"><span>Popust %</span>
+      <input class="cart-recalc" name="disc_pct" value="{{ disc_pct }}" inputmode="decimal" placeholder="0">
+    </label>
+    <label class="field"><span>Popust €</span>
+      <input class="cart-recalc" name="disc_amt" value="{{ disc_amt }}" inputmode="decimal" placeholder="0,00">
+    </label>
+  </div>
+
+  {% for d in discount_desc %}
+  <div class="muted">− {{ d }}</div>
+  {% endfor %}
+
+  <div class="pos-total">
+    <span>Ukupno</span>
+    <span class="sum">{{ total }} €</span>
+  </div>
+
+  <div class="pay-buttons">
+    <button class="btn success lg" type="button" {% if empty %}disabled{% endif %}
+            hx-post="/pos/checkout" hx-vals='{"payment":"cash"}' hx-include="closest form"
+            hx-target="#cart-panel" hx-disabled-elt="this">💶 Gotovina</button>
+    <button class="btn lg" type="button" {% if empty %}disabled{% endif %}
+            hx-post="/pos/checkout" hx-vals='{"payment":"card"}' hx-include="closest form"
+            hx-target="#cart-panel" hx-disabled-elt="this">💳 Kartica</button>
+  </div>
+  {% if !empty %}
+  <div style="margin-top:.6rem;display:flex;gap:.5rem;justify-content:space-between">
+    <button class="btn secondary sm" type="button"
+            hx-post="/pos/checkout" hx-vals='{"payment":"transfer"}' hx-include="closest form"
+            hx-target="#cart-panel">Transakcijski</button>
+    <button class="btn danger sm" type="button"
+            hx-post="/pos/cart" hx-vals='{"op":"clear"}' hx-include="closest form"
+            hx-target="#cart-panel">Očisti</button>
+  </div>
+  {% endif %}
+</form>

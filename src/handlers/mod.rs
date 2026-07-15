@@ -1,0 +1,39 @@
+pub mod admin;
+pub mod auth;
+pub mod customers;
+pub mod dashboard;
+pub mod invoices;
+pub mod orders;
+pub mod pos;
+pub mod pricelists;
+pub mod products;
+pub mod register;
+pub mod reports;
+
+use axum::response::Html;
+
+use crate::error::{AppError, AppResult};
+
+/// Render an Askama template into an HTML response.
+pub fn html<T: askama::Template>(t: T) -> AppResult<Html<String>> {
+    Ok(Html(t.render().map_err(|e| AppError::Bad(e.to_string()))?))
+}
+
+/// Standard HX-Trigger toast header value.
+pub fn toast(msg: &str) -> [(axum::http::HeaderName, String); 1] {
+    let payload = serde_json::json!({ "toast": msg }).to_string();
+    [(axum::http::HeaderName::from_static("hx-trigger"), payload)]
+}
+
+/// HTML selects and empty inputs submit "" — treat that as None for numeric options.
+pub fn empty_as_none<'de, D>(de: D) -> Result<Option<i64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::Deserialize;
+    let opt = Option::<String>::deserialize(de)?;
+    match opt.as_deref().map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(v) => v.parse().map(Some).map_err(serde::de::Error::custom),
+    }
+}

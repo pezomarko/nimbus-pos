@@ -1,0 +1,59 @@
+{% extends "shell.html" %}
+{% block title %}Blagajna — Nimbus POS{% endblock %}
+{% block content %}
+<h1>Blagajna — {{ s.office_name }}</h1>
+<div class="grid cols-2">
+  <div>
+    <div class="card stat">
+      <div class="label">Gotovina u blagajni</div>
+      <div class="value">{{ cash }} €</div>
+    </div>
+    <div class="card">
+      <h2>Današnji promet</h2>
+      <table class="data">
+        <thead><tr><th>Plaćanje</th><th class="num">Računa</th><th class="num">Iznos</th></tr></thead>
+        <tbody>
+          {% for r in today_by_payment %}
+          <tr><td>{{ r.0 }}</td><td class="num">{{ r.2 }}</td><td class="num">{{ r.1 }} €</td></tr>
+          {% endfor %}
+          <tr><td><strong>Ukupno</strong></td><td></td><td class="num"><strong>{{ today_total }} €</strong></td></tr>
+        </tbody>
+      </table>
+    </div>
+    {% if can_payout %}
+    <div class="card">
+      <h2>Knjiženje</h2>
+      <form method="post" action="/register/movement">
+        <div class="form-row">
+          <label class="field"><span>Vrsta</span>
+            <select name="kind">
+              <option value="opening_float">Polog (početno stanje)</option>
+              <option value="cash_in">Uplata u blagajnu</option>
+              <option value="cash_out">Isplata iz blagajne</option>
+              <option value="payout">Predaja utrška (pražnjenje)</option>
+            </select>
+          </label>
+          <label class="field"><span>Iznos €</span><input name="amount" inputmode="decimal" required placeholder="0,00"></label>
+        </div>
+        <label class="field"><span>Napomena</span><input name="note" placeholder="npr. dnevni polog"></label>
+        <button class="btn" type="submit">Proknjiži</button>
+      </form>
+    </div>
+    {% endif %}
+  </div>
+  <div class="card">
+    <h2>Zadnja knjiženja</h2>
+    <div class="table-wrap">
+      <table class="data">
+        <thead><tr><th>Kada</th><th>Vrsta</th><th class="num">Iznos</th><th>Napomena</th><th>Tko</th></tr></thead>
+        <tbody>
+          {% for m in movements %}
+          <tr><td>{{ m.0 }}</td><td>{{ m.1 }}</td><td class="num">{{ m.2 }} €</td><td>{{ m.3 }}</td><td>{{ m.4 }}</td></tr>
+          {% endfor %}
+          {% if movements.is_empty() %}<tr><td colspan="5" class="muted">Nema knjiženja.</td></tr>{% endif %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Prijava — Nimbus POS{% endblock %}
+{% block body %}
+<div class="login-wrap">
+  <div class="card login-card">
+    <div class="brand">☁️ Nimbus POS</div>
+    {% if let Some(err) = error %}
+    <div class="alert err">{{ err }}</div>
+    {% endif %}
+    <form method="post" action="/login">
+      <label class="field"><span>Korisničko ime</span>
+        <input name="username" autocomplete="username" autofocus required>
+      </label>
+      <label class="field"><span>Lozinka</span>
+        <input type="password" name="password" autocomplete="current-password" required>
+      </label>
+      <button class="btn lg" style="width:100%" type="submit">Prijava</button>
+    </form>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,38 @@
+{% extends "shell.html" %}
+{% block title %}Računi — Nimbus POS{% endblock %}
+{% block content %}
+<h1>Računi</h1>
+<form class="toolbar" method="get" action="/invoices">
+  <label class="field" style="margin:0"><span>Od</span><input type="date" name="from" value="{{ from }}"></label>
+  <label class="field" style="margin:0"><span>Do</span><input type="date" name="to" value="{{ to }}"></label>
+  {% if s.role.can_view_reports() %}
+  <label class="field" style="margin:0;align-self:end"><span>&nbsp;</span>
+    <label style="display:flex;gap:.35rem;align-items:center"><input style="width:auto" type="checkbox" name="all_offices" value="true" {% if all_offices %}checked{% endif %}> sve poslovnice</label>
+  </label>
+  {% endif %}
+  <button class="btn secondary" style="align-self:end" type="submit">Prikaži</button>
+</form>
+<div class="card table-wrap">
+  <table class="data">
+    <thead><tr><th>Broj</th><th>Vrijeme</th><th>Kupac</th><th>Plaćanje</th><th class="num">Iznos</th><th>Fiskal</th></tr></thead>
+    <tbody>
+      {% for r in rows %}
+      <tr>
+        <td><a href="/invoices/{{ r.id }}">{{ r.display_number }}</a></td>
+        <td>{{ r.issued }}</td>
+        <td>{{ r.customer }}</td>
+        <td>{{ r.payment }}</td>
+        <td class="num">{{ r.total }} €</td>
+        <td>
+          {% if r.fiscal == "ok" %}<span class="badge ok">JIR</span>
+          {% else if r.fiscal == "pending" %}<span class="badge warn">čeka</span>
+          {% else if r.fiscal == "storno" %}<span class="badge err">storno</span>
+          {% else %}<span class="badge info">—</span>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+      {% if rows.is_empty() %}<tr><td colspan="6" class="muted">Nema računa u odabranom razdoblju.</td></tr>{% endif %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

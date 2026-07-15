@@ -1,0 +1,16 @@
+<div style="text-align:center;padding:.5rem 0">
+  <h2>✅ Račun {{ display_number }}</h2>
+  <p class="sum" style="font-size:1.6rem;font-weight:800">{{ total }} €</p>
+  {% if jir_state == "ok" %}
+  <span class="badge ok">Fiskalizirano (JIR dodijeljen)</span>
+  {% else if jir_state == "pending" %}
+  <span class="badge warn">Fiskalizacija u tijeku — ponovit će se automatski</span>
+  {% else %}
+  <span class="badge info">Fiskalizacija isključena</span>
+  {% endif %}
+  <div class="toolbar" style="justify-content:center;margin-top:1rem">
+    <button class="btn secondary" type="button" onclick="window.print()">🖨️ Ispis</button>
+    <button class="btn" type="button" hx-post="/pos/cart" hx-vals='{"op":"clear","cart":"[]"}' hx-target="#cart-panel">➕ Novi račun</button>
+  </div>
+</div>
+{{ receipt_html|safe }}

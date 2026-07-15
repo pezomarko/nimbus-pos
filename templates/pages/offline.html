@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Offline — Nimbus POS{% endblock %}
+{% block body %}
+<div class="login-wrap">
+  <div class="card login-card" style="text-align:center">
+    <div class="brand">☁️ Nimbus POS</div>
+    <p><strong>Nema veze s poslužiteljem.</strong></p>
+    <p class="muted">Izdavanje računa nije moguće bez veze. Provjerite mrežu pa pokušajte ponovno.</p>
+    <button class="btn" onclick="location.href='/pos'">Pokušaj ponovno</button>
+  </div>
+</div>
+{% endblock %}

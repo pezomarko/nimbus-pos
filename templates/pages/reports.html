@@ -1,0 +1,55 @@
+{% extends "shell.html" %}
+{% block title %}Izvještaji — Nimbus POS{% endblock %}
+{% block content %}
+<h1>Izvještaji — {{ s.company_name }}</h1>
+<form class="toolbar" method="get" action="/reports">
+  <label class="field" style="margin:0"><span>Od</span><input type="date" name="from" value="{{ from }}"></label>
+  <label class="field" style="margin:0"><span>Do</span><input type="date" name="to" value="{{ to }}"></label>
+  <button class="btn secondary" style="align-self:end" type="submit">Prikaži</button>
+  <div class="grow"></div>
+  <div class="card stat" style="margin:0">
+    <div class="label">Ukupno u razdoblju</div>
+    <div class="value">{{ grand_total }} €</div>
+    <div class="sub">{{ grand_count }} računa</div>
+  </div>
+</form>
+<div class="grid cols-2">
+  <div class="card">
+    <h2>Po danima</h2>
+    <div class="table-wrap" style="max-height:340px;overflow-y:auto">
+      <table class="data">
+        <thead><tr><th>Dan</th><th class="num">Računa</th><th class="num">Iznos</th></tr></thead>
+        <tbody>{% for r in by_day %}<tr><td>{{ r.0 }}</td><td class="num">{{ r.2 }}</td><td class="num">{{ r.1 }} €</td></tr>{% endfor %}</tbody>
+      </table>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Po mjesecima</h2>
+    <table class="data">
+      <thead><tr><th>Mjesec</th><th class="num">Računa</th><th class="num">Iznos</th></tr></thead>
+      <tbody>{% for r in by_month %}<tr><td>{{ r.0 }}</td><td class="num">{{ r.2 }}</td><td class="num">{{ r.1 }} €</td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
+  <div class="card">
+    <h2>Po poslovnicama</h2>
+    <table class="data">
+      <thead><tr><th>Poslovnica</th><th class="num">Računa</th><th class="num">Iznos</th></tr></thead>
+      <tbody>{% for r in by_office %}<tr><td>{{ r.0 }}</td><td class="num">{{ r.2 }}</td><td class="num">{{ r.1 }} €</td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
+  <div class="card">
+    <h2>Po načinu plaćanja</h2>
+    <table class="data">
+      <thead><tr><th>Plaćanje</th><th class="num">Računa</th><th class="num">Iznos</th></tr></thead>
+      <tbody>{% for r in by_payment %}<tr><td>{{ r.0 }}</td><td class="num">{{ r.2 }}</td><td class="num">{{ r.1 }} €</td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
+  <div class="card">
+    <h2>Po djelatnicima</h2>
+    <table class="data">
+      <thead><tr><th>Djelatnik</th><th class="num">Računa</th><th class="num">Iznos</th></tr></thead>
+      <tbody>{% for r in by_user %}<tr><td>{{ r.0 }}</td><td class="num">{{ r.2 }}</td><td class="num">{{ r.1 }} €</td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

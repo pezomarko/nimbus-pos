@@ -1,0 +1,21 @@
+{% extends "shell.html" %}
+{% block title %}Kasa — Nimbus POS{% endblock %}
+{% block content %}
+<div class="pos-layout">
+  <section>
+    <div class="toolbar">
+      <input type="search" name="q" placeholder="Traži proizvod ili skeniraj barkod…"
+             hx-get="/pos/grid" hx-trigger="input changed delay:250ms, search" hx-target="#pos-grid"
+             autocomplete="off" style="max-width:420px">
+    </div>
+    <div id="pos-grid">
+      {% include "partials/pos_grid.html" %}
+    </div>
+  </section>
+  <aside class="pos-cart">
+    <div class="card" id="cart-panel">
+      {{ cart_html|safe }}
+    </div>
+  </aside>
+</div>
+{% endblock %}

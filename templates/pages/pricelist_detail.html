@@ -1,0 +1,27 @@
+{% extends "shell.html" %}
+{% block title %}Cjenik {{ name }} — Nimbus POS{% endblock %}
+{% block content %}
+<h1>Cjenik: {{ name }}</h1>
+<p class="muted">Prazna cijena = koristi se osnovna cijena proizvoda. Cijena se sprema automatski.</p>
+<div class="card table-wrap">
+  <table class="data">
+    <thead><tr><th>Proizvod</th><th class="num">Osnovna</th><th style="width:180px">Cijena u cjeniku €</th><th></th></tr></thead>
+    <tbody>
+      {% for r in rows %}
+      <tr>
+        <td>{{ r.1 }}</td>
+        <td class="num">{{ r.2 }} €</td>
+        <td>
+          <form>
+            <input name="price" value="{{ r.3 }}" inputmode="decimal" placeholder="—"
+                   hx-post="/pricelists/{{ id }}" hx-vals='{"product_id":{{ r.0 }}}'
+                   hx-trigger="change" hx-target="next .plstate" hx-include="this">
+          </form>
+        </td>
+        <td class="plstate">{% if r.3.is_empty() %}<span class="badge info">osnovna</span>{% else %}<span class="badge ok">{{ r.3 }} €</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

@@ -1,0 +1,126 @@
+use argon2::password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
+use argon2::Argon2;
+use axum::extract::FromRequestParts;
+use axum::http::request::Parts;
+use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
+use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
+use serde::{Deserialize, Serialize};
+
+use crate::error::AppError;
+use crate::AppState;
+
+pub const COOKIE: &str = "nimbus_auth";
+const TOKEN_HOURS: i64 = 13; // covers a full shift; stateless, so no server-side session
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, sqlx::Type)]
+#[sqlx(type_name = "user_role", rename_all = "lowercase")]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Admin,      // cross-company superuser
+    Owner,      // company owner: everything within the company
+    Manager,    // office management, pricing, ordering
+    Cashier,    // POS + own register state
+    Accountant, // read-only reports
+}
+
+impl Role {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Role::Admin => "Administrator",
+            Role::Owner => "Vlasnik",
+            Role::Manager => "Voditelj",
+            Role::Cashier => "Blagajnik",
+            Role::Accountant => "Računovođa",
+        }
+    }
+    pub fn can_manage_catalog(&self) -> bool {
+        matches!(self, Role::Admin | Role::Owner | Role::Manager)
+    }
+    pub fn can_view_reports(&self) -> bool {
+        matches!(self, Role::Admin | Role::Owner | Role::Manager | Role::Accountant)
+    }
+    pub fn can_admin_company(&self) -> bool {
+        matches!(self, Role::Admin | Role::Owner)
+    }
+    pub fn can_sell(&self) -> bool {
+        matches!(self, Role::Admin | Role::Owner | Role::Manager | Role::Cashier)
+    }
+}
+
+/// The authenticated session — everything needed per-request without a DB hit.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Session {
+    pub sub: i64,        // user id
+    pub name: String,
+    pub role: Role,
+    pub company_id: i64,
+    pub company_name: String,
+    pub office_id: i64,
+    pub office_name: String,
+    pub register_id: i64,
+    pub oib: Option<String>, // operator OIB for fiscalization
+    pub exp: i64,
+}
+
+impl Session {
+    pub fn require(&self, ok: bool) -> Result<(), AppError> {
+        if ok { Ok(()) } else { Err(AppError::Forbidden) }
+    }
+}
+
+impl FromRequestParts<AppState> for Session {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+        let jar = CookieJar::from_headers(&parts.headers);
+        let token = jar.get(COOKIE).map(|c| c.value().to_string()).ok_or(AppError::Unauthorized)?;
+        decode::<Session>(
+            &token,
+            &DecodingKey::from_secret(state.config.jwt_secret.as_bytes()),
+            &Validation::default(),
+        )
+        .map(|d| d.claims)
+        .map_err(|_| AppError::Unauthorized)
+    }
+}
+
+pub fn issue_cookie(state: &AppState, mut session: Session) -> Result<Cookie<'static>, AppError> {
+    session.exp = (chrono::Utc::now() + chrono::Duration::hours(TOKEN_HOURS)).timestamp();
+    let token = encode(
+        &Header::default(),
+        &session,
+        &EncodingKey::from_secret(state.config.jwt_secret.as_bytes()),
+    )
+    .map_err(|e| AppError::Bad(e.to_string()))?;
+    let mut cookie = Cookie::new(COOKIE, token);
+    cookie.set_path("/");
+    cookie.set_http_only(true);
+    cookie.set_same_site(SameSite::Lax);
+    cookie.set_max_age(time_dur(TOKEN_HOURS));
+    Ok(cookie)
+}
+
+fn time_dur(hours: i64) -> time::Duration {
+    time::Duration::hours(hours)
+}
+
+pub fn clear_cookie() -> Cookie<'static> {
+    let mut cookie = Cookie::new(COOKIE, "");
+    cookie.set_path("/");
+    cookie.set_max_age(time::Duration::seconds(0));
+    cookie
+}
+
+pub fn hash_password(plain: &str) -> Result<String, AppError> {
+    let salt = SaltString::generate(&mut OsRng);
+    Argon2::default()
+        .hash_password(plain.as_bytes(), &salt)
+        .map(|h| h.to_string())
+        .map_err(|e| AppError::Bad(e.to_string()))
+}
+
+pub fn verify_password(plain: &str, hash: &str) -> bool {
+    PasswordHash::new(hash)
+        .map(|parsed| Argon2::default().verify_password(plain.as_bytes(), &parsed).is_ok())
+        .unwrap_or(false)
+}

@@ -1,0 +1,41 @@
+{% extends "shell.html" %}
+{% block title %}Račun {{ display_number }} — Nimbus POS{% endblock %}
+{% block content %}
+<h1>Račun {{ display_number }} {% if is_storno %}<span class="badge err">STORNO</span>{% endif %}</h1>
+<div class="grid cols-2">
+  <div class="card">
+    <table class="data">
+      <tr><td class="muted">Vrijeme</td><td>{{ issued }}</td></tr>
+      <tr><td class="muted">Operater</td><td>{{ operator }}</td></tr>
+      <tr><td class="muted">Kupac</td><td>{{ customer }}</td></tr>
+      <tr><td class="muted">Plaćanje</td><td>{{ payment }}</td></tr>
+      <tr><td class="muted">Ukupno</td><td><strong>{{ total }} €</strong></td></tr>
+      {% if !zki.is_empty() %}<tr><td class="muted">ZKI</td><td class="mono">{{ zki }}</td></tr>{% endif %}
+      {% if !jir.is_empty() %}<tr><td class="muted">JIR</td><td class="mono">{{ jir }}</td></tr>{% endif %}
+      {% if !fiscal_error.is_empty() %}<tr><td class="muted">Greška</td><td class="mono">{{ fiscal_error }}</td></tr>{% endif %}
+    </table>
+    <div class="toolbar" style="margin-top:1rem" id="invoice-actions">
+      <a class="btn secondary" href="/invoices/{{ id }}/receipt" target="_blank">🖨️ Račun za ispis</a>
+      {% if fiscal == "pending" %}
+      <button class="btn" hx-post="/invoices/{{ id }}/fiscalize" hx-target="#invoice-actions" hx-swap="beforebegin">Fiskaliziraj sada</button>
+      {% endif %}
+      {% if !is_storno && fiscal != "storno" %}
+      <button class="btn danger" hx-post="/invoices/{{ id }}/storno" hx-confirm="Stornirati račun {{ display_number }}?"
+              hx-target="#invoice-actions" hx-swap="beforebegin">Storno</button>
+      {% endif %}
+    </div>
+    <h2 style="margin-top:1.2rem">Stavke</h2>
+    <table class="data">
+      <thead><tr><th>Naziv</th><th class="num">Kol.</th><th class="num">Cijena</th><th class="num">Iznos</th></tr></thead>
+      <tbody>
+        {% for i in items %}
+        <tr><td>{{ i.0 }}</td><td class="num">{{ i.1 }}</td><td class="num">{{ i.2 }}</td><td class="num">{{ i.3 }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="card">
+    {{ receipt_html|safe }}
+  </div>
+</div>
+{% endblock %}

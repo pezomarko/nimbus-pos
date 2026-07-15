@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Račun — ispis{% endblock %}
+{% block body %}
+<div style="padding:1rem">
+  {{ receipt_html|safe }}
+  <div style="text-align:center;margin-top:1rem">
+    <button class="btn" onclick="window.print()">🖨️ Ispis</button>
+  </div>
+</div>
+<script>window.addEventListener('load', () => setTimeout(() => window.print(), 300));</script>
+{% endblock %}

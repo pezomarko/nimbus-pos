@@ -1,0 +1,14 @@
+<div class="pos-products">
+  {% for p in items %}
+  <button class="pos-product" type="button"
+          hx-post="/pos/cart" hx-vals='{"op":"add","product_id":{{ p.id }}}'
+          hx-include="#cart-form" hx-target="#cart-panel">
+    <span class="name">{{ p.name }}</span>
+    <span class="stock">{{ p.stock_fmt }}</span>
+    <span class="price">{{ p.price_fmt }} €</span>
+  </button>
+  {% endfor %}
+  {% if items.is_empty() %}
+  <p class="muted">Nema proizvoda za prikaz.</p>
+  {% endif %}
+</div>

@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="shell">
+  <nav class="sidebar">
+    <div class="brand"><span class="dot"></span> Nimbus</div>
+    {% if s.role.can_sell() %}
+    <a class="nav-item {% if active == "pos" %}active{% endif %}" href="/pos">🛒 <span class="nav-label">Kasa</span></a>
+    {% endif %}
+    <a class="nav-item {% if active == "register" %}active{% endif %}" href="/register">💶 <span class="nav-label">Blagajna</span></a>
+    <a class="nav-item {% if active == "invoices" %}active{% endif %}" href="/invoices">🧾 <span class="nav-label">Računi</span></a>
+    {% if s.role.can_view_reports() %}
+    <a class="nav-item {% if active == "reports" %}active{% endif %}" href="/reports">📊 <span class="nav-label">Izvještaji</span></a>
+    {% endif %}
+    <a class="nav-item {% if active == "customers" %}active{% endif %}" href="/customers">👥 <span class="nav-label">Kupci</span></a>
+    {% if s.role.can_manage_catalog() %}
+    <a class="nav-item {% if active == "products" %}active{% endif %}" href="/products">📦 <span class="nav-label">Proizvodi</span></a>
+    <a class="nav-item {% if active == "pricelists" %}active{% endif %}" href="/pricelists">🏷️ <span class="nav-label">Cjenici</span></a>
+    {% endif %}
+    <a class="nav-item {% if active == "orders" %}active{% endif %}" href="/orders">🚚 <span class="nav-label">Narudžbe</span></a>
+    {% if s.role.can_admin_company() %}
+    <a class="nav-item {% if active == "admin" %}active{% endif %}" href="/admin">⚙️ <span class="nav-label">Postavke</span></a>
+    {% endif %}
+    <div class="spacer"></div>
+    <div class="context">
+      <strong>{{ s.name }}</strong> · {{ s.role.label() }}<br>
+      {{ s.company_name }} / {{ s.office_name }}
+      <form method="post" action="/logout" style="margin-top:.4rem">
+        <button class="btn secondary sm" type="submit">Odjava</button>
+      </form>
+    </div>
+  </nav>
+  <main class="content">
+    {% block content %}{% endblock %}
+  </main>
+</div>
+{% endblock %}
