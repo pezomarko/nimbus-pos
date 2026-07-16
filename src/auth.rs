@@ -48,11 +48,15 @@ impl Role {
 }
 
 /// The authenticated session — everything needed per-request without a DB hit.
+/// brand = the business (shared catalog/prices/staff/customers);
+/// company = the legal entity of the current office (invoice issuer).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Session {
     pub sub: i64,        // user id
     pub name: String,
     pub role: Role,
+    pub brand_id: i64,
+    pub brand_name: String,
     pub company_id: i64,
     pub company_name: String,
     pub office_id: i64,

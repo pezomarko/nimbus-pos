@@ -54,10 +54,10 @@ pub async fn list(
              FROM products p
              LEFT JOIN categories c ON c.id = p.category_id
              LEFT JOIN office_products op ON op.product_id = p.id AND op.office_id = $2
-             WHERE p.company_id = $1 AND ($3 = '' OR p.name ILIKE '%' || $3 || '%' OR p.barcode = $3)
+             WHERE p.brand_id = $1 AND ($3 = '' OR p.name ILIKE '%' || $3 || '%' OR p.barcode = $3)
              ORDER BY p.name LIMIT 500",
         )
-        .bind(s.company_id)
+        .bind(s.brand_id)
         .bind(s.office_id)
         .bind(q.q.trim())
         .fetch_all(&state.pool)
@@ -81,8 +81,8 @@ pub async fn list(
         .collect();
 
     let categories: Vec<(i64, String)> =
-        sqlx::query_as("SELECT id, name FROM categories WHERE company_id = $1 ORDER BY name")
-            .bind(s.company_id)
+        sqlx::query_as("SELECT id, name FROM categories WHERE brand_id = $1 ORDER BY name")
+            .bind(s.brand_id)
             .fetch_all(&state.pool)
             .await?;
 
@@ -133,10 +133,10 @@ pub async fn create(
     let barcode = if f.barcode.trim().is_empty() { None } else { Some(f.barcode.trim()) };
 
     let (pid,): (i64,) = sqlx::query_as(
-        "INSERT INTO products (company_id, category_id, name, barcode, price, vat_rate, is_service)
+        "INSERT INTO products (brand_id, category_id, name, barcode, price, vat_rate, is_service)
          VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id",
     )
-    .bind(s.company_id)
+    .bind(s.brand_id)
     .bind(f.category_id)
     .bind(f.name.trim())
     .bind(barcode)
@@ -186,10 +186,10 @@ pub async fn update(
     let barcode = if f.barcode.trim().is_empty() { None } else { Some(f.barcode.trim()) };
     sqlx::query(
         "UPDATE products SET name=$3, barcode=$4, price=$5, vat_rate=$6, category_id=$7, active=$8
-         WHERE id = $1 AND company_id = $2",
+         WHERE id = $1 AND brand_id = $2",
     )
     .bind(id)
-    .bind(s.company_id)
+    .bind(s.brand_id)
     .bind(f.name.trim())
     .bind(barcode)
     .bind(price)
@@ -221,9 +221,9 @@ pub async fn set_stock(
     let desired = parse_dec(if f.desired.trim().is_empty() { "0" } else { &f.desired }, "željena zaliha")?;
     // Guard against cross-company product ids.
     let owned: Option<(i64,)> =
-        sqlx::query_as("SELECT id FROM products WHERE id = $1 AND company_id = $2")
+        sqlx::query_as("SELECT id FROM products WHERE id = $1 AND brand_id = $2")
             .bind(id)
-            .bind(s.company_id)
+            .bind(s.brand_id)
             .fetch_optional(&state.pool)
             .await?;
     if owned.is_none() {
@@ -258,8 +258,8 @@ pub async fn create_category(
     if f.name.trim().is_empty() {
         return Err(AppError::Bad("Naziv kategorije je obavezan.".into()));
     }
-    sqlx::query("INSERT INTO categories (company_id, name) VALUES ($1, $2) ON CONFLICT DO NOTHING")
-        .bind(s.company_id)
+    sqlx::query("INSERT INTO categories (brand_id, name) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+        .bind(s.brand_id)
         .bind(f.name.trim())
         .execute(&state.pool)
         .await?;

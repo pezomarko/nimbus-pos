@@ -32,14 +32,14 @@ pub async fn login(
 ) -> AppResult<impl IntoResponse> {
     let row: Option<(i64, String, String, Role, Option<i64>, Option<i64>, Option<String>)> =
         sqlx::query_as(
-            "SELECT id, password_hash, display_name, role, company_id, office_id, oib
+            "SELECT id, password_hash, display_name, role, brand_id, office_id, oib
              FROM users WHERE username = $1 AND active",
         )
         .bind(form.username.trim())
         .fetch_optional(&state.pool)
         .await?;
 
-    let Some((id, hash, name, role, company_id, office_id, oib)) = row else {
+    let Some((id, hash, name, role, brand_id, office_id, oib)) = row else {
         return fail().await;
     };
     if !verify_password(&form.password, &hash) {
@@ -47,24 +47,25 @@ pub async fn login(
     }
 
     // Resolve working context: the user's home office, or the first active
-    // office they can reach (admins have no company binding).
-    let ctx: Option<(i64, String, i64, String, i64)> = sqlx::query_as(
-        "SELECT c.id, c.name, o.id, o.name, r.id
+    // office in their brand (admins have no brand binding).
+    let ctx: Option<(i64, String, i64, String, i64, String, i64)> = sqlx::query_as(
+        "SELECT c.id, c.name, o.id, o.name, r.id, b.name, b.id
          FROM offices o
          JOIN companies c ON c.id = o.company_id
+         JOIN brands b ON b.id = c.brand_id
          JOIN registers r ON r.office_id = o.id AND r.active
          WHERE o.active
-           AND ($1::bigint IS NULL OR o.company_id = $1)
+           AND ($1::bigint IS NULL OR c.brand_id = $1)
            AND ($2::bigint IS NULL OR o.id = $2)
          ORDER BY o.id, r.device_code
          LIMIT 1",
     )
-    .bind(company_id)
+    .bind(brand_id)
     .bind(office_id)
     .fetch_optional(&state.pool)
     .await?;
 
-    let Some((cid, cname, oid, oname, rid)) = ctx else {
+    let Some((cid, cname, oid, oname, rid, bname, bid)) = ctx else {
         return Ok((
             jar,
             super::html(LoginPage {
@@ -78,6 +79,8 @@ pub async fn login(
         sub: id,
         name,
         role,
+        brand_id: bid,
+        brand_name: bname,
         company_id: cid,
         company_name: cname,
         office_id: oid,

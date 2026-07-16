@@ -21,6 +21,7 @@ struct ReportsPage {
     grand_total: String,
     grand_count: i64,
     by_day: Vec<(String, String, i64)>,
+    by_company: Vec<(String, String, i64)>,
     by_office: Vec<(String, String, i64)>,
     by_payment: Vec<(String, String, i64)>,
     by_user: Vec<(String, String, i64)>,
@@ -51,12 +52,12 @@ pub async fn overview(
     macro_rules! agg {
         ($label_expr:literal, $join:literal, $group:literal) => {
             sqlx::query_as::<_, (String, Option<Decimal>, i64)>(&format!(
-                "SELECT {}, SUM(i.total), COUNT(*) FROM invoices i {}
-                 WHERE i.company_id = $1 AND i.issued_at >= $2::date AND i.issued_at < ($3::date + 1)
+                "SELECT {}, SUM(i.total), COUNT(*) FROM invoices i JOIN companies cx ON cx.id = i.company_id {}
+                 WHERE cx.brand_id = $1 AND i.issued_at >= $2::date AND i.issued_at < ($3::date + 1)
                  GROUP BY {} ORDER BY 1 DESC",
                 $label_expr, $join, $group
             ))
-            .bind(s.company_id)
+            .bind(s.brand_id)
             .bind(&from)
             .bind(&to)
             .fetch_all(&state.pool)
@@ -64,10 +65,10 @@ pub async fn overview(
     }
 
     let (grand_total, grand_count): (Option<Decimal>, i64) = sqlx::query_as(
-        "SELECT SUM(total), COUNT(*) FROM invoices
-         WHERE company_id = $1 AND issued_at >= $2::date AND issued_at < ($3::date + 1)",
+        "SELECT SUM(i.total), COUNT(*) FROM invoices i JOIN companies cx ON cx.id = i.company_id
+         WHERE cx.brand_id = $1 AND issued_at >= $2::date AND issued_at < ($3::date + 1)",
     )
-    .bind(s.company_id)
+    .bind(s.brand_id)
     .bind(&from)
     .bind(&to)
     .fetch_one(&state.pool)
@@ -76,6 +77,7 @@ pub async fn overview(
     let by_day = agg!("to_char(i.issued_at AT TIME ZONE 'Europe/Zagreb', 'DD.MM.YYYY')", "", "1").await?;
     let by_month = agg!("to_char(i.issued_at AT TIME ZONE 'Europe/Zagreb', 'YYYY-MM')", "", "1").await?;
     let by_office = agg!("o.name", "JOIN offices o ON o.id = i.office_id", "o.name").await?;
+    let by_company = agg!("cx.name", "", "cx.name").await?;
     let by_payment = agg!("i.payment_method::text", "", "1").await?;
     let by_user = agg!("u.display_name", "JOIN users u ON u.id = i.user_id", "u.display_name").await?;
 
@@ -98,6 +100,7 @@ pub async fn overview(
         grand_total: eur(grand_total.unwrap_or_default()),
         grand_count,
         by_day: fmt(by_day),
+        by_company: fmt(by_company),
         by_office: fmt(by_office),
         by_payment,
         by_user: fmt(by_user),

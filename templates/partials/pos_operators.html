@@ -1,0 +1,26 @@
+<div class="card" style="padding:.8rem" id="operator-switch">
+  <h2 style="margin-bottom:.5rem">Promjena operatera</h2>
+  {% if operators.is_empty() %}
+  <p class="muted">Nema drugih aktivnih operatera u brendu.</p>
+  {% else %}
+  <form hx-post="/pos/switch" hx-target="#switch-error">
+    <div style="display:flex;flex-direction:column;gap:.35rem;max-height:220px;overflow-y:auto">
+      {% for o in operators %}
+      <label style="display:flex;gap:.5rem;align-items:center;font-size:.9rem">
+        <input style="width:auto" type="radio" name="user_id" value="{{ o.0 }}" required>
+        {{ o.1 }} {% if !o.2 %}<span class="muted">(lozinka)</span>{% endif %}
+      </label>
+      {% endfor %}
+    </div>
+    <div class="form-row" style="margin-top:.6rem">
+      <label class="field" style="margin:0"><span>PIN / lozinka</span>
+        <input type="password" name="pin" inputmode="numeric" autocomplete="off" required>
+      </label>
+      <button class="btn" style="align-self:end" type="submit">Prebaci</button>
+    </div>
+    <div id="switch-error"></div>
+  </form>
+  {% endif %}
+  <button class="btn secondary sm" style="margin-top:.5rem" type="button"
+          onclick="document.getElementById('operator-switch').remove()">Zatvori</button>
+</div>

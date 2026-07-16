@@ -12,9 +12,9 @@ use crate::AppState;
 
 async fn owned_list(state: &AppState, s: &Session, id: i64) -> AppResult<String> {
     let row: Option<(String,)> =
-        sqlx::query_as("SELECT name FROM price_lists WHERE id = $1 AND company_id = $2")
+        sqlx::query_as("SELECT name FROM price_lists WHERE id = $1 AND brand_id = $2")
             .bind(id)
-            .bind(s.company_id)
+            .bind(s.brand_id)
             .fetch_optional(&state.pool)
             .await?;
     row.map(|(n,)| n).ok_or(AppError::NotFound)
@@ -44,15 +44,15 @@ pub async fn list(State(state): State<AppState>, s: Session) -> AppResult<Html<S
         "SELECT pl.id, pl.name, COUNT(pli.product_id),
                 (SELECT string_agg(o.name, ', ' ORDER BY o.name) FROM offices o WHERE o.price_list_id = pl.id)
          FROM price_lists pl LEFT JOIN price_list_items pli ON pli.price_list_id = pl.id
-         WHERE pl.company_id = $1 GROUP BY pl.id ORDER BY pl.name",
+         WHERE pl.brand_id = $1 GROUP BY pl.id ORDER BY pl.name",
     )
-    .bind(s.company_id)
+    .bind(s.brand_id)
     .fetch_all(&state.pool)
     .await?;
     let offices: Vec<(i64, String, Option<i64>)> = sqlx::query_as(
-        "SELECT id, name, price_list_id FROM offices WHERE company_id = $1 AND active ORDER BY name",
+        "SELECT o.id, o.name, o.price_list_id FROM offices o JOIN companies c ON c.id = o.company_id WHERE c.brand_id = $1 AND o.active ORDER BY o.name",
     )
-    .bind(s.company_id)
+    .bind(s.brand_id)
     .fetch_all(&state.pool)
     .await?;
     super::html(PricelistsPage {
@@ -90,8 +90,8 @@ pub async fn create(
     }
     let mut tx = state.pool.begin().await?;
     let (id,): (i64,) =
-        sqlx::query_as("INSERT INTO price_lists (company_id, name) VALUES ($1,$2) RETURNING id")
-            .bind(s.company_id)
+        sqlx::query_as("INSERT INTO price_lists (brand_id, name) VALUES ($1,$2) RETURNING id")
+            .bind(s.brand_id)
             .bind(f.name.trim())
             .fetch_one(&mut *tx)
             .await?;
@@ -100,10 +100,10 @@ pub async fn create(
         "base" => {
             sqlx::query(
                 "INSERT INTO price_list_items (price_list_id, product_id, price)
-                 SELECT $1, id, price FROM products WHERE company_id = $2 AND active",
+                 SELECT $1, id, price FROM products WHERE brand_id = $2 AND active",
             )
             .bind(id)
-            .bind(s.company_id)
+            .bind(s.brand_id)
             .execute(&mut *tx)
             .await?;
         }
@@ -113,11 +113,11 @@ pub async fn create(
                 "INSERT INTO price_list_items (price_list_id, product_id, price)
                  SELECT $1, pli.product_id, pli.price FROM price_list_items pli
                  JOIN price_lists pl ON pl.id = pli.price_list_id
-                 WHERE pli.price_list_id = $2 AND pl.company_id = $3",
+                 WHERE pli.price_list_id = $2 AND pl.brand_id = $3",
             )
             .bind(id)
             .bind(src)
-            .bind(s.company_id)
+            .bind(s.brand_id)
             .execute(&mut *tx)
             .await?;
         }
@@ -143,9 +143,9 @@ pub async fn assign(
     if let Some(pl) = f.price_list_id {
         owned_list(&state, &s, pl).await?;
     }
-    let updated = sqlx::query("UPDATE offices SET price_list_id = $3 WHERE id = $1 AND company_id = $2")
+    let updated = sqlx::query("UPDATE offices o SET price_list_id = $3 FROM companies c WHERE o.id = $1 AND c.id = o.company_id AND c.brand_id = $2")
         .bind(f.office_id)
-        .bind(s.company_id)
+        .bind(s.brand_id)
         .bind(f.price_list_id)
         .execute(&state.pool)
         .await?;
@@ -173,6 +173,7 @@ struct DetailPage {
     name: String,
     offices: String,
     other_lists: Vec<(i64, String)>,
+    companies: Vec<(i64, String)>,
     rows: Vec<ItemRow>,
     q: String,
     priced: i64,
@@ -198,11 +199,11 @@ pub async fn detail(
         "SELECT p.id, p.name, p.price, pli.price
          FROM products p
          LEFT JOIN price_list_items pli ON pli.product_id = p.id AND pli.price_list_id = $2
-         WHERE p.company_id = $1 AND p.active
+         WHERE p.brand_id = $1 AND p.active
            AND ($3 = '' OR p.name ILIKE '%' || $3 || '%' OR p.barcode = $3)
          ORDER BY p.name",
     )
-    .bind(s.company_id)
+    .bind(s.brand_id)
     .bind(id)
     .bind(dq.q.trim())
     .fetch_all(&state.pool)
@@ -210,10 +211,10 @@ pub async fn detail(
 
     let (priced, total): (i64, i64) = sqlx::query_as(
         "SELECT (SELECT COUNT(*) FROM price_list_items WHERE price_list_id = $1),
-                (SELECT COUNT(*) FROM products WHERE company_id = $2 AND active)",
+                (SELECT COUNT(*) FROM products WHERE brand_id = $2 AND active)",
     )
     .bind(id)
-    .bind(s.company_id)
+    .bind(s.brand_id)
     .fetch_one(&state.pool)
     .await?;
 
@@ -225,12 +226,18 @@ pub async fn detail(
     .await?;
 
     let other_lists: Vec<(i64, String)> = sqlx::query_as(
-        "SELECT id, name FROM price_lists WHERE company_id = $1 AND id <> $2 ORDER BY name",
+        "SELECT id, name FROM price_lists WHERE brand_id = $1 AND id <> $2 ORDER BY name",
     )
-    .bind(s.company_id)
+    .bind(s.brand_id)
     .bind(id)
     .fetch_all(&state.pool)
     .await?;
+
+    let companies: Vec<(i64, String)> =
+        sqlx::query_as("SELECT id, name FROM companies WHERE brand_id = $1 ORDER BY name")
+            .bind(s.brand_id)
+            .fetch_all(&state.pool)
+            .await?;
 
     super::html(DetailPage {
         s,
@@ -239,6 +246,7 @@ pub async fn detail(
         name,
         offices: offices.unwrap_or_default(),
         other_lists,
+        companies,
         rows: rows
             .into_iter()
             .map(|(pid, pname, base, lp)| ItemRow {
@@ -366,11 +374,11 @@ pub async fn fill_from_base(
     sqlx::query(
         "INSERT INTO price_list_items (price_list_id, product_id, price)
          SELECT $1, p.id, p.price FROM products p
-         WHERE p.company_id = $2 AND p.active
+         WHERE p.brand_id = $2 AND p.active
          ON CONFLICT (price_list_id, product_id) DO NOTHING",
     )
     .bind(id)
-    .bind(s.company_id)
+    .bind(s.brand_id)
     .execute(&state.pool)
     .await?;
     Ok(Redirect::to(&format!("/pricelists/{id}")))
@@ -423,4 +431,67 @@ pub async fn delete(
     }
     sqlx::query("DELETE FROM price_lists WHERE id = $1").bind(id).execute(&state.pool).await?;
     Ok(Redirect::to("/pricelists"))
+}
+
+// ---------- printable price sheet (per legal entity) ----------
+
+#[derive(Template)]
+#[template(path = "pages/pricelist_print.html")]
+struct PrintPage {
+    list_name: String,
+    company: String,
+    company_addr: String,
+    company_oib: String,
+    today: String,
+    rows: Vec<(String, String)>, // product, price
+}
+
+#[derive(Deserialize)]
+pub struct PrintQuery {
+    pub company_id: i64,
+}
+
+/// One pricelist, many legal entities: the printout is stamped with the
+/// chosen company's legal data (name, address, OIB).
+pub async fn print(
+    State(state): State<AppState>,
+    s: Session,
+    Path(id): Path<i64>,
+    Query(pq): Query<PrintQuery>,
+) -> AppResult<Html<String>> {
+    s.require(s.role.can_manage_catalog())?;
+    let list_name = owned_list(&state, &s, id).await?;
+    let company: Option<(String, String, String)> = sqlx::query_as(
+        "SELECT name, address || ', ' || city, oib FROM companies
+         WHERE id = $1 AND brand_id = $2",
+    )
+    .bind(pq.company_id)
+    .bind(s.brand_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some((cname, caddr, coib)) = company else { return Err(AppError::NotFound) };
+
+    let rows: Vec<(String, Decimal)> = sqlx::query_as(
+        "SELECT p.name, COALESCE(pli.price, p.price)
+         FROM products p
+         LEFT JOIN price_list_items pli ON pli.product_id = p.id AND pli.price_list_id = $2
+         WHERE p.brand_id = $1 AND p.active
+         ORDER BY p.name",
+    )
+    .bind(s.brand_id)
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await?;
+
+    super::html(PrintPage {
+        list_name,
+        company: cname,
+        company_addr: caddr,
+        company_oib: coib.trim().to_string(),
+        today: chrono::Utc::now()
+            .with_timezone(&chrono_tz::Europe::Zagreb)
+            .format("%d.%m.%Y")
+            .to_string(),
+        rows: rows.into_iter().map(|(n, p)| (n, eur(p))).collect(),
+    })
 }

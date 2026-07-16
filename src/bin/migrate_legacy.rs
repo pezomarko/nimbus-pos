@@ -108,6 +108,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     sqlx::query("UPDATE users SET office_id = NULL WHERE office_id IN (SELECT id FROM offices WHERE company_id IN (SELECT id FROM companies WHERE oib = '00000000000'))").execute(&mut *tx).await?;
     sqlx::query("DELETE FROM offices WHERE company_id IN (SELECT id FROM companies WHERE oib = '00000000000')").execute(&mut *tx).await?;
     sqlx::query("DELETE FROM companies WHERE oib = '00000000000'").execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM brands WHERE id NOT IN (SELECT brand_id FROM companies)").execute(&mut *tx).await?;
 
     // ---- 1. Companies ----------------------------------------------------
     let rows: Vec<(i64, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>, Option<bool>)> =
@@ -115,17 +116,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .fetch_all(&legacy)
             .await?;
     let mut company_map: HashMap<i64, i64> = HashMap::new();
+    let mut brand_map: HashMap<i64, i64> = HashMap::new(); // legacy company -> new brand
     for (lid, name, oib, address, city, iban, vat) in rows {
+        let name = name.unwrap_or_else(|| format!("Tvrtka {lid}"));
+        // One brand per company; merge related brands afterwards in the admin UI.
+        let (bid,): (i64,) = sqlx::query_as("INSERT INTO brands (name) VALUES ($1) RETURNING id")
+            .bind(&name)
+            .fetch_one(&mut *tx)
+            .await?;
+        brand_map.insert(lid, bid);
         let (nid,): (i64,) = sqlx::query_as(
-            "INSERT INTO companies (name, oib, address, city, iban, vat_liable, fiscal_env)
-             VALUES ($1,$2,$3,$4,$5,$6,'disabled') RETURNING id",
+            "INSERT INTO companies (brand_id, name, oib, address, city, iban, vat_liable, fiscal_env)
+             VALUES ($7,$1,$2,$3,$4,$5,$6,'disabled') RETURNING id",
         )
-        .bind(name.unwrap_or_else(|| format!("Tvrtka {lid}")))
+        .bind(&name)
         .bind(oib.map(|o| o.trim().to_string()).unwrap_or_else(|| format!("{lid:011}")))
         .bind(address.unwrap_or_default())
         .bind(city.unwrap_or_default())
         .bind(iban)
         .bind(vat.unwrap_or(false))
+        .bind(bid)
         .fetch_one(&mut *tx)
         .await?;
         company_map.insert(lid, nid);
@@ -266,7 +276,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let lcompany = loffice
             .and_then(|o| office_company.get(&o).copied())
             .unwrap_or(default_company_legacy);
-        let ncompany = company_map[&lcompany];
+        let ncompany = brand_map[&lcompany];  // customers are brand-scoped
 
         // Everyone becomes a customer row (buyers, incl. staff who also buy).
         let card_norm = card
@@ -276,7 +286,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map(str::to_uppercase)
             .filter(|c| card_seen.insert(c.clone()));
         let (ncust,): (i64,) = sqlx::query_as(
-            "INSERT INTO customers (company_id, name, oib, address, email, phone, is_company,
+            "INSERT INTO customers (brand_id, name, oib, address, email, phone, is_company,
                                     loyalty_card_uid, loyalty_member, birthday, active, created_at)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,true,$11) RETURNING id",
         )
@@ -324,11 +334,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 hash_password(&random_secret())
             };
             let (nuser,): (i64,) = sqlx::query_as(
-                "INSERT INTO users (company_id, username, password_hash, display_name, oib, role,
+                "INSERT INTO users (brand_id, username, password_hash, display_name, oib, role,
                                     office_id, active)
                  VALUES ($1,$2,$3,$4,$5,$6::user_role,$7,$8) RETURNING id",
             )
-            .bind(if role_str == "admin" { None } else { Some(company_map[&lcompany]) })
+            .bind(if role_str == "admin" { None } else { Some(brand_map[&lcompany]) })
             .bind(&username)
             .bind(hash)
             .bind(&full_name)
@@ -379,15 +389,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let companies = product_companies.get(lid).cloned().unwrap_or_else(|| vec![default_company_legacy]);
         base_price.insert(*lid, price.unwrap_or_default());
         for lcomp in companies {
-            let ncomp = company_map[&lcomp];
+            let ncomp = brand_map[&lcomp];  // catalog is brand-scoped
             let ncat = match cat {
                 Some(c) if cat_names.contains_key(c) => {
                     match category_map.get(&(ncomp, *c)) {
                         Some(&id) => Some(id),
                         None => {
                             let (id,): (i64,) = sqlx::query_as(
-                                "INSERT INTO categories (company_id, name) VALUES ($1,$2)
-                                 ON CONFLICT (company_id, name) DO UPDATE SET name = EXCLUDED.name RETURNING id",
+                                "INSERT INTO categories (brand_id, name) VALUES ($1,$2)
+                                 ON CONFLICT (brand_id, name) DO UPDATE SET name = EXCLUDED.name RETURNING id",
                             )
                             .bind(ncomp)
                             .bind(&cat_names[c])
@@ -406,7 +416,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .filter(|b| !b.is_empty())
                 .filter(|b| barcode_seen.insert((ncomp, b.to_string())));
             let (npid,): (i64,) = sqlx::query_as(
-                "INSERT INTO products (company_id, category_id, name, barcode, price, vat_rate, is_service, active)
+                "INSERT INTO products (brand_id, category_id, name, barcode, price, vat_rate, is_service, active)
                  VALUES ($1,$2,$3,$4,$5,25.00,$6,$7) RETURNING id",
             )
             .bind(ncomp)
@@ -467,7 +477,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut set = office_prices.remove(&loff).unwrap();
         set.sort();
         let sig = set.iter().map(|(p, pr)| format!("{p}:{pr}")).collect::<Vec<_>>().join(",");
-        let ncomp = company_map[&office_company[&loff]];
+        let ncomp = brand_map[&office_company[&loff]];
         let noff = office_map[&loff];
         let list_id = match list_by_sig.get(&(ncomp, sig.clone())) {
             Some(&id) => id,
@@ -477,7 +487,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .fetch_one(&mut *tx)
                     .await?;
                 let (id,): (i64,) = sqlx::query_as(
-                    "INSERT INTO price_lists (company_id, name) VALUES ($1,$2) RETURNING id",
+                    "INSERT INTO price_lists (brand_id, name) VALUES ($1,$2) RETURNING id",
                 )
                 .bind(ncomp)
                 .bind(format!("Cjenik {}", office_name.0))
@@ -622,7 +632,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let unit = round2(listprice.unwrap_or_default() / rate);
         let disc = discount.unwrap_or_default(); // fraction 0..1
         let line_total = round2(unit * (Decimal::ONE - disc) * qty);
-        let ncomp = company_map[&lcomp];
+        let ncomp = brand_map[&lcomp];
         let product_id = product_by_name.get(&(ncomp, name.to_lowercase())).copied();
         sqlx::query(
             "INSERT INTO invoice_items (invoice_id, product_id, name, quantity, unit_price, discount_pct, vat_rate, line_total)
@@ -743,7 +753,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
         for (name, qty) in items {
             let Some(name) = name else { continue };
-            let Some(&pid) = product_by_name.get(&(company_map[&lcomp], name.to_lowercase())) else { continue };
+            let Some(&pid) = product_by_name.get(&(brand_map[&lcomp], name.to_lowercase())) else { continue };
             sqlx::query(
                 "INSERT INTO order_items (order_id, product_id, quantity, received_qty)
                  VALUES ($1,$2,$3, CASE WHEN $4 THEN $3 END)

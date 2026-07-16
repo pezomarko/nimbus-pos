@@ -7,7 +7,12 @@
       <input type="search" name="q" placeholder="Traži proizvod ili skeniraj barkod…"
              hx-get="/pos/grid" hx-trigger="input changed delay:250ms, search" hx-target="#pos-grid"
              autocomplete="off" style="max-width:420px">
+      <div class="grow"></div>
+      <span class="badge info">👤 {{ s.name }}</span>
+      <button class="btn secondary sm" type="button" title="Promjena operatera"
+              hx-get="/pos/operators" hx-target="#operator-area" hx-swap="innerHTML">⇄ Operater</button>
     </div>
+    <div id="operator-area"></div>
     <div id="pos-grid">
       {% include "partials/pos_grid.html" %}
     </div>

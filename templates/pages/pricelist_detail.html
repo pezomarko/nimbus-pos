@@ -21,7 +21,16 @@
     </form>
   </div>
   <div class="card">
-    <h2>Popuni / kopiraj</h2>
+    <h2>Ispis cjenika</h2>
+    <form method="get" action="/pricelists/{{ id }}/print" target="_blank" class="form-row">
+      <label class="field"><span>Podaci tvrtke na ispisu</span>
+        <select name="company_id">
+          {% for c in companies %}<option value="{{ c.0 }}">{{ c.1 }}</option>{% endfor %}
+        </select>
+      </label>
+      <button class="btn secondary sm" style="align-self:end" type="submit">🖨️ Ispis</button>
+    </form>
+    <h2 style="margin-top:.8rem">Popuni / kopiraj</h2>
     <form method="post" action="/pricelists/{{ id }}/fill" style="margin-bottom:.6rem">
       <button class="btn secondary sm" type="submit">Dodaj sve proizvode bez cijene (po osnovnoj)</button>
     </form>

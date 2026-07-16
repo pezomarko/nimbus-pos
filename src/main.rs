@@ -56,6 +56,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/pos/grid", get(handlers::pos::grid))
         .route("/pos/cart", post(handlers::pos::cart))
         .route("/pos/customer", post(handlers::pos::customer_search))
+        .route("/pos/operators", get(handlers::pos::operators))
+        .route("/pos/switch", post(handlers::pos::switch_operator))
         .route("/pos/checkout", post(handlers::pos::checkout))
         // Invoices & reports
         .route("/invoices", get(handlers::invoices::list))
@@ -81,6 +83,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/pricelists/{id}/fill", post(handlers::pricelists::fill_from_base))
         .route("/pricelists/{id}/copy", post(handlers::pricelists::copy_from))
         .route("/pricelists/{id}/delete", post(handlers::pricelists::delete))
+        .route("/pricelists/{id}/print", get(handlers::pricelists::print))
         // Customers & loyalty
         .route("/customers", get(handlers::customers::list).post(handlers::customers::create))
         .route("/customers/{id}", get(handlers::customers::detail).post(handlers::customers::update))
@@ -91,6 +94,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/orders/{id}/status", post(handlers::orders::set_status))
         // Administration
         .route("/admin", get(handlers::admin::overview))
+        .route("/admin/brands/rename", post(handlers::admin::rename_brand))
+        .route("/admin/brands/merge", post(handlers::admin::merge_brand))
         .route("/admin/companies", post(handlers::admin::save_company))
         .route("/admin/companies/{id}/cert", post(handlers::admin::upload_cert))
         .route("/admin/offices", post(handlers::admin::save_office))

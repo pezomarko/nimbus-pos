@@ -36,10 +36,11 @@ pub async fn list(State(state): State<AppState>, s: Session) -> AppResult<Html<S
          FROM orders o
          JOIN offices ofc ON ofc.id = o.office_id
          LEFT JOIN order_items oi ON oi.order_id = o.id
-         WHERE o.company_id = $1
+         JOIN companies cx ON cx.id = o.company_id
+         WHERE cx.brand_id = $1
          GROUP BY o.id, ofc.name ORDER BY o.id DESC LIMIT 100",
     )
-    .bind(s.company_id)
+    .bind(s.brand_id)
     .fetch_all(&state.pool)
     .await?;
 
@@ -140,10 +141,11 @@ pub async fn detail(
     let head: Option<(String, String, String, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
         "SELECT ofc.name, o.status::text, o.note, o.created_at
          FROM orders o JOIN offices ofc ON ofc.id = o.office_id
-         WHERE o.id = $1 AND o.company_id = $2",
+         JOIN companies cx ON cx.id = o.company_id
+         WHERE o.id = $1 AND cx.brand_id = $2",
     )
     .bind(id)
-    .bind(s.company_id)
+    .bind(s.brand_id)
     .fetch_optional(&state.pool)
     .await?;
     let Some((office, status, note, created)) = head else { return Err(AppError::NotFound) };
@@ -158,9 +160,9 @@ pub async fn detail(
     .await?;
 
     let products: Vec<(i64, String)> = sqlx::query_as(
-        "SELECT id, name FROM products WHERE company_id = $1 AND active AND NOT is_service ORDER BY name",
+        "SELECT id, name FROM products WHERE brand_id = $1 AND active AND NOT is_service ORDER BY name",
     )
-    .bind(s.company_id)
+    .bind(s.brand_id)
     .fetch_all(&state.pool)
     .await?;
 
@@ -202,10 +204,10 @@ pub async fn set_status(
     Form(f): Form<StatusForm>,
 ) -> AppResult<impl IntoResponse> {
     let head: Option<(String, i64)> = sqlx::query_as(
-        "SELECT status::text, office_id FROM orders WHERE id = $1 AND company_id = $2",
+        "SELECT o.status::text, o.office_id FROM orders o JOIN companies cx ON cx.id = o.company_id WHERE o.id = $1 AND cx.brand_id = $2",
     )
     .bind(id)
-    .bind(s.company_id)
+    .bind(s.brand_id)
     .fetch_optional(&state.pool)
     .await?;
     let Some((status, office_id)) = head else { return Err(AppError::NotFound) };

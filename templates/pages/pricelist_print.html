@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Cjenik — {{ company }}{% endblock %}
+{% block body %}
+<div style="max-width:640px;margin:0 auto;padding:1.5rem" class="print-sheet">
+  <div style="text-align:center;margin-bottom:1rem">
+    <h1 style="margin:0">{{ company }}</h1>
+    <div class="muted">{{ company_addr }} · OIB: {{ company_oib }}</div>
+    <h2 style="margin:.8rem 0 0">CJENIK</h2>
+    <div class="muted">{{ list_name }} · vrijedi od {{ today }}</div>
+  </div>
+  <table class="data">
+    <thead><tr><th>Proizvod / usluga</th><th class="num">Cijena (EUR, s PDV-om)</th></tr></thead>
+    <tbody>
+      {% for r in rows %}
+      <tr><td>{{ r.0 }}</td><td class="num">{{ r.1 }} €</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <div style="text-align:center;margin-top:1.5rem" class="no-print">
+    <button class="btn" onclick="window.print()">🖨️ Ispis</button>
+  </div>
+</div>
+<style>
+@media print {
+  .no-print { display: none; }
+  body { background: #fff; }
+  .print-sheet { max-width: none; }
+}
+</style>
+{% endblock %}

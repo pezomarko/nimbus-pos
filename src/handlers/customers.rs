@@ -34,11 +34,11 @@ pub async fn list(
     let rows: Vec<(i64, String, Option<String>, Option<String>, Option<String>, bool)> =
         sqlx::query_as(
             "SELECT id, name, loyalty_card_uid, email, phone, loyalty_member FROM customers
-             WHERE company_id = $1 AND active
+             WHERE brand_id = $1 AND active
                AND ($2 = '' OR name ILIKE '%' || $2 || '%' OR lower(loyalty_card_uid) = lower($2) OR oib = $2)
              ORDER BY name LIMIT 300",
         )
-        .bind(s.company_id)
+        .bind(s.brand_id)
         .bind(q.q.trim())
         .fetch_all(&state.pool)
         .await?;
@@ -93,12 +93,12 @@ pub async fn create(
     let birthday = chrono::NaiveDate::parse_from_str(&f.birthday, "%Y-%m-%d").ok();
     let card = norm(&f.loyalty_card_uid);
     let (id,): (i64,) = sqlx::query_as(
-        "INSERT INTO customers (company_id, name, oib, email, phone, address, loyalty_card_uid,
+        "INSERT INTO customers (brand_id, name, oib, email, phone, address, loyalty_card_uid,
                                 loyalty_member, birthday, is_company, gdpr_consent_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, CASE WHEN $11 THEN now() END)
          RETURNING id",
     )
-    .bind(s.company_id)
+    .bind(s.brand_id)
     .bind(f.name.trim())
     .bind(norm(&f.oib))
     .bind(norm(&f.email))
@@ -153,10 +153,10 @@ pub async fn detail(
     let row: Option<(String, Option<String>, Option<String>, Option<String>, String, Option<String>, Option<chrono::NaiveDate>, bool, Option<chrono::DateTime<chrono::Utc>>)> =
         sqlx::query_as(
             "SELECT name, oib, email, phone, address, loyalty_card_uid, birthday, is_company, gdpr_consent_at
-             FROM customers WHERE id = $1 AND company_id = $2",
+             FROM customers WHERE id = $1 AND brand_id = $2",
         )
         .bind(id)
-        .bind(s.company_id)
+        .bind(s.brand_id)
         .fetch_optional(&state.pool)
         .await?;
     let Some((name, oib, email, phone, address, card, birthday, is_company, gdpr)) = row else {
@@ -235,9 +235,9 @@ pub async fn update(
     let birthday = chrono::NaiveDate::parse_from_str(&f.birthday, "%Y-%m-%d").ok();
     let card = norm(&f.loyalty_card_uid);
     let had_card: Option<(Option<String>,)> =
-        sqlx::query_as("SELECT loyalty_card_uid FROM customers WHERE id = $1 AND company_id = $2")
+        sqlx::query_as("SELECT loyalty_card_uid FROM customers WHERE id = $1 AND brand_id = $2")
             .bind(id)
-            .bind(s.company_id)
+            .bind(s.brand_id)
             .fetch_optional(&state.pool)
             .await?;
     let Some((old_card,)) = had_card else { return Err(AppError::NotFound) };
@@ -246,10 +246,10 @@ pub async fn update(
         "UPDATE customers SET name=$3, oib=$4, email=$5, phone=$6, address=$7,
                 loyalty_card_uid=$8, loyalty_member=$9, birthday=$10, is_company=$11,
                 gdpr_consent_at = CASE WHEN $12 AND gdpr_consent_at IS NULL THEN now() ELSE gdpr_consent_at END
-         WHERE id = $1 AND company_id = $2",
+         WHERE id = $1 AND brand_id = $2",
     )
     .bind(id)
-    .bind(s.company_id)
+    .bind(s.brand_id)
     .bind(f.name.trim())
     .bind(norm(&f.oib))
     .bind(norm(&f.email))
@@ -295,9 +295,9 @@ pub async fn add_discount(
 ) -> AppResult<impl IntoResponse> {
     s.require(s.role.can_manage_catalog())?;
     let owned: Option<(i64,)> =
-        sqlx::query_as("SELECT id FROM customers WHERE id = $1 AND company_id = $2")
+        sqlx::query_as("SELECT id FROM customers WHERE id = $1 AND brand_id = $2")
             .bind(id)
-            .bind(s.company_id)
+            .bind(s.brand_id)
             .fetch_optional(&state.pool)
             .await?;
     if owned.is_none() {

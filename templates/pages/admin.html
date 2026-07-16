@@ -4,14 +4,53 @@
 <h1>Postavke</h1>
 
 <div class="card">
-  <h2>Tvrtke</h2>
+  <h2>Brendovi</h2>
+  <p class="muted">Brend objedinjuje više pravnih osoba: dijele proizvode, cjenike, zaposlenike i kupce. Računi se i dalje izdaju na tvrtku poslovnice.</p>
+  <table class="data">
+    <thead><tr><th>Brend</th><th class="num">Tvrtki</th><th></th></tr></thead>
+    <tbody>
+      {% for b in brands %}
+      <tr>
+        <td>{{ b.1 }}</td>
+        <td class="num">{{ b.2 }}</td>
+        <td>
+          <form method="post" action="/admin/brands/rename" class="form-row">
+            <input type="hidden" name="id" value="{{ b.0 }}">
+            <input name="name" value="{{ b.1 }}" style="max-width:220px">
+            <button class="btn secondary sm" type="submit">Preimenuj</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% if is_global_admin && brands.len() > 1 %}
+  <details style="margin-top:.7rem">
+    <summary class="btn secondary sm" style="list-style:none;cursor:pointer;display:inline-block">Spoji brendove</summary>
+    <form method="post" action="/admin/brands/merge" class="form-row" style="margin-top:.6rem"
+          onsubmit="return confirm('Spojiti brendove? Proizvodi istog naziva bit će objedinjeni. Radnja je nepovratna.')">
+      <label class="field"><span>Izvor (nestaje)</span>
+        <select name="source_id">{% for b in brands %}<option value="{{ b.0 }}">{{ b.1 }}</option>{% endfor %}</select>
+      </label>
+      <label class="field"><span>Cilj (ostaje)</span>
+        <select name="target_id">{% for b in brands %}<option value="{{ b.0 }}">{{ b.1 }}</option>{% endfor %}</select>
+      </label>
+      <button class="btn danger sm" style="align-self:end" type="submit">Spoji</button>
+    </form>
+  </details>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2>Tvrtke (pravne osobe)</h2>
   <div class="table-wrap">
     <table class="data">
-      <thead><tr><th>Naziv</th><th>OIB</th><th>PDV</th><th>Fiskalizacija</th><th>Certifikat</th></tr></thead>
+      <thead><tr><th>Naziv</th><th>Brend</th><th>OIB</th><th>PDV</th><th>Fiskalizacija</th><th>Certifikat</th></tr></thead>
       <tbody>
         {% for c in companies %}
         <tr>
           <td>{{ c.name }}</td>
+          <td class="muted">{{ c.brand }}</td>
           <td class="mono">{{ c.oib }}</td>
           <td>{% if c.vat %}<span class="badge ok">u sustavu PDV-a</span>{% else %}<span class="badge info">nije</span>{% endif %}</td>
           <td>
@@ -104,7 +143,10 @@
         {% for u in users %}
         <tr>
           <td class="mono">{{ u.1 }}</td><td>{{ u.2 }}</td><td>{{ u.3 }}</td><td>{{ u.4 }}</td>
-          <td>{% if u.5 %}<span class="badge ok">aktivan</span>{% else %}<span class="badge err">blokiran</span>{% endif %}</td>
+          <td>
+            {% if u.5 %}<span class="badge ok">aktivan</span>{% else %}<span class="badge err">blokiran</span>{% endif %}
+            {% if u.6 %}<span class="badge info">PIN</span>{% endif %}
+          </td>
         </tr>
         {% endfor %}
       </tbody>
@@ -116,7 +158,8 @@
       <div class="form-row">
         <label class="field" style="max-width:120px"><span>ID (prazno = novi)</span><input name="id"></label>
         <label class="field"><span>Korisničko ime</span><input name="username"></label>
-        <label class="field"><span>Lozinka {% if true %}(min. 8){% endif %}</span><input type="password" name="password" autocomplete="new-password"></label>
+        <label class="field"><span>Lozinka (min. 8)</span><input type="password" name="password" autocomplete="new-password"></label>
+        <label class="field" style="max-width:140px"><span>PIN (brza izmjena)</span><input type="password" name="pin" inputmode="numeric" maxlength="8" autocomplete="off"></label>
       </div>
       <div class="form-row">
         <label class="field"><span>Ime i prezime</span><input name="display_name" required></label>

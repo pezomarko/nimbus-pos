@@ -72,11 +72,12 @@ pub async fn list(
             "SELECT i.id, i.display_number, i.issued_at, c.name, i.payment_method, i.total,
                     i.zki, i.jir, i.reversal_of
              FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id
-             WHERE i.company_id = $1 AND ($2 OR i.office_id = $3)
+             JOIN companies cx ON cx.id = i.company_id
+             WHERE cx.brand_id = $1 AND ($2 OR i.office_id = $3)
                AND i.issued_at >= $4::date AND i.issued_at < ($5::date + 1)
              ORDER BY i.id DESC LIMIT 500",
         )
-        .bind(s.company_id)
+        .bind(s.brand_id)
         .bind(all)
         .bind(s.office_id)
         .bind(&from)
@@ -133,10 +134,11 @@ pub async fn detail(
              FROM invoices i
              LEFT JOIN customers c ON c.id = i.customer_id
              JOIN users u ON u.id = i.user_id
-             WHERE i.id = $1 AND i.company_id = $2",
+             JOIN companies cx ON cx.id = i.company_id
+             WHERE i.id = $1 AND cx.brand_id = $2",
         )
         .bind(id)
-        .bind(s.company_id)
+        .bind(s.brand_id)
         .fetch_optional(&state.pool)
         .await?;
     let Some((num, at, pay, total, cust, oper, zki, jir, ferr, rev)) = row else {
@@ -298,9 +300,9 @@ pub async fn receipt(
 ) -> AppResult<Html<String>> {
     // Scope check: the invoice must belong to the session's company.
     let ok: Option<(i64,)> =
-        sqlx::query_as("SELECT id FROM invoices WHERE id = $1 AND company_id = $2")
+        sqlx::query_as("SELECT i.id FROM invoices i JOIN companies cx ON cx.id = i.company_id WHERE i.id = $1 AND cx.brand_id = $2")
             .bind(id)
-            .bind(s.company_id)
+            .bind(s.brand_id)
             .fetch_optional(&state.pool)
             .await?;
     if ok.is_none() {
@@ -318,11 +320,12 @@ pub async fn storno(
 ) -> AppResult<Html<String>> {
     s.require(s.role.can_view_reports() || s.role.can_sell())?;
     let orig: Option<(i64, i64, Decimal, Decimal, PaymentMethod, Option<i64>)> = sqlx::query_as(
-        "SELECT company_id, office_id, total, discount_total, payment_method, reversal_of
-         FROM invoices WHERE id = $1 AND company_id = $2",
+        "SELECT i.company_id, i.office_id, i.total, i.discount_total, i.payment_method, i.reversal_of
+         FROM invoices i JOIN companies cx ON cx.id = i.company_id
+         WHERE i.id = $1 AND cx.brand_id = $2",
     )
     .bind(id)
-    .bind(s.company_id)
+    .bind(s.brand_id)
     .fetch_optional(&state.pool)
     .await?;
     let Some((company_id, office_id, total, disc, payment, rev)) = orig else {
@@ -445,9 +448,9 @@ pub async fn refiscalize(
     Path(id): Path<i64>,
 ) -> AppResult<Html<String>> {
     let ok: Option<(i64,)> =
-        sqlx::query_as("SELECT id FROM invoices WHERE id = $1 AND company_id = $2")
+        sqlx::query_as("SELECT i.id FROM invoices i JOIN companies cx ON cx.id = i.company_id WHERE i.id = $1 AND cx.brand_id = $2")
             .bind(id)
-            .bind(s.company_id)
+            .bind(s.brand_id)
             .fetch_optional(&state.pool)
             .await?;
     if ok.is_none() {

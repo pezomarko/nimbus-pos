@@ -40,9 +40,18 @@ sized to serve thousands of clients from a single small server.
   search, bulk ±% adjustment, copy-from-list, fill-from-base, rename.
 - **Ordering** — office restocking orders (draft → ordered → approved →
   delivered), auto-fill from below-desired-stock, delivery increments stock.
-- **Administration** — companies (OIB, VAT status, fiscal env, certificate
-  upload), offices (premises code), registers (device code), users (5 roles:
-  admin / owner / manager / cashier / accountant).
+- **Brands** — several legal entities operate as one business: products,
+  pricelists, employees and customers are shared at brand level, while
+  invoices are always issued by the office's own company (OIB, fiscal cert).
+  Pricelist printouts are stamped with a chosen company's legal data.
+  Admin can merge brands (true-duplicate products are consolidated with all
+  references re-pointed; effective prices provably unchanged).
+- **Operator switching** — the device stays logged in; cashiers switch with
+  their personal PIN (Argon2-hashed), so each receipt carries the right
+  operator and OIB. Set PINs in Postavke → Korisnici.
+- **Administration** — brands, companies (OIB, VAT status, fiscal env,
+  certificate upload), offices (premises code), registers (device code),
+  users (5 roles: admin / owner / manager / cashier / accountant).
 
 ## Fiscalization (Fiskalizacija, CIS f73)
 

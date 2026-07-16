@@ -1,7 +1,7 @@
 {% extends "shell.html" %}
 {% block title %}Izvještaji — Nimbus POS{% endblock %}
 {% block content %}
-<h1>Izvještaji — {{ s.company_name }}</h1>
+<h1>Izvještaji — {{ s.brand_name }}</h1>
 <form class="toolbar" method="get" action="/reports">
   <label class="field" style="margin:0"><span>Od</span><input type="date" name="from" value="{{ from }}"></label>
   <label class="field" style="margin:0"><span>Do</span><input type="date" name="to" value="{{ to }}"></label>
@@ -28,6 +28,13 @@
     <table class="data">
       <thead><tr><th>Mjesec</th><th class="num">Računa</th><th class="num">Iznos</th></tr></thead>
       <tbody>{% for r in by_month %}<tr><td>{{ r.0 }}</td><td class="num">{{ r.2 }}</td><td class="num">{{ r.1 }} €</td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
+  <div class="card">
+    <h2>Po tvrtkama (pravnim osobama)</h2>
+    <table class="data">
+      <thead><tr><th>Tvrtka</th><th class="num">Računa</th><th class="num">Iznos</th></tr></thead>
+      <tbody>{% for r in by_company %}<tr><td>{{ r.0 }}</td><td class="num">{{ r.2 }}</td><td class="num">{{ r.1 }} €</td></tr>{% endfor %}</tbody>
     </table>
   </div>
   <div class="card">

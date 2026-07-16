@@ -233,12 +233,12 @@ pub async fn customer_search(
     }
     let rows: Vec<(i64, String, Option<String>, bool)> = sqlx::query_as(
         "SELECT id, name, loyalty_card_uid, loyalty_member FROM customers
-         WHERE company_id = $1 AND active
+         WHERE brand_id = $1 AND active
            AND (lower(loyalty_card_uid) = lower($2) OR name ILIKE '%' || $2 || '%')
          ORDER BY (lower(loyalty_card_uid) = lower($2)) DESC, name
          LIMIT 8",
     )
-    .bind(s.company_id)
+    .bind(s.brand_id)
     .bind(q)
     .fetch_all(&state.pool)
     .await?;
@@ -361,10 +361,10 @@ async fn build_cart_view(
     let (pricing, loyalty) = price_cart(state, s, form, &lines).await?;
     let customer_name = match form.customer_id {
         Some(cid) => sqlx::query_as::<_, (String,)>(
-            "SELECT name FROM customers WHERE id = $1 AND company_id = $2",
+            "SELECT name FROM customers WHERE id = $1 AND brand_id = $2",
         )
         .bind(cid)
-        .bind(s.company_id)
+        .bind(s.brand_id)
         .fetch_optional(&state.pool)
         .await?
         .map(|(n,)| n),
@@ -599,4 +599,86 @@ pub async fn checkout(
         jir_state: jir_state.to_string(),
         receipt_html,
     })
+}
+
+// ---------- fast operator switching ----------
+
+#[derive(Template)]
+#[template(path = "partials/pos_operators.html")]
+struct OperatorsPartial {
+    operators: Vec<(i64, String, bool)>, // id, name, has_pin
+}
+
+/// Fragment: operators of this brand available for switching.
+pub async fn operators(State(state): State<AppState>, s: Session) -> AppResult<Html<String>> {
+    s.require(s.role.can_sell())?;
+    let operators: Vec<(i64, String, bool)> = sqlx::query_as(
+        "SELECT id, display_name, (pin_hash IS NOT NULL) FROM users
+         WHERE brand_id = $1 AND active AND id <> $2
+           AND role IN ('owner', 'manager', 'cashier')
+         ORDER BY display_name",
+    )
+    .bind(s.brand_id)
+    .bind(s.sub)
+    .fetch_all(&state.pool)
+    .await?;
+    super::html(OperatorsPartial { operators })
+}
+
+#[derive(Deserialize)]
+pub struct SwitchForm {
+    pub user_id: i64,
+    #[serde(default)]
+    pub pin: String,
+}
+
+/// Switch the POS to another operator: requires an already-authenticated
+/// device session plus the target operator's PIN (or full password when no
+/// PIN is set). Mints a fresh JWT — receipts then carry the new operator.
+pub async fn switch_operator(
+    State(state): State<AppState>,
+    s: Session,
+    jar: axum_extra::extract::CookieJar,
+    Form(f): Form<SwitchForm>,
+) -> AppResult<axum::response::Response> {
+    use axum::response::IntoResponse;
+    s.require(s.role.can_sell())?;
+    let row: Option<(String, crate::auth::Role, Option<String>, Option<String>, Option<String>)> =
+        sqlx::query_as(
+            "SELECT display_name, role, oib, pin_hash, password_hash FROM users
+             WHERE id = $1 AND brand_id = $2 AND active
+               AND role IN ('owner', 'manager', 'cashier')",
+        )
+        .bind(f.user_id)
+        .bind(s.brand_id)
+        .fetch_optional(&state.pool)
+        .await?;
+    let Some((name, role, oib, pin_hash, password_hash)) = row else {
+        return Err(AppError::Bad("Operater nije dostupan.".into()));
+    };
+    let secret = f.pin.trim();
+    let ok = match &pin_hash {
+        Some(h) => crate::auth::verify_password(secret, h),
+        None => password_hash
+            .as_deref()
+            .map(|h| crate::auth::verify_password(secret, h))
+            .unwrap_or(false),
+    };
+    if !ok {
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        return Err(AppError::Bad("Pogrešan PIN.".into()));
+    }
+
+    let session = crate::auth::Session {
+        sub: f.user_id,
+        name,
+        role,
+        oib: oib.map(|v| v.trim().to_string()),
+        ..s
+    };
+    let cookie = crate::auth::issue_cookie(&state, session)?;
+    let mut resp = Html(String::new()).into_response();
+    resp.headers_mut()
+        .insert("HX-Refresh", axum::http::HeaderValue::from_static("true"));
+    Ok((jar.add(cookie), resp).into_response())
 }
