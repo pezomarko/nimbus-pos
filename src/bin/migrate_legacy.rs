@@ -424,38 +424,88 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     println!("products: {} (legacy {} across companies)", product_map.len(), products.len());
 
-    // ---- 6. Office assortment / stock ---------------------------------------
+    // ---- 6. Office assortment / stock + pricelists ---------------------------
+    // Legacy held the authoritative price per (office, product). In nimbus,
+    // prices live in pricelists: each office's differing-from-base prices
+    // become a pricelist, and offices with identical price sets share one.
     let rows: Vec<(i64, i64, Option<Decimal>, Option<i32>, Option<i32>, Option<bool>)> = sqlx::query_as(
         "SELECT offices_id, products_id, price, inventoryquantity, inventorydesiredquantity, disabled
-         FROM office_product",
+         FROM office_product ORDER BY offices_id, products_id",
     )
     .fetch_all(&legacy)
     .await?;
     let mut n_op = 0u32;
+    let mut office_prices: HashMap<i64, Vec<(i64, Decimal)>> = HashMap::new(); // legacy office -> [(new product, price)]
     for (loff, lprod, price, stock, desired, disabled) in rows {
         let Some(&noff) = office_map.get(&loff) else { continue };
         let Some(&lcomp) = office_company.get(&loff) else { continue };
         let Some(&nprod) = product_map.get(&(lprod, lcomp)) else { continue };
-        // Per-office price becomes an override only when it differs from base.
-        let override_price = match price {
-            Some(p) if Some(&p) != base_price.get(&lprod) => Some(round2(p)),
-            _ => None,
-        };
         sqlx::query(
-            "INSERT INTO office_products (office_id, product_id, price, stock, desired_stock, active)
-             VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (office_id, product_id) DO NOTHING",
+            "INSERT INTO office_products (office_id, product_id, stock, desired_stock, active)
+             VALUES ($1,$2,$3,$4,$5) ON CONFLICT (office_id, product_id) DO NOTHING",
         )
         .bind(noff)
         .bind(nprod)
-        .bind(override_price)
         .bind(Decimal::from(stock.unwrap_or(0).max(0)))
         .bind(Decimal::from(desired.unwrap_or(0).max(0)))
         .bind(!disabled.unwrap_or(false))
         .execute(&mut *tx)
         .await?;
         n_op += 1;
+        if let Some(p) = price {
+            if Some(&p) != base_price.get(&lprod) {
+                office_prices.entry(loff).or_default().push((nprod, round2(p)));
+            }
+        }
     }
-    println!("office stock rows: {n_op}");
+    // Dedupe: offices with the same (product -> price) set share one list.
+    let mut list_by_sig: HashMap<(i64, String), i64> = HashMap::new(); // (new company, signature) -> list id
+    let mut n_lists = 0u32;
+    let mut office_ids: Vec<i64> = office_prices.keys().copied().collect();
+    office_ids.sort();
+    for loff in office_ids {
+        let mut set = office_prices.remove(&loff).unwrap();
+        set.sort();
+        let sig = set.iter().map(|(p, pr)| format!("{p}:{pr}")).collect::<Vec<_>>().join(",");
+        let ncomp = company_map[&office_company[&loff]];
+        let noff = office_map[&loff];
+        let list_id = match list_by_sig.get(&(ncomp, sig.clone())) {
+            Some(&id) => id,
+            None => {
+                let office_name: (String,) = sqlx::query_as("SELECT name FROM offices WHERE id = $1")
+                    .bind(noff)
+                    .fetch_one(&mut *tx)
+                    .await?;
+                let (id,): (i64,) = sqlx::query_as(
+                    "INSERT INTO price_lists (company_id, name) VALUES ($1,$2) RETURNING id",
+                )
+                .bind(ncomp)
+                .bind(format!("Cjenik {}", office_name.0))
+                .fetch_one(&mut *tx)
+                .await?;
+                for (nprod, price) in &set {
+                    sqlx::query(
+                        "INSERT INTO price_list_items (price_list_id, product_id, price) VALUES ($1,$2,$3)
+                         ON CONFLICT (price_list_id, product_id) DO UPDATE SET price = EXCLUDED.price",
+                    )
+                    .bind(id)
+                    .bind(nprod)
+                    .bind(price)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+                list_by_sig.insert((ncomp, sig), id);
+                n_lists += 1;
+                id
+            }
+        };
+        sqlx::query("UPDATE offices SET price_list_id = $2 WHERE id = $1")
+            .bind(noff)
+            .bind(list_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    println!("office stock rows: {n_op} | pricelists: {n_lists}");
 
     // ---- 7. Invoices (RACUN) -------------------------------------------------
     let hrk_cutoff = NaiveDateTime::parse_from_str(HRK_CUTOFF, "%Y-%m-%dT%H:%M:%S").unwrap();

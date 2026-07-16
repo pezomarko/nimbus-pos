@@ -74,8 +74,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/categories", post(handlers::products::create_category))
         // Pricelists
         .route("/pricelists", get(handlers::pricelists::list).post(handlers::pricelists::create))
+        .route("/pricelists/assign", post(handlers::pricelists::assign))
         .route("/pricelists/{id}", get(handlers::pricelists::detail).post(handlers::pricelists::set_item))
-        .route("/pricelists/{id}/assign", post(handlers::pricelists::assign))
+        .route("/pricelists/{id}/rename", post(handlers::pricelists::rename))
+        .route("/pricelists/{id}/adjust", post(handlers::pricelists::adjust))
+        .route("/pricelists/{id}/fill", post(handlers::pricelists::fill_from_base))
+        .route("/pricelists/{id}/copy", post(handlers::pricelists::copy_from))
+        .route("/pricelists/{id}/delete", post(handlers::pricelists::delete))
         // Customers & loyalty
         .route("/customers", get(handlers::customers::list).post(handlers::customers::create))
         .route("/customers/{id}", get(handlers::customers::detail).post(handlers::customers::update))

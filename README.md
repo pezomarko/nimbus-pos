@@ -32,10 +32,12 @@ sized to serve thousands of clients from a single small server.
   once per year, computed — no pre-generated rows), one-time and permanent
   percentage discounts, purchase history.
 - **Products & pricing** — categories, per-product VAT rate, per-office
-  assortment with stock and desired stock. Price resolution:
-  office override → active pricelist (validity-dated) → base price.
-- **Pricelists** — named lists with validity dates, per-office assignment,
-  inline per-product price editing.
+  assortment with stock and desired stock. Prices live in pricelists;
+  the product's base price is the fallback for anything not on the
+  office's list.
+- **Pricelists** — the pricing workbench: any number of offices share one
+  list (change once, applies everywhere), inline per-product editing with
+  search, bulk ±% adjustment, copy-from-list, fill-from-base, rename.
 - **Ordering** — office restocking orders (draft → ordered → approved →
   delivered), auto-fill from below-desired-stock, delivery increments stock.
 - **Administration** — companies (OIB, VAT status, fiscal env, certificate

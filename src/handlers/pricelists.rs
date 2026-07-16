@@ -1,35 +1,54 @@
 use askama::Template;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::response::{Html, IntoResponse, Redirect};
 use axum::Form;
 use rust_decimal::Decimal;
 use serde::Deserialize;
 
 use crate::auth::Session;
-use crate::domain::eur;
+use crate::domain::{eur, round2};
 use crate::error::{AppError, AppResult};
 use crate::AppState;
+
+async fn owned_list(state: &AppState, s: &Session, id: i64) -> AppResult<String> {
+    let row: Option<(String,)> =
+        sqlx::query_as("SELECT name FROM price_lists WHERE id = $1 AND company_id = $2")
+            .bind(id)
+            .bind(s.company_id)
+            .fetch_optional(&state.pool)
+            .await?;
+    row.map(|(n,)| n).ok_or(AppError::NotFound)
+}
+
+// ---------- overview ----------
+
+pub struct ListRow {
+    pub id: i64,
+    pub name: String,
+    pub items: i64,
+    pub offices: String, // comma-joined office names using this list
+}
 
 #[derive(Template)]
 #[template(path = "pages/pricelists.html")]
 struct PricelistsPage {
     s: Session,
     active: &'static str,
-    lists: Vec<(i64, String, String, String, i64)>, // id, name, from, to, items
-    offices: Vec<(i64, String, Option<i64>)>,       // office, name, assigned list
+    lists: Vec<ListRow>,
+    offices: Vec<(i64, String, Option<i64>)>, // id, name, assigned list
 }
 
 pub async fn list(State(state): State<AppState>, s: Session) -> AppResult<Html<String>> {
     s.require(s.role.can_manage_catalog())?;
-    let lists: Vec<(i64, String, Option<chrono::NaiveDate>, Option<chrono::NaiveDate>, i64)> =
-        sqlx::query_as(
-            "SELECT pl.id, pl.name, pl.valid_from, pl.valid_to, COUNT(pli.product_id)
-             FROM price_lists pl LEFT JOIN price_list_items pli ON pli.price_list_id = pl.id
-             WHERE pl.company_id = $1 GROUP BY pl.id ORDER BY pl.id DESC",
-        )
-        .bind(s.company_id)
-        .fetch_all(&state.pool)
-        .await?;
+    let lists: Vec<(i64, String, i64, Option<String>)> = sqlx::query_as(
+        "SELECT pl.id, pl.name, COUNT(pli.product_id),
+                (SELECT string_agg(o.name, ', ' ORDER BY o.name) FROM offices o WHERE o.price_list_id = pl.id)
+         FROM price_lists pl LEFT JOIN price_list_items pli ON pli.price_list_id = pl.id
+         WHERE pl.company_id = $1 GROUP BY pl.id ORDER BY pl.name",
+    )
+    .bind(s.company_id)
+    .fetch_all(&state.pool)
+    .await?;
     let offices: Vec<(i64, String, Option<i64>)> = sqlx::query_as(
         "SELECT id, name, price_list_id FROM offices WHERE company_id = $1 AND active ORDER BY name",
     )
@@ -41,14 +60,11 @@ pub async fn list(State(state): State<AppState>, s: Session) -> AppResult<Html<S
         active: "pricelists",
         lists: lists
             .into_iter()
-            .map(|(id, n, f, t, c)| {
-                (
-                    id,
-                    n,
-                    f.map(|d| d.format("%d.%m.%Y").to_string()).unwrap_or_else(|| "—".into()),
-                    t.map(|d| d.format("%d.%m.%Y").to_string()).unwrap_or_else(|| "—".into()),
-                    c,
-                )
+            .map(|(id, name, items, offices)| ListRow {
+                id,
+                name,
+                items,
+                offices: offices.unwrap_or_default(),
             })
             .collect(),
         offices,
@@ -58,10 +74,9 @@ pub async fn list(State(state): State<AppState>, s: Session) -> AppResult<Html<S
 #[derive(Deserialize)]
 pub struct CreateForm {
     pub name: String,
+    /// "" = empty list, "base" = fill from base prices, "<id>" = copy another list.
     #[serde(default)]
-    pub valid_from: String,
-    #[serde(default)]
-    pub valid_to: String,
+    pub source: String,
 }
 
 pub async fn create(
@@ -73,16 +88,80 @@ pub async fn create(
     if f.name.trim().is_empty() {
         return Err(AppError::Bad("Naziv je obavezan.".into()));
     }
-    let from = chrono::NaiveDate::parse_from_str(&f.valid_from, "%Y-%m-%d").ok();
-    let to = chrono::NaiveDate::parse_from_str(&f.valid_to, "%Y-%m-%d").ok();
-    sqlx::query("INSERT INTO price_lists (company_id, name, valid_from, valid_to) VALUES ($1,$2,$3,$4)")
+    let mut tx = state.pool.begin().await?;
+    let (id,): (i64,) =
+        sqlx::query_as("INSERT INTO price_lists (company_id, name) VALUES ($1,$2) RETURNING id")
+            .bind(s.company_id)
+            .bind(f.name.trim())
+            .fetch_one(&mut *tx)
+            .await?;
+    match f.source.as_str() {
+        "" => {}
+        "base" => {
+            sqlx::query(
+                "INSERT INTO price_list_items (price_list_id, product_id, price)
+                 SELECT $1, id, price FROM products WHERE company_id = $2 AND active",
+            )
+            .bind(id)
+            .bind(s.company_id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        src => {
+            let src: i64 = src.parse().map_err(|_| AppError::Bad("Neispravan izvor.".into()))?;
+            sqlx::query(
+                "INSERT INTO price_list_items (price_list_id, product_id, price)
+                 SELECT $1, pli.product_id, pli.price FROM price_list_items pli
+                 JOIN price_lists pl ON pl.id = pli.price_list_id
+                 WHERE pli.price_list_id = $2 AND pl.company_id = $3",
+            )
+            .bind(id)
+            .bind(src)
+            .bind(s.company_id)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(Redirect::to(&format!("/pricelists/{id}")))
+}
+
+/// Assign an office to a pricelist (or back to base prices with empty value).
+#[derive(Deserialize)]
+pub struct AssignForm {
+    pub office_id: i64,
+    #[serde(default, deserialize_with = "super::empty_as_none")]
+    pub price_list_id: Option<i64>,
+}
+
+pub async fn assign(
+    State(state): State<AppState>,
+    s: Session,
+    Form(f): Form<AssignForm>,
+) -> AppResult<Html<String>> {
+    s.require(s.role.can_manage_catalog())?;
+    if let Some(pl) = f.price_list_id {
+        owned_list(&state, &s, pl).await?;
+    }
+    let updated = sqlx::query("UPDATE offices SET price_list_id = $3 WHERE id = $1 AND company_id = $2")
+        .bind(f.office_id)
         .bind(s.company_id)
-        .bind(f.name.trim())
-        .bind(from)
-        .bind(to)
+        .bind(f.price_list_id)
         .execute(&state.pool)
         .await?;
-    Ok(Redirect::to("/pricelists"))
+    if updated.rows_affected() == 0 {
+        return Err(AppError::NotFound);
+    }
+    Ok(Html("<span class=\"badge ok\">spremljeno</span>".into()))
+}
+
+// ---------- detail / workbench ----------
+
+pub struct ItemRow {
+    pub product_id: i64,
+    pub name: String,
+    pub base: String,
+    pub list_price: String, // "" = inherits base
 }
 
 #[derive(Template)]
@@ -92,28 +171,61 @@ struct DetailPage {
     active: &'static str,
     id: i64,
     name: String,
-    rows: Vec<(i64, String, String, String)>, // product id, name, base price, list price
+    offices: String,
+    other_lists: Vec<(i64, String)>,
+    rows: Vec<ItemRow>,
+    q: String,
+    priced: i64,
+    total: i64,
+}
+
+#[derive(Deserialize)]
+pub struct DetailQuery {
+    #[serde(default)]
+    pub q: String,
 }
 
 pub async fn detail(
     State(state): State<AppState>,
     s: Session,
     Path(id): Path<i64>,
+    Query(dq): Query<DetailQuery>,
 ) -> AppResult<Html<String>> {
     s.require(s.role.can_manage_catalog())?;
-    let head: Option<(String,)> =
-        sqlx::query_as("SELECT name FROM price_lists WHERE id = $1 AND company_id = $2")
-            .bind(id)
-            .bind(s.company_id)
-            .fetch_optional(&state.pool)
-            .await?;
-    let Some((name,)) = head else { return Err(AppError::NotFound) };
+    let name = owned_list(&state, &s, id).await?;
 
     let rows: Vec<(i64, String, Decimal, Option<Decimal>)> = sqlx::query_as(
         "SELECT p.id, p.name, p.price, pli.price
          FROM products p
          LEFT JOIN price_list_items pli ON pli.product_id = p.id AND pli.price_list_id = $2
-         WHERE p.company_id = $1 AND p.active ORDER BY p.name",
+         WHERE p.company_id = $1 AND p.active
+           AND ($3 = '' OR p.name ILIKE '%' || $3 || '%' OR p.barcode = $3)
+         ORDER BY p.name",
+    )
+    .bind(s.company_id)
+    .bind(id)
+    .bind(dq.q.trim())
+    .fetch_all(&state.pool)
+    .await?;
+
+    let (priced, total): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM price_list_items WHERE price_list_id = $1),
+                (SELECT COUNT(*) FROM products WHERE company_id = $2 AND active)",
+    )
+    .bind(id)
+    .bind(s.company_id)
+    .fetch_one(&state.pool)
+    .await?;
+
+    let (offices,): (Option<String>,) = sqlx::query_as(
+        "SELECT string_agg(name, ', ' ORDER BY name) FROM offices WHERE price_list_id = $1",
+    )
+    .bind(id)
+    .fetch_one(&state.pool)
+    .await?;
+
+    let other_lists: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT id, name FROM price_lists WHERE company_id = $1 AND id <> $2 ORDER BY name",
     )
     .bind(s.company_id)
     .bind(id)
@@ -125,12 +237,20 @@ pub async fn detail(
         active: "pricelists",
         id,
         name,
+        offices: offices.unwrap_or_default(),
+        other_lists,
         rows: rows
             .into_iter()
-            .map(|(pid, pname, base, lp)| {
-                (pid, pname, eur(base), lp.map(|v| format!("{v:.2}")).unwrap_or_default())
+            .map(|(pid, pname, base, lp)| ItemRow {
+                product_id: pid,
+                name: pname,
+                base: eur(base),
+                list_price: lp.map(|v| format!("{v:.2}")).unwrap_or_default(),
             })
             .collect(),
+        q: dq.q,
+        priced,
+        total,
     })
 }
 
@@ -141,7 +261,7 @@ pub struct ItemForm {
     pub price: String,
 }
 
-/// Set (or clear, when empty) one product's price on a pricelist.
+/// Inline edit: set (or clear, when emptied) one product's price on the list.
 pub async fn set_item(
     State(state): State<AppState>,
     s: Session,
@@ -149,15 +269,7 @@ pub async fn set_item(
     Form(f): Form<ItemForm>,
 ) -> AppResult<Html<String>> {
     s.require(s.role.can_manage_catalog())?;
-    let owned: Option<(i64,)> =
-        sqlx::query_as("SELECT id FROM price_lists WHERE id = $1 AND company_id = $2")
-            .bind(id)
-            .bind(s.company_id)
-            .fetch_optional(&state.pool)
-            .await?;
-    if owned.is_none() {
-        return Err(AppError::NotFound);
-    }
+    owned_list(&state, &s, id).await?;
     let raw = f.price.trim().replace(',', ".");
     if raw.is_empty() {
         sqlx::query("DELETE FROM price_list_items WHERE price_list_id = $1 AND product_id = $2")
@@ -168,39 +280,147 @@ pub async fn set_item(
         return Ok(Html("<span class=\"badge info\">osnovna</span>".into()));
     }
     let price: Decimal = raw.parse().map_err(|_| AppError::Bad("Neispravna cijena.".into()))?;
+    if price < Decimal::ZERO {
+        return Err(AppError::Bad("Cijena ne može biti negativna.".into()));
+    }
     sqlx::query(
         "INSERT INTO price_list_items (price_list_id, product_id, price) VALUES ($1,$2,$3)
          ON CONFLICT (price_list_id, product_id) DO UPDATE SET price = $3",
     )
     .bind(id)
     .bind(f.product_id)
-    .bind(price)
+    .bind(round2(price))
     .execute(&state.pool)
     .await?;
-    Ok(Html(format!("<span class=\"badge ok\">{} €</span>", eur(price))))
+    Ok(Html(format!("<span class=\"badge ok\">{} €</span>", eur(round2(price)))))
 }
 
 #[derive(Deserialize)]
-pub struct AssignForm {
-    pub office_id: i64,
-    /// Empty = detach the pricelist from the office.
-    #[serde(default)]
-    pub assign: bool,
+pub struct RenameForm {
+    pub name: String,
 }
 
-pub async fn assign(
+pub async fn rename(
     State(state): State<AppState>,
     s: Session,
     Path(id): Path<i64>,
-    Form(f): Form<AssignForm>,
+    Form(f): Form<RenameForm>,
 ) -> AppResult<impl IntoResponse> {
     s.require(s.role.can_manage_catalog())?;
-    let list_id = if f.assign { Some(id) } else { None };
-    sqlx::query("UPDATE offices SET price_list_id = $3 WHERE id = $1 AND company_id = $2")
-        .bind(f.office_id)
-        .bind(s.company_id)
-        .bind(list_id)
+    owned_list(&state, &s, id).await?;
+    if f.name.trim().is_empty() {
+        return Err(AppError::Bad("Naziv je obavezan.".into()));
+    }
+    sqlx::query("UPDATE price_lists SET name = $2 WHERE id = $1")
+        .bind(id)
+        .bind(f.name.trim())
         .execute(&state.pool)
         .await?;
+    Ok(Redirect::to(&format!("/pricelists/{id}")))
+}
+
+#[derive(Deserialize)]
+pub struct AdjustForm {
+    /// Percent change, e.g. "5" or "-10".
+    pub percent: String,
+}
+
+/// Bulk-adjust every price on the list by ±N %.
+pub async fn adjust(
+    State(state): State<AppState>,
+    s: Session,
+    Path(id): Path<i64>,
+    Form(f): Form<AdjustForm>,
+) -> AppResult<impl IntoResponse> {
+    s.require(s.role.can_manage_catalog())?;
+    owned_list(&state, &s, id).await?;
+    let pct: Decimal = f
+        .percent
+        .trim()
+        .replace(',', ".")
+        .parse()
+        .map_err(|_| AppError::Bad("Neispravan postotak.".into()))?;
+    if pct <= Decimal::from(-100) {
+        return Err(AppError::Bad("Postotak mora biti veći od -100.".into()));
+    }
+    sqlx::query(
+        "UPDATE price_list_items SET price = ROUND(price * (1 + $2::numeric / 100), 2)
+         WHERE price_list_id = $1",
+    )
+    .bind(id)
+    .bind(pct)
+    .execute(&state.pool)
+    .await?;
+    Ok(Redirect::to(&format!("/pricelists/{id}")))
+}
+
+/// Add every product that has no price on this list yet, at its base price —
+/// turns a sparse list into a complete price sheet.
+pub async fn fill_from_base(
+    State(state): State<AppState>,
+    s: Session,
+    Path(id): Path<i64>,
+) -> AppResult<impl IntoResponse> {
+    s.require(s.role.can_manage_catalog())?;
+    owned_list(&state, &s, id).await?;
+    sqlx::query(
+        "INSERT INTO price_list_items (price_list_id, product_id, price)
+         SELECT $1, p.id, p.price FROM products p
+         WHERE p.company_id = $2 AND p.active
+         ON CONFLICT (price_list_id, product_id) DO NOTHING",
+    )
+    .bind(id)
+    .bind(s.company_id)
+    .execute(&state.pool)
+    .await?;
+    Ok(Redirect::to(&format!("/pricelists/{id}")))
+}
+
+#[derive(Deserialize)]
+pub struct CopyForm {
+    pub source_id: i64,
+}
+
+/// Copy all prices from another list (overwrites overlapping items).
+pub async fn copy_from(
+    State(state): State<AppState>,
+    s: Session,
+    Path(id): Path<i64>,
+    Form(f): Form<CopyForm>,
+) -> AppResult<impl IntoResponse> {
+    s.require(s.role.can_manage_catalog())?;
+    owned_list(&state, &s, id).await?;
+    owned_list(&state, &s, f.source_id).await?;
+    sqlx::query(
+        "INSERT INTO price_list_items (price_list_id, product_id, price)
+         SELECT $1, product_id, price FROM price_list_items WHERE price_list_id = $2
+         ON CONFLICT (price_list_id, product_id) DO UPDATE SET price = EXCLUDED.price",
+    )
+    .bind(id)
+    .bind(f.source_id)
+    .execute(&state.pool)
+    .await?;
+    Ok(Redirect::to(&format!("/pricelists/{id}")))
+}
+
+/// Delete a pricelist (only when no office uses it).
+pub async fn delete(
+    State(state): State<AppState>,
+    s: Session,
+    Path(id): Path<i64>,
+) -> AppResult<impl IntoResponse> {
+    s.require(s.role.can_manage_catalog())?;
+    owned_list(&state, &s, id).await?;
+    let (in_use,): (i64,) =
+        sqlx::query_as("SELECT COUNT(*) FROM offices WHERE price_list_id = $1")
+            .bind(id)
+            .fetch_one(&state.pool)
+            .await?;
+    if in_use > 0 {
+        return Err(AppError::Bad(format!(
+            "Cjenik koristi {in_use} poslovnica — prvo ih prebacite na drugi cjenik."
+        )));
+    }
+    sqlx::query("DELETE FROM price_lists WHERE id = $1").bind(id).execute(&state.pool).await?;
     Ok(Redirect::to("/pricelists"))
 }

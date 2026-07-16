@@ -11,19 +11,16 @@ use crate::domain::{decode_cart, encode_cart, eur, round2, CartLine, PaymentMeth
 use crate::error::{AppError, AppResult};
 use crate::AppState;
 
-/// Effective price: office override → active pricelist → base price.
+/// Effective price: the office's pricelist → base price.
 const GRID_SQL: &str = "
     SELECT p.id, p.name, p.vat_rate, p.is_service,
-           COALESCE(op.price, pli.price, p.price) AS price,
+           COALESCE(pli.price, p.price) AS price,
            op.stock, c.name AS category
     FROM office_products op
     JOIN products p ON p.id = op.product_id
     JOIN offices o ON o.id = op.office_id
     LEFT JOIN categories c ON c.id = p.category_id
-    LEFT JOIN price_lists pl ON pl.id = o.price_list_id
-        AND (pl.valid_from IS NULL OR pl.valid_from <= CURRENT_DATE)
-        AND (pl.valid_to IS NULL OR pl.valid_to >= CURRENT_DATE)
-    LEFT JOIN price_list_items pli ON pli.price_list_id = pl.id AND pli.product_id = p.id
+    LEFT JOIN price_list_items pli ON pli.price_list_id = o.price_list_id AND pli.product_id = p.id
     WHERE op.office_id = $1 AND op.active AND p.active
       AND (p.is_service OR op.stock > 0)
       AND ($2 = '' OR p.name ILIKE '%' || $2 || '%' OR p.barcode = $2)
@@ -161,14 +158,11 @@ pub async fn cart(
                 line.qty += Decimal::ONE;
             } else {
                 let row: Option<(String, Decimal, Decimal, bool)> = sqlx::query_as(
-                    "SELECT p.name, COALESCE(op.price, pli.price, p.price), p.vat_rate, p.is_service
+                    "SELECT p.name, COALESCE(pli.price, p.price), p.vat_rate, p.is_service
                      FROM office_products op
                      JOIN products p ON p.id = op.product_id
                      JOIN offices o ON o.id = op.office_id
-                     LEFT JOIN price_lists pl ON pl.id = o.price_list_id
-                         AND (pl.valid_from IS NULL OR pl.valid_from <= CURRENT_DATE)
-                         AND (pl.valid_to IS NULL OR pl.valid_to >= CURRENT_DATE)
-                     LEFT JOIN price_list_items pli ON pli.price_list_id = pl.id AND pli.product_id = p.id
+                     LEFT JOIN price_list_items pli ON pli.price_list_id = o.price_list_id AND pli.product_id = p.id
                      WHERE op.office_id = $1 AND op.product_id = $2 AND op.active AND p.active",
                 )
                 .bind(s.office_id)
@@ -426,14 +420,11 @@ pub async fn checkout(
     // Re-read authoritative prices; the cart JSON is client-round-tripped.
     let ids: Vec<i64> = lines.iter().map(|l| l.product_id).collect();
     let rows: Vec<(i64, String, Decimal, Decimal, bool)> = sqlx::query_as(
-        "SELECT p.id, p.name, COALESCE(op.price, pli.price, p.price), p.vat_rate, p.is_service
+        "SELECT p.id, p.name, COALESCE(pli.price, p.price), p.vat_rate, p.is_service
          FROM office_products op
          JOIN products p ON p.id = op.product_id
          JOIN offices o ON o.id = op.office_id
-         LEFT JOIN price_lists pl ON pl.id = o.price_list_id
-             AND (pl.valid_from IS NULL OR pl.valid_from <= CURRENT_DATE)
-             AND (pl.valid_to IS NULL OR pl.valid_to >= CURRENT_DATE)
-         LEFT JOIN price_list_items pli ON pli.price_list_id = pl.id AND pli.product_id = p.id
+         LEFT JOIN price_list_items pli ON pli.price_list_id = o.price_list_id AND pli.product_id = p.id
          WHERE op.office_id = $1 AND op.product_id = ANY($2)",
     )
     .bind(s.office_id)
