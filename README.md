@@ -88,6 +88,29 @@ bundle with the FINA CA chain.
 Set the company's fiscal environment to `test` first, make a sale, and confirm
 a JIR arrives before switching to `production`.
 
+## eRačun — Fiskalizacija 2.0 (ePoslovanje.hr)
+
+Plain invoices and storno only, as UBL 2.1 per CIUS-2025
+(`Invoice` 380 / `CreditNote` 381 with a reference to the original).
+The intermediary validates, signs, fiscalizes and delivers the document.
+
+Setup:
+1. Register at https://test.eposlovanje.hr/client/register (test) or
+   https://eracun.eposlovanje.hr/client/register (production) and copy the
+   API key into `.env` → `EPOSLOVANJE_API_KEY`. `EPOSLOVANJE_ENV` picks the
+   server (`test`/`production`).
+2. Multiple legal entities with separate ePoslovanje accounts: put each
+   company's key into `companies.eposlovanje_api_key` (overrides the .env
+   default per company).
+3. On an invoice's detail page the **eRačun** panel sends the document:
+   customers with an OIB go as standard B2B eRačun; customers with only an
+   e-mail go with `sendAsEmail` (B2C download link). Status (Poslan /
+   Isporučen / Odbijen / Plaćen…) refreshes from the intermediary on demand.
+
+Generated documents validate against the official UBL 2.1 XSD; regenerate
+samples for external validation with
+`EINVOICE_DUMP_DIR=/tmp cargo test dump_ubl`.
+
 ## Running
 
 ```sh

@@ -9,6 +9,13 @@ pub struct Config {
     pub fiscal_ca_pem: Option<String>,
     /// Seconds between fiscalization retry sweeps.
     pub fiscal_retry_secs: u64,
+    /// ePoslovanje.hr (Fiskalizacija 2.0 / eRačun) — default API key;
+    /// a company row can override it for multi-entity setups.
+    pub eposlovanje_api_key: Option<String>,
+    /// "test" (test.eposlovanje.hr) or "production" (eracun.eposlovanje.hr).
+    pub eposlovanje_env: String,
+    /// softwareId sent with every eDocument.
+    pub eposlovanje_software_id: String,
 }
 
 impl Config {
@@ -29,6 +36,10 @@ impl Config {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(120),
+            eposlovanje_api_key: env::var("EPOSLOVANJE_API_KEY").ok().filter(|v| !v.trim().is_empty()),
+            eposlovanje_env: env::var("EPOSLOVANJE_ENV").unwrap_or_else(|_| "test".into()),
+            eposlovanje_software_id: env::var("EPOSLOVANJE_SOFTWARE_ID")
+                .unwrap_or_else(|_| "NIMBUS-POS-1".into()),
         }
     }
 }

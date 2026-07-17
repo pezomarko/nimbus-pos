@@ -34,8 +34,11 @@
       </tbody>
     </table>
   </div>
-  <div class="card">
-    {{ receipt_html|safe }}
+  <div>
+    <div hx-get="/invoices/{{ id }}/einvoice" hx-trigger="load" hx-swap="outerHTML"></div>
+    <div class="card">
+      {{ receipt_html|safe }}
+    </div>
   </div>
 </div>
 {% endblock %}

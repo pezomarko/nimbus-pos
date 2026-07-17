@@ -22,7 +22,7 @@ chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "0.10"
 uuid = { version = "1", features = ["v4", "serde"] }
 openssl = "0.10"
-reqwest = { version = "0.12", default-features = false, features = ["native-tls", "charset"] }
+reqwest = { version = "0.12", default-features = false, features = ["native-tls", "charset", "json"] }
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

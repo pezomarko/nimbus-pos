@@ -1,6 +1,7 @@
 mod auth;
 mod config;
 mod domain;
+mod einvoice;
 mod error;
 mod fiscal;
 mod handlers;
@@ -65,6 +66,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/invoices/{id}/receipt", get(handlers::invoices::receipt))
         .route("/invoices/{id}/storno", post(handlers::invoices::storno))
         .route("/invoices/{id}/fiscalize", post(handlers::invoices::refiscalize))
+        .route("/invoices/{id}/einvoice", get(handlers::invoices::einvoice_panel).post(handlers::invoices::einvoice_send))
+        .route("/invoices/{id}/einvoice/refresh", post(handlers::invoices::einvoice_refresh))
         .route("/reports", get(handlers::reports::overview))
         // Cash register
         .route("/register", get(handlers::register::state))

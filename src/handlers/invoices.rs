@@ -462,3 +462,245 @@ pub async fn refiscalize(
         Err(e) => Ok(Html(format!("<div class=\"alert err\">Neuspjelo: {e}</div>"))),
     }
 }
+
+// ---------- eRačun (Fiskalizacija 2.0, ePoslovanje.hr) ----------
+
+#[derive(Template)]
+#[template(path = "partials/einvoice.html")]
+struct EinvoicePanel {
+    invoice_id: i64,
+    einvoice_id: Option<i64>,
+    status: String,
+    sent_at: String,
+    error: String,
+    can_send: bool,
+    mode: &'static str, // "b2b" | "b2c" | "none"
+    customer: String,
+}
+
+async fn einvoice_panel_data(state: &AppState, s: &Session, id: i64) -> AppResult<EinvoicePanel> {
+    let row: Option<(Option<i64>, Option<String>, Option<DateTime<Utc>>, Option<String>, Option<String>, Option<String>, Option<String>)> =
+        sqlx::query_as(
+            "SELECT i.einvoice_id, i.einvoice_status, i.einvoice_sent_at, i.einvoice_error,
+                    c.name, c.oib, c.email
+             FROM invoices i
+             JOIN companies cx ON cx.id = i.company_id
+             LEFT JOIN customers c ON c.id = i.customer_id
+             WHERE i.id = $1 AND cx.brand_id = $2",
+        )
+        .bind(id)
+        .bind(s.brand_id)
+        .fetch_optional(&state.pool)
+        .await?;
+    let Some((eid, status, sent_at, error, cust_name, cust_oib, cust_email)) = row else {
+        return Err(AppError::NotFound);
+    };
+    let has_oib = cust_oib
+        .as_deref()
+        .map(|o| o.trim().len() == 11 && o.trim().chars().all(|c| c.is_ascii_digit()))
+        .unwrap_or(false);
+    let has_email = cust_email.as_deref().map(|e| e.contains('@')).unwrap_or(false);
+    let mode = if cust_name.is_none() {
+        "none"
+    } else if has_oib {
+        "b2b"
+    } else if has_email {
+        "b2c"
+    } else {
+        "none"
+    };
+    Ok(EinvoicePanel {
+        invoice_id: id,
+        einvoice_id: eid,
+        status: status.unwrap_or_default(),
+        sent_at: sent_at
+            .map(|t| t.with_timezone(&Zagreb).format("%d.%m.%Y %H:%M").to_string())
+            .unwrap_or_default(),
+        error: error.unwrap_or_default(),
+        can_send: eid.is_none() && mode != "none",
+        mode,
+        customer: cust_name.unwrap_or_default(),
+    })
+}
+
+pub async fn einvoice_panel(
+    State(state): State<AppState>,
+    s: Session,
+    Path(id): Path<i64>,
+) -> AppResult<Html<String>> {
+    super::html(einvoice_panel_data(&state, &s, id).await?)
+}
+
+pub async fn einvoice_send(
+    State(state): State<AppState>,
+    s: Session,
+    Path(id): Path<i64>,
+) -> AppResult<Html<String>> {
+    s.require(s.role.can_sell() || s.role.can_view_reports())?;
+
+    let head: Option<(String, DateTime<Utc>, Decimal, PaymentMethod, Option<i64>, i64, Option<i64>)> =
+        sqlx::query_as(
+            "SELECT i.display_number, i.issued_at, i.total, i.payment_method, i.reversal_of,
+                    i.company_id, i.einvoice_id
+             FROM invoices i JOIN companies co ON co.id = i.company_id
+             WHERE i.id = $1 AND co.brand_id = $2",
+        )
+        .bind(id)
+        .bind(s.brand_id)
+        .fetch_optional(&state.pool)
+        .await?;
+    let Some((number, issued_at, total, payment, reversal_of, company_id, already)) = head else {
+        return Err(AppError::NotFound);
+    };
+    let (co_name, co_oib, co_addr, co_city, co_iban, vat_liable): (String, String, String, String, Option<String>, bool) =
+        sqlx::query_as(
+            "SELECT name, oib, address, city, iban, vat_liable FROM companies WHERE id = $1",
+        )
+        .bind(company_id)
+        .fetch_one(&state.pool)
+        .await?;
+    let (oper_name, oper_oib, cust_name, cust_oib, cust_addr, cust_email): (String, Option<String>, Option<String>, Option<String>, Option<String>, Option<String>) =
+        sqlx::query_as(
+            "SELECT u.display_name, u.oib, c.name, c.oib, c.address, c.email
+             FROM invoices i
+             JOIN users u ON u.id = i.user_id
+             LEFT JOIN customers c ON c.id = i.customer_id
+             WHERE i.id = $1",
+        )
+        .bind(id)
+        .fetch_one(&state.pool)
+        .await?;
+    if already.is_some() {
+        return Err(AppError::Bad("eRačun je već poslan za ovaj dokument.".into()));
+    }
+    let Some(cust_name) = cust_name else {
+        return Err(AppError::Bad("Račun nema kupca — eRačun nije moguć.".into()));
+    };
+    let cust_oib = cust_oib
+        .map(|o| o.trim().to_string())
+        .filter(|o| o.len() == 11 && o.chars().all(|c| c.is_ascii_digit()));
+    let send_as_email = cust_oib.is_none();
+    if send_as_email && !cust_email.as_deref().map(|e| e.contains('@')).unwrap_or(false) {
+        return Err(AppError::Bad("Kupac nema OIB ni e-mail — eRačun nije moguć.".into()));
+    }
+
+    // Line amounts: gross scaled by the invoice-level discount so document
+    // totals match the charged amount; storno sends positive amounts as a
+    // CreditNote referencing the original.
+    let items: Vec<(String, Decimal, Decimal, Decimal)> = sqlx::query_as(
+        "SELECT name, quantity, line_total, vat_rate FROM invoice_items WHERE invoice_id = $1 ORDER BY id",
+    )
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await?;
+    let items_sum: Decimal = items.iter().map(|i| i.2).sum();
+    let factor = if items_sum.is_zero() { Decimal::ONE } else { total / items_sum };
+    let is_credit_note = reversal_of.is_some();
+    let lines = items
+        .into_iter()
+        .map(|(name, qty, line_total, vat)| crate::einvoice::DocLine {
+            name,
+            quantity: qty.abs(),
+            gross_total: crate::domain::round2((line_total * factor).abs()),
+            vat_rate: vat,
+        })
+        .collect();
+
+    let reference = match reversal_of {
+        Some(orig) => {
+            let orig_row: Option<(String, DateTime<Utc>)> =
+                sqlx::query_as("SELECT display_number, issued_at FROM invoices WHERE id = $1")
+                    .bind(orig)
+                    .fetch_optional(&state.pool)
+                    .await?;
+            orig_row
+        }
+        None => None,
+    };
+
+    let doc = crate::einvoice::EDocument {
+        is_credit_note,
+        number: number.clone(),
+        issued_at,
+        reference,
+        supplier: crate::einvoice::DocParty {
+            name: co_name,
+            oib: Some(co_oib.trim().to_string()),
+            street: co_addr,
+            city: co_city,
+            email: None,
+        },
+        supplier_vat_liable: vat_liable,
+        supplier_iban: co_iban,
+        operator_name: oper_name,
+        operator_oib: oper_oib.map(|o| o.trim().to_string()).or_else(|| Some(co_oib.trim().to_string())),
+        customer: crate::einvoice::DocParty {
+            name: cust_name,
+            oib: cust_oib,
+            street: cust_addr.unwrap_or_default(),
+            city: String::new(),
+            email: cust_email,
+        },
+        payment,
+        lines,
+    };
+
+    let cfg = crate::einvoice::resolve_config(&state.pool, &state.config, company_id).await?;
+    let ubl = crate::einvoice::build_ubl(&doc);
+    match crate::einvoice::send_document(&state.http, &cfg, &ubl, send_as_email).await {
+        Ok(resp) => {
+            sqlx::query(
+                "UPDATE invoices SET einvoice_id = $2, einvoice_status = 'Zaprimljen',
+                        einvoice_sent_at = now(), einvoice_error = NULL WHERE id = $1",
+            )
+            .bind(id)
+            .bind(resp.id)
+            .execute(&state.pool)
+            .await?;
+            tracing::info!(invoice = id, edoc = resp.id, "eRačun sent: {}", resp.message);
+        }
+        Err(e) => {
+            sqlx::query("UPDATE invoices SET einvoice_error = $2 WHERE id = $1")
+                .bind(id)
+                .bind(e.to_string())
+                .execute(&state.pool)
+                .await?;
+        }
+    }
+    super::html(einvoice_panel_data(&state, &s, id).await?)
+}
+
+pub async fn einvoice_refresh(
+    State(state): State<AppState>,
+    s: Session,
+    Path(id): Path<i64>,
+) -> AppResult<Html<String>> {
+    let row: Option<(Option<i64>, i64)> = sqlx::query_as(
+        "SELECT i.einvoice_id, i.company_id FROM invoices i
+         JOIN companies cx ON cx.id = i.company_id
+         WHERE i.id = $1 AND cx.brand_id = $2",
+    )
+    .bind(id)
+    .bind(s.brand_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some((Some(edoc), company_id)) = row else { return Err(AppError::NotFound) };
+    let cfg = crate::einvoice::resolve_config(&state.pool, &state.config, company_id).await?;
+    match crate::einvoice::fetch_status(&state.http, &cfg, edoc).await {
+        Ok(label) => {
+            sqlx::query("UPDATE invoices SET einvoice_status = $2, einvoice_error = NULL WHERE id = $1")
+                .bind(id)
+                .bind(&label)
+                .execute(&state.pool)
+                .await?;
+        }
+        Err(e) => {
+            sqlx::query("UPDATE invoices SET einvoice_error = $2 WHERE id = $1")
+                .bind(id)
+                .bind(e.to_string())
+                .execute(&state.pool)
+                .await?;
+        }
+    }
+    super::html(einvoice_panel_data(&state, &s, id).await?)
+}

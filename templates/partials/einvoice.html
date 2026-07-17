@@ -1,0 +1,26 @@
+<div class="card" id="einvoice-panel">
+  <h2>eRačun (Fiskalizacija 2.0)</h2>
+  {% if let Some(eid) = einvoice_id %}
+  <p>
+    <span class="badge ok">poslan</span>
+    ePoslovanje ID: <span class="mono">{{ eid }}</span> · {{ sent_at }}
+    {% if !status.is_empty() %} · status: <strong>{{ status }}</strong>{% endif %}
+  </p>
+  <button class="btn secondary sm" hx-post="/invoices/{{ invoice_id }}/einvoice/refresh"
+          hx-target="#einvoice-panel" hx-swap="outerHTML">Osvježi status</button>
+  {% else if can_send %}
+  <p class="muted">
+    Kupac: <strong>{{ customer }}</strong> ·
+    {% if mode == "b2b" %}slanje kao eRačun (B2B, po OIB-u){% else %}slanje e-mailom (B2C link za preuzimanje){% endif %}
+  </p>
+  <button class="btn" hx-post="/invoices/{{ invoice_id }}/einvoice"
+          hx-target="#einvoice-panel" hx-swap="outerHTML"
+          hx-confirm="Poslati eRačun preko ePoslovanje.hr?"
+          hx-disabled-elt="this">📤 Pošalji eRačun</button>
+  {% else %}
+  <p class="muted">eRačun nije moguć: račun nema kupca s OIB-om ili e-mail adresom.</p>
+  {% endif %}
+  {% if !error.is_empty() %}
+  <div class="alert err" style="margin-top:.6rem">{{ error }}</div>
+  {% endif %}
+</div>
