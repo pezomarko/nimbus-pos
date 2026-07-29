@@ -1,0 +1,37 @@
+{% extends "shell.html" %}
+{% block title %}Ulazni eRačuni — Nimbus POS{% endblock %}
+{% block content %}
+<h1>Ulazni eRačuni</h1>
+<p class="muted">Od 1.1.2026. svi poslovni subjekti moraju zaprimati eRačune. Lista se povlači s
+ePoslovanje računa svake tvrtke (API ključ u Postavkama ili .env); dokumenti se otvaraju i
+odobravaju/odbijaju na portalu ePoslovanje.</p>
+<div class="toolbar">
+  <form method="post" action="/eracuni/refresh">
+    <button class="btn" type="submit">🔄 Dohvati nove (zadnjih 90 dana)</button>
+  </form>
+</div>
+{% if !error.is_empty() %}
+<div class="alert err">Dohvat nije uspio: {{ error }}<br>
+<span class="muted">Provjerite API ključ i, po potrebi, putanju ulaznih dokumenata s ePoslovanje podrškom (doc.eposlovanje.hr).</span></div>
+{% endif %}
+<div class="card table-wrap">
+  <table class="data">
+    <thead><tr><th>Tvrtka (primatelj)</th><th>Pošiljatelj</th><th>OIB</th><th>Broj</th><th>Datum</th><th class="num">Iznos</th><th>Status</th><th>Dohvaćeno</th></tr></thead>
+    <tbody>
+      {% for r in rows %}
+      <tr>
+        <td>{{ r.company }}</td>
+        <td>{{ r.sender }}</td>
+        <td class="mono">{{ r.sender_oib }}</td>
+        <td>{{ r.number }}</td>
+        <td>{{ r.issued }}</td>
+        <td class="num">{% if !r.amount.is_empty() %}{{ r.amount }} €{% endif %}</td>
+        <td>{{ r.status }}</td>
+        <td class="muted">{{ r.fetched }}</td>
+      </tr>
+      {% endfor %}
+      {% if rows.is_empty() %}<tr><td colspan="8" class="muted">Nema zaprimljenih eRačuna. Kliknite „Dohvati nove".</td></tr>{% endif %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

@@ -1,26 +1,36 @@
-<div class="card" style="padding:.8rem" id="operator-switch">
-  <h2 style="margin-bottom:.5rem">Promjena operatera</h2>
-  {% if operators.is_empty() %}
-  <p class="muted">Nema drugih aktivnih operatera u brendu.</p>
-  {% else %}
-  <form hx-post="/pos/switch" hx-target="#switch-error">
-    <div style="display:flex;flex-direction:column;gap:.35rem;max-height:220px;overflow-y:auto">
-      {% for o in operators %}
-      <label style="display:flex;gap:.5rem;align-items:center;font-size:.9rem">
-        <input style="width:auto" type="radio" name="user_id" value="{{ o.0 }}" required>
-        {{ o.1 }} {% if !o.2 %}<span class="muted">(lozinka)</span>{% endif %}
-      </label>
-      {% endfor %}
-    </div>
-    <div class="form-row" style="margin-top:.6rem">
-      <label class="field" style="margin:0"><span>PIN / lozinka</span>
-        <input type="password" name="pin" inputmode="numeric" autocomplete="off" required>
-      </label>
-      <button class="btn" style="align-self:end" type="submit">Prebaci</button>
-    </div>
+{% macro ops(list) %}
+{% for o in list %}
+<button class="op-row" type="button" hx-post="/pos/switch"
+        hx-vals='{"user_id": {{ o.id }}}' hx-target="#switch-error">
+  <span class="op-text">
+    <span class="op-name">{{ o.name }}</span>
+    {% if !o.hint.is_empty() %}<span class="muted op-hint">{{ o.hint }}</span>{% endif %}
+  </span>
+  <span class="op-go">›</span>
+</button>
+{% endfor %}
+{% endmacro %}
+<dialog id="op-dialog" class="dlg-dismiss ctx-dlg">
+  <div class="dlg-head"><h3>Promjena operatera</h3></div>
+  <button class="dlg-close" type="button" onclick="this.closest('dialog').close()" aria-label="Zatvori">×</button>
+  <div class="dlg-body" tabindex="-1" autofocus>
+    {% if same_office.is_empty() && same_company.is_empty() && others.is_empty() %}
+    <p class="muted">Nema drugih aktivnih operatera u brendu.</p>
+    {% else %}
+    {% if !same_office.is_empty() %}
+    <div class="op-group">Ova poslovnica</div>
+    <div class="op-list">{% call ops(same_office) %}</div>
+    {% endif %}
+    {% if !same_company.is_empty() %}
+    <div class="op-group">Druge poslovnice</div>
+    <div class="op-list">{% call ops(same_company) %}</div>
+    {% endif %}
+    {% if !others.is_empty() %}
+    <div class="op-group">Druge tvrtke u brendu</div>
+    <div class="op-list">{% call ops(others) %}</div>
+    {% endif %}
     <div id="switch-error"></div>
-  </form>
-  {% endif %}
-  <button class="btn secondary sm" style="margin-top:.5rem" type="button"
-          onclick="document.getElementById('operator-switch').remove()">Zatvori</button>
-</div>
+    {% endif %}
+  </div>
+</dialog>
+<script>document.getElementById('op-dialog').showModal()</script>

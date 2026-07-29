@@ -1,0 +1,8 @@
+<button type="button" class="icon-choice {% if icon.is_empty() %}sel{% endif %}" title="Bez ikone"
+        hx-post="/products/{{ pid }}/icon" hx-vals='{"icon":""}'
+        hx-target="closest details" hx-swap="outerHTML">∅</button>
+{% for i in icons %}
+<button type="button" class="icon-choice {% if icon.as_str() == i.slug %}sel{% endif %}" title="{{ i.label }}"
+        hx-post="/products/{{ pid }}/icon" hx-vals='{"icon":"{{ i.slug }}"}'
+        hx-target="closest details" hx-swap="outerHTML"><img class="icon-img" src="/static/icons/{{ i.slug }}.svg" alt="{{ i.label }}"></button>
+{% endfor %}

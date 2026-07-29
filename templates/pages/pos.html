@@ -6,13 +6,15 @@
     <div class="toolbar">
       <input type="search" name="q" placeholder="Traži proizvod ili skeniraj barkod…"
              hx-get="/pos/grid" hx-trigger="input changed delay:250ms, search" hx-target="#pos-grid"
-             autocomplete="off" style="max-width:420px">
+             hx-include="#pos-filter" autocomplete="off" style="max-width:420px">
+      <button class="btn success" type="button"
+              onclick="document.getElementById('new-item-dialog').showModal()">➕ Nova stavka</button>
       <div class="grow"></div>
-      <span class="badge info">👤 {{ s.name }}</span>
-      <button class="btn secondary sm" type="button" title="Promjena operatera"
-              hx-get="/pos/operators" hx-target="#operator-area" hx-swap="innerHTML">⇄ Operater</button>
+      <button class="btn secondary sm ctx-toolbar-btn" type="button" title="Promjena poslovnice"
+              hx-get="/context/offices" hx-target="#ctx-modal" hx-swap="innerHTML">📍 <span class="trunc">{{ s.office_name }}</span></button>
+      <button class="btn secondary sm ctx-toolbar-btn" type="button" title="Promjena operatera"
+              hx-get="/pos/operators" hx-target="#ctx-modal" hx-swap="innerHTML">👤 <span class="trunc">{{ s.name }}</span></button>
     </div>
-    <div id="operator-area"></div>
     <div id="pos-grid">
       {% include "partials/pos_grid.html" %}
     </div>
@@ -23,4 +25,49 @@
     </div>
   </aside>
 </div>
+
+<dialog id="new-item-dialog">
+  <form hx-post="/pos/cart" hx-vals='{"op":"add_custom"}'
+        hx-include="#cart-form" hx-target="#cart-panel"
+        hx-on::after-request="if(event.detail.successful){this.reset();document.getElementById('new-item-dialog').close()}">
+    <h3 style="margin-top:0">Dodaj novu stavku</h3>
+    <label class="field"><span>Naziv *</span>
+      <input name="item_name" required maxlength="200" autocomplete="off" autofocus>
+    </label>
+    <div class="form-row">
+      <label class="field"><span>Cijena € *</span>
+        <input name="item_price" inputmode="decimal" required placeholder="0,00" autocomplete="off">
+      </label>
+      <label class="field"><span>Količina</span>
+        <input name="item_qty" inputmode="decimal" value="1" autocomplete="off">
+      </label>
+    </div>
+    <div class="form-row">
+      <label class="field"><span>PDV %</span>
+        <select name="item_vat">
+          <option value="25">25 %</option>
+          <option value="13">13 %</option>
+          <option value="5">5 %</option>
+          <option value="0">0 %</option>
+        </select>
+      </label>
+      <label class="field"><span>Jed. mjere</span>
+        <input name="item_unit" placeholder="kom" maxlength="15" autocomplete="off">
+      </label>
+    </div>
+    {% if s.role.can_manage_catalog() %}
+    <label style="display:flex;gap:.4rem;align-items:center;margin-bottom:.4rem">
+      <input style="width:auto" type="checkbox" name="item_save" value="true"> Spremi u cjenik (trajno)
+    </label>
+    <label style="display:flex;gap:.4rem;align-items:center;margin-bottom:.4rem">
+      <input style="width:auto" type="checkbox" name="item_service" value="true"> Usluga (bez praćenja zalihe)
+    </label>
+    {% endif %}
+    <div style="display:flex;gap:.5rem;justify-content:flex-end;margin-top:1rem">
+      <button class="btn secondary" type="button"
+              onclick="document.getElementById('new-item-dialog').close()">Odustani</button>
+      <button class="btn success" type="submit">Dodaj</button>
+    </div>
+  </form>
+</dialog>
 {% endblock %}

@@ -2,6 +2,9 @@
 {% block title %}Pregled — Nimbus POS{% endblock %}
 {% block content %}
 <h1>Pregled — {{ s.office_name }}</h1>
+{% for a in alerts %}
+<div class="alert {{ a.0 }}">{{ a.1 }}</div>
+{% endfor %}
 <div class="grid cols-4">
   <div class="card stat">
     <div class="label">Danas promet</div>

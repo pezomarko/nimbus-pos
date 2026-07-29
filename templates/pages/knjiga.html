@@ -1,0 +1,44 @@
+{% extends "shell.html" %}
+{% block title %}Knjiga popisa — Nimbus POS{% endblock %}
+{% block content %}
+<h1>Knjiga popisa robe — {{ s.office_name }}</h1>
+<p class="muted">Evidencija o nabavi i prodaji robe (maloprodaja, Zakon o trgovini): zaduženje po
+maloprodajnim cijenama iz robnih dokumenata, razduženje iz izdanih računa (usluge isključene).
+Saldo teče od početka evidencije u sustavu.</p>
+<form class="toolbar no-print" method="get" action="/inventory/knjiga">
+  <label class="field" style="margin:0"><span>Od</span><input type="date" name="from" value="{{ from }}"></label>
+  <label class="field" style="margin:0"><span>Do</span><input type="date" name="to" value="{{ to }}"></label>
+  <button class="btn secondary" style="align-self:end" type="submit">Prikaži</button>
+  <button class="btn" style="align-self:end" type="button" onclick="window.print()">🖨️ Ispis</button>
+</form>
+<div class="card table-wrap printable">
+  <table class="data">
+    <thead><tr><th>Datum</th><th>Isprava</th><th class="num">Zaduženje</th><th class="num">Razduženje</th><th class="num">Saldo</th></tr></thead>
+    <tbody>
+      {% for r in rows %}
+      <tr>
+        <td>{{ r.date }}</td>
+        <td>{{ r.document }}</td>
+        <td class="num">{{ r.debit }}</td>
+        <td class="num">{{ r.credit }}</td>
+        <td class="num">{{ r.saldo }}</td>
+      </tr>
+      {% endfor %}
+      {% if rows.is_empty() %}<tr><td colspan="5" class="muted">Nema knjiženja u razdoblju.</td></tr>{% endif %}
+      <tr>
+        <td colspan="2"><strong>Ukupno u razdoblju</strong></td>
+        <td class="num"><strong>{{ total_debit }}</strong></td>
+        <td class="num"><strong>{{ total_credit }}</strong></td>
+        <td class="num"><strong>{{ saldo }}</strong></td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+<style>
+  @media print {
+    body * { visibility: hidden; }
+    .printable, .printable * { visibility: visible; }
+    .printable { position: absolute; left: 0; top: 0; width: 100%; }
+  }
+</style>
+{% endblock %}

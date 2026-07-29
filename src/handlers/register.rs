@@ -41,14 +41,38 @@ struct RegisterPage {
     s: Session,
     active: &'static str,
     cash: String,
+    /// Blagajnički maksimum exceeded — deposit the surplus.
+    over_max: bool,
+    cash_max: String,
     today_by_payment: Vec<(String, String, i64)>,
     today_total: String,
+    /// Napojnice danas (izvan utrška): (način, iznos).
+    tips_today: Vec<(String, String)>,
     movements: Vec<(String, String, String, String, String)>, // when, kind, amount, note, user
     can_payout: bool,
+    print_html: String,
 }
 
 pub async fn state(State(state): State<AppState>, s: Session) -> AppResult<Html<String>> {
     let cash = current_cash(&state.pool, s.register_id).await?;
+    let (cash_max,): (Decimal,) =
+        sqlx::query_as("SELECT cash_max FROM companies WHERE id = $1")
+            .bind(s.company_id)
+            .fetch_one(&state.pool)
+            .await?;
+
+    let tip_rows: Vec<(crate::domain::PaymentMethod, Option<Decimal>)> = sqlx::query_as(
+        "SELECT COALESCE(tip_method, payment_method), SUM(tip_amount) FROM invoices
+         WHERE register_id = $1 AND issued_at::date = CURRENT_DATE AND tip_amount <> 0
+         GROUP BY 1",
+    )
+    .bind(s.register_id)
+    .fetch_all(&state.pool)
+    .await?;
+    let tips_today = tip_rows
+        .into_iter()
+        .map(|(p, sum)| (p.label().to_string(), eur(sum.unwrap_or_default())))
+        .collect();
 
     let rows: Vec<(crate::domain::PaymentMethod, Option<Decimal>, i64)> = sqlx::query_as(
         "SELECT payment_method, SUM(total), COUNT(*) FROM invoices
@@ -94,14 +118,19 @@ pub async fn state(State(state): State<AppState>, s: Session) -> AppResult<Html<
         .collect();
 
     let can_payout = s.role.can_view_reports() || s.role.can_sell();
+    let print_html = super::print::buttons_for_register(&state, &s).await?;
     super::html(RegisterPage {
         s,
         active: "register",
+        over_max: cash_max > Decimal::ZERO && cash > cash_max,
+        cash_max: eur(cash_max),
         cash: eur(cash),
         today_by_payment,
         today_total: eur(today_total),
+        tips_today,
         movements,
         can_payout,
+        print_html,
     })
 }
 

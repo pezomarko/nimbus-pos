@@ -2,25 +2,27 @@
 {% block title %}Cjenici — Nimbus POS{% endblock %}
 {% block content %}
 <h1>Cjenici</h1>
-<p class="muted">Cijene žive u cjenicima. Više poslovnica može dijeliti isti cjenik — promjena cijene vrijedi za sve njih odmah. Proizvod bez stavke u cjeniku koristi svoju osnovnu cijenu.</p>
+<p class="muted">Cjenik određuje ponudu i cijene: u POS-u poslovnice prikazuju se samo proizvodi koji su u njezinu cjeniku. Više poslovnica može dijeliti isti cjenik — promjena vrijedi za sve njih odmah. Poslovnica bez cjenika nudi sve proizvode po osnovnim cijenama.{% if is_admin %} Kao administrator ovdje upravljate svim brandovima — nije potrebno mijenjati poslovnicu.{% endif %}</p>
 
+{% for sec in sections %}
+{% if is_admin %}<h2 style="margin-top:1.2rem">🏢 {{ sec.brand_name }}</h2>{% endif %}
 <div class="grid cols-2">
   <div class="card">
     <h2>Poslovnice → cjenik</h2>
     <table class="data">
       <thead><tr><th>Poslovnica</th><th>Cjenik</th><th></th></tr></thead>
       <tbody>
-        {% for o in offices %}
+        {% for o in sec.offices %}
         <tr>
-          <td>{{ o.1 }}</td>
+          <td>{{ o.name }}{% if is_admin %} <span class="muted" style="font-size:.78rem">{{ o.company }}</span>{% endif %}</td>
           <td>
             <form>
               <select name="price_list_id"
-                      hx-post="/pricelists/assign" hx-vals='{"office_id":{{ o.0 }}}'
+                      hx-post="/pricelists/assign" hx-vals='{"office_id":{{ o.id }}}'
                       hx-include="this" hx-trigger="change" hx-target="next .assign-state">
-                <option value="">— osnovne cijene —</option>
-                {% for l in lists %}
-                <option value="{{ l.id }}" {% if o.2.unwrap_or(-1) == l.id %}selected{% endif %}>{{ l.name }}</option>
+                <option value="">— bez cjenika (svi proizvodi, osnovne cijene) —</option>
+                {% for l in sec.lists %}
+                <option value="{{ l.id }}" {% if o.list_id.unwrap_or(-1) == l.id %}selected{% endif %}>{{ l.name }}</option>
                 {% endfor %}
               </select>
             </form>
@@ -28,18 +30,20 @@
           <td class="assign-state"></td>
         </tr>
         {% endfor %}
+        {% if sec.offices.is_empty() %}<tr><td colspan="3" class="muted">Nema aktivnih poslovnica.</td></tr>{% endif %}
       </tbody>
     </table>
   </div>
   <div class="card">
     <h2>Novi cjenik</h2>
     <form method="post" action="/pricelists">
+      <input type="hidden" name="brand_id" value="{{ sec.brand_id }}">
       <label class="field"><span>Naziv</span><input name="name" required placeholder="npr. Cjenik Zagreb"></label>
-      <label class="field"><span>Početne cijene</span>
+      <label class="field"><span>Početna ponuda</span>
         <select name="source">
-          <option value="">prazan (sve osnovne)</option>
-          <option value="base">kopiraj osnovne cijene proizvoda</option>
-          {% for l in lists %}<option value="{{ l.id }}">kopija: {{ l.name }}</option>{% endfor %}
+          <option value="base">svi proizvodi (prate osnovne cijene)</option>
+          <option value="">prazan — ponuda se gradi ručno</option>
+          {% for l in sec.lists %}<option value="{{ l.id }}">kopija: {{ l.name }}</option>{% endfor %}
         </select>
       </label>
       <button class="btn" type="submit">Kreiraj</button>
@@ -49,17 +53,19 @@
 
 <div class="card table-wrap">
   <table class="data">
-    <thead><tr><th>Cjenik</th><th class="num">Stavki</th><th>Koriste poslovnice</th></tr></thead>
+    <thead><tr><th>Cjenik</th><th class="num">Stavki u ponudi</th><th>Koriste poslovnice</th><th></th></tr></thead>
     <tbody>
-      {% for l in lists %}
+      {% for l in sec.lists %}
       <tr>
-        <td><a href="/pricelists/{{ l.id }}">{{ l.name }}</a></td>
+        <td><a href="/pricelists/{{ l.id }}"><strong>{{ l.name }}</strong></a></td>
         <td class="num">{{ l.items }}</td>
-        <td>{% if l.offices.is_empty() %}<span class="muted">nijedna</span>{% else %}{{ l.offices }}{% endif %}</td>
+        <td>{% if l.offices.is_empty() %}<span class="badge warn">ne koristi se</span>{% else %}{{ l.offices }}{% endif %}</td>
+        <td style="text-align:right"><a class="btn secondary sm" href="/pricelists/{{ l.id }}">Uredi ›</a></td>
       </tr>
       {% endfor %}
-      {% if lists.is_empty() %}<tr><td colspan="3" class="muted">Nema cjenika — sve poslovnice koriste osnovne cijene proizvoda.</td></tr>{% endif %}
+      {% if sec.lists.is_empty() %}<tr><td colspan="4" class="muted">Nema cjenika — sve poslovnice koriste osnovne cijene proizvoda.</td></tr>{% endif %}
     </tbody>
   </table>
 </div>
+{% endfor %}
 {% endblock %}

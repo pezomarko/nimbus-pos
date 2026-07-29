@@ -39,7 +39,20 @@ sized to serve thousands of clients from a single small server.
   list (change once, applies everywhere), inline per-product editing with
   search, bulk ±% adjustment, copy-from-list, fill-from-base, rename.
 - **Ordering** — office restocking orders (draft → ordered → approved →
-  delivered), auto-fill from below-desired-stock, delivery increments stock.
+  delivered), auto-fill from below-desired-stock. External supplier orders
+  produce a **primka** (goods receipt with net purchase costs; the latest cost
+  updates the product's nabavna cijena). Internal orders draw from another
+  office/warehouse: the source is decremented, the destination incremented,
+  and the movement is documented as a **međuskladišnica** (same company) or an
+  **otpremnica + automatic B2B invoice** (different company — fiscalized as
+  an eRačun, never through CIS).
+- **Warehouse & documents** — offices can be flagged as warehouses (sources
+  for internal restocking, hidden from POS). Every goods movement produces a
+  numbered document (PRI/OTP/MSK/INV-n/yyyy, atomic per company/kind/year)
+  printable as **HTML, PDF A4 (server-side, bundled Liberation fonts) and
+  80 mm thermal** (including CloudPRNT). Inventura (stock count) books
+  differences and archives the count; **knjiga popisa robe** (retail goods
+  ledger per Zakon o trgovini) is generated from documents + sales.
 - **Brands** — several legal entities operate as one business: products,
   pricelists, employees and customers are shared at brand level, while
   invoices are always issued by the office's own company (OIB, fiscal cert).
@@ -47,8 +60,8 @@ sized to serve thousands of clients from a single small server.
   Admin can merge brands (true-duplicate products are consolidated with all
   references re-pointed; effective prices provably unchanged).
 - **Operator switching** — the device stays logged in; cashiers switch with
-  their personal PIN (Argon2-hashed), so each receipt carries the right
-  operator and OIB. Set PINs in Postavke → Korisnici.
+  a single tap on their name, so each receipt carries the right operator
+  and OIB. Any active user of the brand is available.
 - **Administration** — brands, companies (OIB, VAT status, fiscal env,
   certificate upload), offices (premises code), registers (device code),
   users (5 roles: admin / owner / manager / cashier / accountant).
@@ -64,6 +77,19 @@ sized to serve thousands of clients from a single small server.
 - Test (`cistest.apis-it.hr`) and production endpoints switchable per company.
 - Receipt QR: `https://porezna.gov.hr/rn?jir=…&datv=…&izn=<cents>` (falls back
   to `zki=` while the JIR is pending).
+- **Napojnice (tips)**: entered at checkout, reported through the f73
+  `Napojnica` element, printed on the receipt and shown separately from the
+  drawer totals (a tip is never part of the invoice total or the ZKI).
+- **B2B invoices** (`is_b2b`, e.g. inter-company deliveries) skip CIS —
+  they are fiscalized through the eRačun channel instead.
+- Certificate expiry is parsed at upload; admin + dashboard warn 30 days
+  ahead. The dashboard also flags invoices stuck without a JIR (> 6 h),
+  rejected eRačuni and drawer cash above the blagajnički maksimum.
+- Checkout carries a one-time idempotency token — a double tap or a retry
+  after a timeout returns the already-created invoice instead of a duplicate.
+- Accountant exports: **I-RA CSV** (per-rate VAT recap, JIR/ZKI) and
+  **naplata B2B CSV** (paid-invoice report for eIzvještavanje, due the 20th
+  for the previous month) under Izvještaji.
 
 Deliberate fixes vs. the legacy system: ZKI amount uses the spec's 2-decimal
 format (legacy leaked Java `Double.toString`), invoice numbers come from an
@@ -90,9 +116,22 @@ a JIR arrives before switching to `production`.
 
 ## eRačun — Fiskalizacija 2.0 (ePoslovanje.hr)
 
-Plain invoices and storno only, as UBL 2.1 per CIUS-2025
+Plain invoices and storno, as UBL 2.1 per CIUS-2025
 (`Invoice` 380 / `CreditNote` 381 with a reference to the original).
 The intermediary validates, signs, fiscalizes and delivers the document.
+
+- Every line carries the product's **KPD 2025 šifra** (mandatory from
+  1.1.2026) — set it per product under Proizvodi; lines without one omit the
+  element. Units map to UN/ECE unit codes (kom→H87, kg→KGM…).
+- **B2B invoices are sent automatically** on issue (per-company toggle), and a
+  background sweeper refreshes delivery statuses every 15 minutes.
+- **Ulazni eRačuni**: the eRačuni page pulls received documents from each
+  company's ePoslovanje account into a local inbox (obligation to receive
+  applies to everyone since 1.1.2026). If the incoming endpoint path differs
+  from `GET /api/v2/document/incoming`, adjust `einvoice::fetch_incoming`
+  against doc.eposlovanje.hr.
+- Mark B2B invoices paid on the invoice page — the date feeds the monthly
+  naplata CSV (eIzvještavanje).
 
 Setup:
 1. Register at https://test.eposlovanje.hr/client/register (test) or

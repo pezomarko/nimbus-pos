@@ -1,0 +1,40 @@
+<dialog id="office-dialog" class="dlg-dismiss ctx-dlg">
+  <div class="dlg-head"><h3>Promjena poslovnice</h3></div>
+  <button class="dlg-close" type="button" onclick="this.closest('dialog').close()" aria-label="Zatvori">×</button>
+  <div class="dlg-body" tabindex="-1" autofocus>
+    {% for g in groups %}
+    <div class="op-group">{{ g.label }}</div>
+    <div class="op-list">
+      {% for o in g.offices %}
+      {% if o.current %}
+      <div class="op-row is-current">
+        <span class="op-text"><span class="op-name">{{ o.name }}</span></span>
+        <span class="badge info">trenutna</span>
+      </div>
+      {% else %}
+      {% if o.has_register %}
+      <button class="op-row" type="button" hx-post="/context/office"
+              hx-vals='{"office_id": {{ o.id }}}' hx-target="#switch-error">
+        <span class="op-text"><span class="op-name">{{ o.name }}</span></span>
+        <span class="op-go">›</span>
+      </button>
+      {% else %}
+      <div class="op-row is-disabled">
+        <span class="op-text"><span class="op-name">{{ o.name }}</span>
+          <span class="muted op-hint">bez aktivne blagajne</span></span>
+      </div>
+      {% endif %}
+      {% endif %}
+      {% endfor %}
+    </div>
+    {% endfor %}
+    {% if !allowed %}
+    <p class="muted" style="margin:.6rem 0 0">Nemate ovlasti za promjenu poslovnice.</p>
+    {% endif %}
+    {% if allowed && single %}
+    <p class="muted" style="margin:.6rem 0 0">Nema drugih poslovnica.</p>
+    {% endif %}
+    <div id="switch-error"></div>
+  </div>
+</dialog>
+<script>document.getElementById('office-dialog').showModal()</script>

@@ -1,0 +1,466 @@
+//! ESC/POS byte-stream generation for thermal receipt printers.
+//!
+//! Targets the de-facto Epson ESC/POS command set, which covers Epson TM
+//! series, Star (in ESC/POS emulation), Citizen, Bixolon and the generic
+//! 58/80mm printers (Xprinter, Rongta, MUNBYN, POS-58/80…). No OS drivers are
+//! involved: the bytes go to the printer over raw TCP (port 9100), WebUSB, or
+//! Android's RawBT app for Bluetooth devices. The same document builder also
+//! emits StarPRNT (Star line mode) for CloudPRNT printers, which poll the
+//! server themselves (`handlers::cloudprnt`).
+//!
+//! Croatian text is encoded as CP852 (ESC t 18); printers without Latin-2
+//! support can be configured to `ascii`, which transliterates č→c, š→s, …
+
+const ESC: u8 = 0x1b;
+const GS: u8 = 0x1d;
+
+/// Command dialect: classic Epson ESC/POS, or Star's StarPRNT (Star line
+/// mode) — the format CloudPRNT printers (TSP100IV/TSP143IV, mC-Print…)
+/// accept as `application/vnd.star.starprnt`.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum Dialect {
+    #[default]
+    EscPos,
+    StarPrnt,
+}
+
+#[derive(Clone)]
+pub struct PrinterCfg {
+    pub mode: String, // browser | network | webusb | rawbt | cloudprnt
+    pub addr: Option<String>, // host[:port] (network) or printer MAC (cloudprnt)
+    pub width: usize,
+    pub ascii_only: bool,
+    pub cut: bool,
+    pub drawer: bool,
+    pub dialect: Dialect,
+}
+
+impl Default for PrinterCfg {
+    fn default() -> Self {
+        Self {
+            mode: "browser".into(),
+            addr: None,
+            width: 48,
+            ascii_only: false,
+            cut: true,
+            drawer: false,
+            dialect: Dialect::EscPos,
+        }
+    }
+}
+
+/// Incremental ESC/POS / StarPRNT document builder.
+pub struct Doc {
+    buf: Vec<u8>,
+    width: usize,
+    ascii_only: bool,
+    dialect: Dialect,
+}
+
+impl Doc {
+    pub fn new(cfg: &PrinterCfg) -> Self {
+        let mut d = Doc {
+            buf: Vec::with_capacity(2048),
+            width: cfg.width,
+            ascii_only: cfg.ascii_only,
+            dialect: cfg.dialect,
+        };
+        d.buf.extend([ESC, b'@']); // initialize
+        match d.dialect {
+            Dialect::EscPos => {
+                if !d.ascii_only {
+                    d.buf.extend([ESC, b't', 18]); // codepage: PC852 (Latin-2)
+                }
+            }
+            Dialect::StarPrnt => {
+                d.buf.push(0x18); // CAN: clear print buffer
+                if !d.ascii_only {
+                    d.buf.extend([ESC, GS, b't', 0x80]); // character encoding: UTF-8
+                }
+            }
+        }
+        d
+    }
+
+    pub fn align(&mut self, a: Align) -> &mut Self {
+        match self.dialect {
+            Dialect::EscPos => self.buf.extend([ESC, b'a', a as u8]),
+            Dialect::StarPrnt => self.buf.extend([ESC, GS, b'a', a as u8]),
+        }
+        self
+    }
+
+    pub fn bold(&mut self, on: bool) -> &mut Self {
+        match self.dialect {
+            Dialect::EscPos => self.buf.extend([ESC, b'E', on as u8]),
+            Dialect::StarPrnt => self.buf.extend([ESC, if on { b'E' } else { b'F' }]),
+        }
+        self
+    }
+
+    /// Character size: 0 = normal, 0x11 = double width+height, 0x01 = double height.
+    pub fn size(&mut self, n: u8) -> &mut Self {
+        match self.dialect {
+            Dialect::EscPos => self.buf.extend([GS, b'!', n]),
+            // ESC i n1 n2: zero-based height/width magnification.
+            Dialect::StarPrnt => self.buf.extend([ESC, b'i', n & 0x0f, (n >> 4) & 0x0f]),
+        }
+        self
+    }
+
+    pub fn text(&mut self, s: &str) -> &mut Self {
+        let encoded = encode(s, self.ascii_only, self.dialect);
+        self.buf.extend(encoded);
+        self
+    }
+
+    pub fn line(&mut self, s: &str) -> &mut Self {
+        self.text(s);
+        self.buf.push(b'\n');
+        self
+    }
+
+    /// Left/right pair padded to the full line width; the left part is
+    /// truncated when both won't fit.
+    pub fn kv(&mut self, left: &str, right: &str) -> &mut Self {
+        let lw = left.chars().count();
+        let rw = right.chars().count();
+        if lw + rw + 1 <= self.width {
+            let pad = self.width - lw - rw;
+            let s = format!("{left}{}{right}", " ".repeat(pad));
+            self.line(&s)
+        } else {
+            let keep = self.width.saturating_sub(rw + 2).max(1);
+            let left_cut: String = left.chars().take(keep).collect();
+            let pad = self.width - left_cut.chars().count() - rw;
+            let s = format!("{left_cut}{}{right}", " ".repeat(pad));
+            self.line(&s)
+        }
+    }
+
+    pub fn rule(&mut self) -> &mut Self {
+        let s = "-".repeat(self.width);
+        self.line(&s)
+    }
+
+    pub fn feed(&mut self, n: u8) -> &mut Self {
+        match self.dialect {
+            Dialect::EscPos => self.buf.extend([ESC, b'd', n]),
+            Dialect::StarPrnt => self.buf.extend(std::iter::repeat(b'\n').take(n as usize)),
+        }
+        self
+    }
+
+    /// Partial cut — ignored by printers without a cutter.
+    pub fn cut(&mut self) -> &mut Self {
+        match self.dialect {
+            Dialect::EscPos => self.buf.extend([GS, b'V', 66, 0]),
+            // ESC d 3: feed to the cutting position, then partial cut.
+            Dialect::StarPrnt => self.buf.extend([ESC, b'd', 3]),
+        }
+        self
+    }
+
+    /// Kick cash drawer on pin 2 (standard RJ11 drawer cable).
+    pub fn drawer(&mut self) -> &mut Self {
+        self.buf.extend(drawer_kick(self.dialect));
+        self
+    }
+
+    /// Native QR code — model 2, ECC M. All modern receipt printers render
+    /// this on-device; no bitmap fallback needed for fiscal QR sizes.
+    pub fn qr(&mut self, data: &str, module_size: u8) -> &mut Self {
+        let bytes = data.as_bytes();
+        match self.dialect {
+            Dialect::EscPos => {
+                let len = bytes.len() + 3;
+                let (pl, ph) = ((len & 0xff) as u8, (len >> 8) as u8);
+                self.buf.extend([GS, b'(', b'k', 4, 0, 49, 65, 50, 0]); // model 2
+                self.buf.extend([GS, b'(', b'k', 3, 0, 49, 67, module_size]);
+                self.buf.extend([GS, b'(', b'k', 3, 0, 49, 69, 49]); // ECC M
+                self.buf.extend([GS, b'(', b'k', pl, ph, 49, 80, 48]);
+                self.buf.extend(bytes);
+                self.buf.extend([GS, b'(', b'k', 3, 0, 49, 81, 48]); // print
+            }
+            Dialect::StarPrnt => {
+                let (pl, ph) = ((bytes.len() & 0xff) as u8, (bytes.len() >> 8) as u8);
+                self.buf.extend([ESC, GS, b'y', b'S', b'0', 2]); // model 2
+                self.buf.extend([ESC, GS, b'y', b'S', b'1', 1]); // ECC M
+                self.buf.extend([ESC, GS, b'y', b'S', b'2', module_size]);
+                self.buf.extend([ESC, GS, b'y', b'D', b'1', 0, pl, ph]);
+                self.buf.extend(bytes);
+                self.buf.extend([ESC, GS, b'y', b'P']); // print
+            }
+        }
+        self
+    }
+
+    pub fn finish(mut self, cfg: &PrinterCfg) -> Vec<u8> {
+        self.feed(4);
+        if cfg.cut {
+            self.cut();
+        }
+        self.buf
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum Align {
+    Left = 0,
+    Center = 1,
+    Right = 2,
+}
+
+/// Map text to the printer's encoding: CP852 for ESC/POS, native UTF-8 for
+/// StarPRNT, or 7-bit ASCII transliteration for printers without Latin-2.
+/// Anything unmappable degrades to a transliterated/`?` byte rather than
+/// shifting the whole print job.
+fn encode(s: &str, ascii_only: bool, dialect: Dialect) -> Vec<u8> {
+    let mut out = Vec::with_capacity(s.len());
+    for c in s.chars() {
+        if c.is_ascii() {
+            out.push(c as u8);
+            continue;
+        }
+        if ascii_only {
+            out.extend(translit(c).bytes());
+            continue;
+        }
+        match dialect {
+            Dialect::StarPrnt => {
+                let mut b = [0u8; 4];
+                out.extend(c.encode_utf8(&mut b).bytes());
+            }
+            Dialect::EscPos => match cp852(c) {
+                Some(b) => out.push(b),
+                None => out.extend(translit(c).bytes()),
+            },
+        }
+    }
+    out
+}
+
+/// Drawer-1 kick sequence (pin 2, standard RJ11 drawer cable).
+pub fn drawer_kick(dialect: Dialect) -> &'static [u8] {
+    match dialect {
+        Dialect::EscPos => &[ESC, b'p', 0, 25, 250],
+        // ESC BEL n1 n2 sets the drive pulse width, BEL fires drawer 1.
+        Dialect::StarPrnt => &[ESC, 0x07, 10, 10, 0x07],
+    }
+}
+
+fn cp852(c: char) -> Option<u8> {
+    Some(match c {
+        'č' => 0x9f, 'Č' => 0xac,
+        'ć' => 0x86, 'Ć' => 0x8f,
+        'ž' => 0xa7, 'Ž' => 0xa6,
+        'š' => 0xe7, 'Š' => 0xe6,
+        'đ' => 0xd0, 'Đ' => 0xd1,
+        'ä' => 0x84, 'Ä' => 0x8e, 'ö' => 0x94, 'Ö' => 0x99, 'ü' => 0x81, 'Ü' => 0x9a,
+        'é' => 0x82, 'É' => 0x90, 'á' => 0xa0, 'í' => 0xa1, 'ó' => 0xa2, 'ú' => 0xa3,
+        '§' => 0xf5, '×' => 0x9e,
+        _ => return None,
+    })
+}
+
+fn translit(c: char) -> &'static str {
+    match c {
+        'č' | 'ć' => "c",
+        'Č' | 'Ć' => "C",
+        'ž' => "z",
+        'Ž' => "Z",
+        'š' => "s",
+        'Š' => "S",
+        'đ' => "dj",
+        'Đ' => "Dj",
+        '€' => "EUR",
+        '×' => "x",
+        '−' | '–' | '—' => "-",
+        '·' => "*",
+        _ => "?",
+    }
+}
+
+// ---------- receipt ----------
+
+/// Render the fiscal receipt as an ESC/POS stream from the same data the HTML
+/// receipt uses (`handlers::invoices::Receipt`).
+pub fn receipt_bytes(r: &crate::handlers::invoices::Receipt, cfg: &PrinterCfg) -> Vec<u8> {
+    let mut d = Doc::new(cfg);
+    d.align(Align::Center)
+        .bold(true)
+        .line(&r.company)
+        .bold(false)
+        .line(&r.company_addr)
+        .line(&format!("OIB: {}", r.company_oib))
+        .line(&r.office)
+        .align(Align::Left)
+        .rule();
+    d.bold(true).line(&format!("Racun br: {}", r.display_number)).bold(false);
+    d.line(&r.issued);
+    d.line(&format!("Operater: {} - {}", r.operator, r.payment));
+    d.rule();
+    for (name, qty, price, total) in &r.items {
+        d.line(name);
+        d.kv(&format!("  {qty} x {price}"), total);
+    }
+    d.rule();
+    if r.has_discount {
+        d.kv("Medjuzbroj", &format!("{} EUR", r.subtotal));
+        d.kv("Popust", &format!("-{} EUR", r.discount));
+    }
+    d.size(0x11).kv_big("UKUPNO", &format!("{} EUR", r.total));
+    d.size(0);
+    if !r.tip.is_empty() {
+        d.kv("Napojnica (nije u racunu)", &format!("{} EUR", r.tip));
+    }
+    if !r.tendered.is_empty() {
+        d.kv("Uplaceno", &format!("{} EUR", r.tendered));
+        d.kv("Povrat", &format!("{} EUR", r.change));
+    }
+    if r.vat_liable {
+        for (rate, base, amount) in &r.vat_lines {
+            d.kv(&format!("PDV {rate} (osn. {base})"), amount);
+        }
+    } else {
+        d.line("Porezni obveznik nije u sustavu PDV-a.");
+    }
+    d.rule();
+    if !r.zki.is_empty() {
+        d.line(&format!("ZKI: {}", r.zki));
+    }
+    if !r.jir.is_empty() {
+        d.line(&format!("JIR: {}", r.jir));
+    }
+    if !r.qr_data.is_empty() {
+        d.align(Align::Center).qr(&r.qr_data, 5).align(Align::Left);
+    }
+    d.align(Align::Center).line("Hvala na kupnji!").align(Align::Left);
+    let mut bytes = d.finish(cfg);
+    if cfg.drawer {
+        let seq = drawer_kick(cfg.dialect);
+        let mut kick = Vec::with_capacity(bytes.len() + seq.len());
+        kick.extend(seq);
+        kick.extend(bytes.drain(..));
+        bytes = kick;
+    }
+    bytes
+}
+
+impl Doc {
+    /// kv() at double character size: the effective line width halves.
+    fn kv_big(&mut self, left: &str, right: &str) -> &mut Self {
+        let full = self.width;
+        self.width = full / 2;
+        self.kv(left, right);
+        self.width = full;
+        self
+    }
+}
+
+// ---------- generic business document (otpremnica, primka, …) ----------
+
+/// A thermal rendering of any business document: title + header lines,
+/// key/value meta, item lines and totals. Shared by the stock documents
+/// and the order printout.
+pub struct SimpleDoc {
+    pub title: String,               // "OTPREMNICA OTP-3/2026"
+    pub header: Vec<String>,         // issuer block, centered
+    pub meta: Vec<(String, String)>, // ("Prima", "Salon Centar")
+    /// name, left detail ("2 x 12,50"), right value ("25,00") — value may be "".
+    pub items: Vec<(String, String, String)>,
+    pub totals: Vec<(String, String)>,
+    pub footer: String,
+}
+
+pub fn simple_doc_bytes(sd: &SimpleDoc, cfg: &PrinterCfg) -> Vec<u8> {
+    let mut d = Doc::new(cfg);
+    d.align(Align::Center).bold(true);
+    d.line(&sd.title);
+    d.bold(false);
+    for h in &sd.header {
+        d.line(h);
+    }
+    d.align(Align::Left).rule();
+    for (k, v) in &sd.meta {
+        d.kv(k, v);
+    }
+    if !sd.meta.is_empty() {
+        d.rule();
+    }
+    for (name, detail, value) in &sd.items {
+        d.line(name);
+        if !detail.is_empty() || !value.is_empty() {
+            d.kv(&format!("  {detail}"), value);
+        }
+    }
+    d.rule();
+    for (k, v) in &sd.totals {
+        d.bold(true);
+        d.kv(k, v);
+        d.bold(false);
+    }
+    if !sd.footer.is_empty() {
+        d.rule();
+        d.line(&sd.footer);
+    }
+    d.finish(cfg)
+}
+
+// ---------- register (cash drawer) report ----------
+
+pub struct RegisterReport {
+    pub company: String,
+    pub office: String,
+    pub register: String,
+    pub date: String,
+    pub operator: String,
+    pub by_payment: Vec<(String, String, i64)>, // label, amount, count
+    pub total: String,
+    pub invoice_count: i64,
+    /// Napojnice today, per payment method (outside the utržak).
+    pub tips: Vec<(String, String)>,
+    pub movements: Vec<(String, String, String)>, // time, kind, amount
+    pub cash: String,
+}
+
+pub fn register_report_bytes(r: &RegisterReport, cfg: &PrinterCfg) -> Vec<u8> {
+    let mut d = Doc::new(cfg);
+    d.align(Align::Center)
+        .bold(true)
+        .line("PROMET BLAGAJNE")
+        .bold(false)
+        .line(&r.company)
+        .line(&format!("{} - {}", r.office, r.register))
+        .line(&r.date)
+        .align(Align::Left)
+        .rule();
+    d.line(&format!("Ispisao: {}", r.operator));
+    d.rule();
+    d.bold(true).line("Promet po nacinu placanja").bold(false);
+    for (label, amount, count) in &r.by_payment {
+        d.kv(&format!("{label} ({count})"), &format!("{amount} EUR"));
+    }
+    d.rule();
+    d.size(0x11).kv_big("UKUPNO", &format!("{} EUR", r.total));
+    d.size(0);
+    d.kv("Broj racuna", &r.invoice_count.to_string());
+    if !r.tips.is_empty() {
+        d.rule();
+        d.bold(true).line("Napojnice (izvan utrska)").bold(false);
+        for (label, amount) in &r.tips {
+            d.kv(label, &format!("{amount} EUR"));
+        }
+    }
+    d.rule();
+    if !r.movements.is_empty() {
+        d.bold(true).line("Blagajnicki dnevnik (danas)").bold(false);
+        for (time, kind, amount) in &r.movements {
+            d.kv(&format!("{time} {kind}"), &format!("{amount} EUR"));
+        }
+        d.rule();
+    }
+    d.size(0x01).kv("Gotovina u blagajni", &format!("{} EUR", r.cash));
+    d.size(0);
+    d.finish(cfg)
+}

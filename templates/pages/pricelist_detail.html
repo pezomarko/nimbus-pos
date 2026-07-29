@@ -4,7 +4,7 @@
 <h1>Cjenik: {{ name }}</h1>
 <p class="muted">
   {% if offices.is_empty() %}Ne koristi ga nijedna poslovnica.{% else %}Koriste: <strong>{{ offices }}</strong> — promjene vrijede odmah.{% endif %}
-  · {{ priced }}/{{ total }} proizvoda ima cijenu u cjeniku, ostali koriste osnovnu.
+  · U ponudi je {{ priced }} od {{ total }} proizvoda — proizvod izvan cjenika ne prikazuje se u POS-u tih poslovnica.
 </p>
 
 <div class="grid cols-2">
@@ -15,14 +15,14 @@
       <button class="btn secondary sm" style="align-self:end" type="submit">Preimenuj</button>
     </form>
     <form method="post" action="/pricelists/{{ id }}/adjust" class="form-row"
-          onsubmit="return confirm('Promijeniti SVE cijene u cjeniku za uneseni postotak?')">
+          hx-confirm="Promijeniti SVE cijene u cjeniku za uneseni postotak? Stavke koje prate osnovnu cijenu postaju fiksne.">
       <label class="field" style="max-width:140px"><span>Sve cijene ±%</span><input name="percent" placeholder="npr. 5 ili -10" required></label>
       <button class="btn secondary sm" style="align-self:end" type="submit">Primijeni</button>
     </form>
   </div>
   <div class="card">
     <h2>Ispis cjenika</h2>
-    <form method="get" action="/pricelists/{{ id }}/print" target="_blank" class="form-row">
+    <form method="get" action="/pricelists/{{ id }}/print" target="_blank" hx-boost="false" class="form-row">
       <label class="field"><span>Podaci tvrtke na ispisu</span>
         <select name="company_id">
           {% for c in companies %}<option value="{{ c.0 }}">{{ c.1 }}</option>{% endfor %}
@@ -32,11 +32,11 @@
     </form>
     <h2 style="margin-top:.8rem">Popuni / kopiraj</h2>
     <form method="post" action="/pricelists/{{ id }}/fill" style="margin-bottom:.6rem">
-      <button class="btn secondary sm" type="submit">Dodaj sve proizvode bez cijene (po osnovnoj)</button>
+      <button class="btn secondary sm" type="submit">Dodaj sve proizvode u cjenik (prate osnovnu cijenu)</button>
     </form>
     {% if !other_lists.is_empty() %}
     <form method="post" action="/pricelists/{{ id }}/copy" class="form-row"
-          onsubmit="return confirm('Prepisati cijene iz odabranog cjenika preko postojećih?')">
+          hx-confirm="Prepisati cijene iz odabranog cjenika preko postojećih?">
       <label class="field"><span>Kopiraj cijene iz</span>
         <select name="source_id">
           {% for l in other_lists %}<option value="{{ l.0 }}">{{ l.1 }}</option>{% endfor %}
@@ -46,7 +46,7 @@
     </form>
     {% endif %}
     {% if offices.is_empty() %}
-    <form method="post" action="/pricelists/{{ id }}/delete" onsubmit="return confirm('Obrisati cjenik {{ name }}?')">
+    <form method="post" action="/pricelists/{{ id }}/delete" hx-confirm="Obrisati cjenik {{ name }}?">
       <button class="btn danger sm" type="submit">Obriši cjenik</button>
     </form>
     {% endif %}
@@ -56,28 +56,22 @@
 <div class="card">
   <form class="toolbar" method="get" action="/pricelists/{{ id }}">
     <input type="search" name="q" value="{{ q }}" placeholder="Traži proizvod ili barkod…" style="max-width:320px">
+    <select name="show">
+      <option value="">svi proizvodi</option>
+      <option value="in" {% if show == "in" %}selected{% endif %}>samo u cjeniku</option>
+      <option value="out" {% if show == "out" %}selected{% endif %}>samo izvan cjenika</option>
+    </select>
     <button class="btn secondary sm" type="submit">Traži</button>
   </form>
-  <p class="muted">Cijena se sprema čim izađete iz polja. Prazno polje = proizvod koristi osnovnu cijenu.</p>
+  <p class="muted">Naziv i cijena spremaju se čim izađete iz polja (naziv proizvoda vrijedi svugdje). Prazna cijena = stavka prati osnovnu cijenu. „Izbaci" miče proizvod iz ponude poslovnica koje koriste ovaj cjenik.</p>
   <div class="table-wrap">
     <table class="data">
-      <thead><tr><th>Proizvod</th><th class="num">Osnovna</th><th style="width:170px">Cijena u cjeniku €</th><th></th></tr></thead>
+      <thead><tr><th></th><th>Proizvod</th><th class="num">Osnovna</th><th style="width:170px">Cijena u cjeniku €</th><th></th><th></th></tr></thead>
       <tbody>
         {% for r in rows %}
-        <tr>
-          <td>{{ r.name }}</td>
-          <td class="num">{{ r.base }} €</td>
-          <td>
-            <form>
-              <input name="price" value="{{ r.list_price }}" inputmode="decimal" placeholder="—"
-                     hx-post="/pricelists/{{ id }}" hx-vals='{"product_id":{{ r.product_id }}}'
-                     hx-trigger="change" hx-target="next .plstate" hx-include="this">
-            </form>
-          </td>
-          <td class="plstate">{% if r.list_price.is_empty() %}<span class="badge info">osnovna</span>{% else %}<span class="badge ok">u cjeniku</span>{% endif %}</td>
-        </tr>
+        {% include "partials/pricelist_row.html" %}
         {% endfor %}
-        {% if rows.is_empty() %}<tr><td colspan="4" class="muted">Nema proizvoda za prikaz.</td></tr>{% endif %}
+        {% if rows.is_empty() %}<tr><td colspan="6" class="muted">Nema proizvoda za prikaz.</td></tr>{% endif %}
       </tbody>
     </table>
   </div>

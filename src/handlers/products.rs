@@ -1,6 +1,7 @@
 use askama::Template;
-use axum::extract::{Path, Query, State};
-use axum::response::{Html, IntoResponse, Redirect};
+use axum::extract::{Multipart, Path, Query, State};
+use axum::http::header;
+use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::Form;
 use rust_decimal::Decimal;
 use serde::Deserialize;
@@ -10,11 +11,63 @@ use crate::domain::eur;
 use crate::error::{AppError, AppResult};
 use crate::AppState;
 
+/// Curated colored icons (Twemoji SVGs in static/icons/) a product can carry;
+/// POS tiles show the icon when the product has no photo.
+pub struct IconDef {
+    pub slug: &'static str,
+    pub label: &'static str,
+}
+
+pub const ICONS: &[IconDef] = &[
+    IconDef { slug: "skare", label: "Šišanje" },
+    IconDef { slug: "frizura-z", label: "Frizura (žene)" },
+    IconDef { slug: "frizura-m", label: "Frizura (muškarci)" },
+    IconDef { slug: "brijacnica", label: "Brijačnica" },
+    IconDef { slug: "britva", label: "Brijanje" },
+    IconDef { slug: "cesalj", label: "Češljanje" },
+    IconDef { slug: "fen", label: "Feniranje" },
+    IconDef { slug: "kovrce", label: "Kovrče" },
+    IconDef { slug: "duga", label: "Pramenovi" },
+    IconDef { slug: "paleta", label: "Boja" },
+    IconDef { slug: "kist", label: "Farbanje" },
+    IconDef { slug: "crvena-kosa", label: "Farbanje — crvena" },
+    IconDef { slug: "plava-kosa", label: "Posvjetljivanje" },
+    IconDef { slug: "sijeda-kosa", label: "Sijeda kosa" },
+    IconDef { slug: "epruveta", label: "Tretman" },
+    IconDef { slug: "kap", label: "Hidratacija" },
+    IconDef { slug: "bocica", label: "Njega / šampon" },
+    IconDef { slug: "sapun", label: "Pranje" },
+    IconDef { slug: "mjehurici", label: "Pjena" },
+    IconDef { slug: "kada", label: "Kupka" },
+    IconDef { slug: "spa", label: "Spa / sauna" },
+    IconDef { slug: "masaza-z", label: "Masaža (žene)" },
+    IconDef { slug: "masaza-m", label: "Masaža (muškarci)" },
+    IconDef { slug: "lak", label: "Lak / manikura" },
+    IconDef { slug: "stopalo", label: "Pedikura" },
+    IconDef { slug: "oko", label: "Trepavice / obrve" },
+    IconDef { slug: "ruz", label: "Šminka" },
+    IconDef { slug: "zena", label: "Žene" },
+    IconDef { slug: "muskarac", label: "Muškarci" },
+    IconDef { slug: "beba", label: "Djeca" },
+    IconDef { slug: "mladenka", label: "Svadbeno" },
+    IconDef { slug: "kruna", label: "Premium" },
+    IconDef { slug: "dijamant", label: "Luksuz" },
+    IconDef { slug: "iskrice", label: "Styling" },
+    IconDef { slug: "zvijezda", label: "Posebno" },
+    IconDef { slug: "vatra", label: "Vruće" },
+    IconDef { slug: "cvijet", label: "Cvjetno" },
+    IconDef { slug: "list", label: "Prirodno" },
+    IconDef { slug: "poklon", label: "Poklon bon" },
+    IconDef { slug: "vrecice", label: "Proizvodi" },
+    IconDef { slug: "paket", label: "Paket" },
+];
+
 pub struct ProductRow {
     pub id: i64,
     pub name: String,
     pub barcode: String,
     pub category: String,
+    pub category_id: Option<i64>,
     pub price: String,
     pub price_raw: String,
     pub vat: String,
@@ -23,6 +76,13 @@ pub struct ProductRow {
     pub is_service: bool,
     pub in_office: bool,
     pub active: bool,
+    pub deleted: bool,
+    pub icon: String,
+    pub img_v: Option<i64>,
+    pub kpd: String,
+    pub unit: String,
+    pub purpose: String, // retail | salon | both
+    pub purchase_raw: String,
 }
 
 #[derive(Template)]
@@ -33,12 +93,83 @@ struct ProductsPage {
     rows: Vec<ProductRow>,
     categories: Vec<(i64, String)>,
     q: String,
+    t: String,
+    st: String,
 }
 
 #[derive(Deserialize)]
 pub struct ListQuery {
     #[serde(default)]
     pub q: String,
+    /// "" = all, "products" | "services".
+    #[serde(default)]
+    pub t: String,
+    /// "" = all non-deleted, "active" | "inactive" | "deleted".
+    #[serde(default)]
+    pub st: String,
+}
+
+#[derive(sqlx::FromRow)]
+struct DbRow {
+    id: i64,
+    name: String,
+    barcode: Option<String>,
+    category: Option<String>,
+    category_id: Option<i64>,
+    price: Decimal,
+    vat_rate: Decimal,
+    is_service: bool,
+    active: bool,
+    deleted: bool,
+    icon: String,
+    stock: Option<Decimal>,
+    desired_stock: Option<Decimal>,
+    img_v: Option<i64>,
+    kpd: String,
+    unit: String,
+    purpose: String,
+    purchase_price: Option<Decimal>,
+}
+
+/// Shared row projection: the list and the single-row htmx endpoints must
+/// render identical `<tr>`s.
+const ROW_SELECT: &str =
+    "SELECT p.id, p.name, p.barcode, c.name AS category, p.category_id, p.price, p.vat_rate,
+            p.is_service, p.active, (p.deleted_at IS NOT NULL) AS deleted, p.icon,
+            op.stock, op.desired_stock,
+            extract(epoch FROM pi.updated_at)::bigint AS img_v,
+            p.kpd, p.unit, p.purpose, p.purchase_price
+     FROM products p
+     LEFT JOIN categories c ON c.id = p.category_id
+     LEFT JOIN office_products op ON op.product_id = p.id AND op.office_id = $2
+     LEFT JOIN product_images pi ON pi.product_id = p.id
+     WHERE p.brand_id = $1";
+
+impl From<DbRow> for ProductRow {
+    fn from(r: DbRow) -> Self {
+        ProductRow {
+            id: r.id,
+            name: r.name,
+            barcode: r.barcode.unwrap_or_default(),
+            category: r.category.unwrap_or_default(),
+            category_id: r.category_id,
+            price: eur(r.price),
+            price_raw: format!("{:.2}", r.price),
+            vat: format!("{}", r.vat_rate.normalize()),
+            stock: r.stock.map(|v| v.normalize().to_string()).unwrap_or_default(),
+            desired: r.desired_stock.map(|v| v.normalize().to_string()).unwrap_or_default(),
+            is_service: r.is_service,
+            in_office: r.stock.is_some(),
+            active: r.active,
+            deleted: r.deleted,
+            icon: r.icon,
+            img_v: r.img_v,
+            kpd: r.kpd,
+            unit: r.unit,
+            purpose: r.purpose,
+            purchase_raw: r.purchase_price.map(|v| format!("{v:.2}")).unwrap_or_default(),
+        }
+    }
 }
 
 pub async fn list(
@@ -47,38 +178,31 @@ pub async fn list(
     Query(q): Query<ListQuery>,
 ) -> AppResult<Html<String>> {
     s.require(s.role.can_manage_catalog())?;
-    let rows: Vec<(i64, String, Option<String>, Option<String>, Decimal, Decimal, bool, bool, Option<Decimal>, Option<Decimal>, bool)> =
-        sqlx::query_as(
-            "SELECT p.id, p.name, p.barcode, c.name, p.price, p.vat_rate, p.is_service, p.active,
-                    op.stock, op.desired_stock, (op.product_id IS NOT NULL)
-             FROM products p
-             LEFT JOIN categories c ON c.id = p.category_id
-             LEFT JOIN office_products op ON op.product_id = p.id AND op.office_id = $2
-             WHERE p.brand_id = $1 AND ($3 = '' OR p.name ILIKE '%' || $3 || '%' OR p.barcode = $3)
-             ORDER BY p.name LIMIT 500",
-        )
-        .bind(s.brand_id)
-        .bind(s.office_id)
-        .bind(q.q.trim())
-        .fetch_all(&state.pool)
-        .await?;
-    let rows = rows
-        .into_iter()
-        .map(|(id, name, bc, cat, price, vat, svc, active, stock, desired, in_office)| ProductRow {
-            id,
-            name,
-            barcode: bc.unwrap_or_default(),
-            category: cat.unwrap_or_default(),
-            price: eur(price),
-            price_raw: format!("{price:.2}"),
-            vat: format!("{}", vat.normalize()),
-            stock: stock.map(|v| v.normalize().to_string()).unwrap_or_default(),
-            desired: desired.map(|v| v.normalize().to_string()).unwrap_or_default(),
-            is_service: svc,
-            in_office,
-            active,
-        })
-        .collect();
+    let t = match q.t.as_str() {
+        "products" | "services" => q.t.as_str(),
+        _ => "",
+    };
+    let st = match q.st.as_str() {
+        "active" | "inactive" | "deleted" => q.st.as_str(),
+        _ => "",
+    };
+    let rows: Vec<DbRow> = sqlx::query_as(&format!(
+        "{ROW_SELECT} AND ($3 = '' OR p.name ILIKE '%' || $3 || '%' OR p.barcode = $3)
+           AND ($4 = '' OR ($4 = 'services') = p.is_service)
+           AND CASE $5 WHEN 'deleted' THEN p.deleted_at IS NOT NULL
+                       WHEN 'active' THEN p.active AND p.deleted_at IS NULL
+                       WHEN 'inactive' THEN NOT p.active AND p.deleted_at IS NULL
+                       ELSE p.deleted_at IS NULL END
+         ORDER BY p.name LIMIT 500",
+    ))
+    .bind(s.brand_id)
+    .bind(s.office_id)
+    .bind(q.q.trim())
+    .bind(t)
+    .bind(st)
+    .fetch_all(&state.pool)
+    .await?;
+    let rows = rows.into_iter().map(ProductRow::from).collect();
 
     let categories: Vec<(i64, String)> =
         sqlx::query_as("SELECT id, name FROM categories WHERE brand_id = $1 ORDER BY name")
@@ -86,7 +210,81 @@ pub async fn list(
             .fetch_all(&state.pool)
             .await?;
 
-    super::html(ProductsPage { s, active: "products", rows, categories, q: q.q })
+    super::html(ProductsPage {
+        s,
+        active: "products",
+        rows,
+        categories,
+        q: q.q,
+        t: t.into(),
+        st: st.into(),
+    })
+}
+
+/// One `<tr>` of the products table; htmx endpoints re-render just this row so
+/// edits never reload the page (filters and scroll position survive).
+#[derive(Template)]
+#[template(path = "partials/product_row.html")]
+struct RowPartial {
+    p: ProductRow,
+}
+
+async fn load_row(state: &AppState, s: &Session, id: i64) -> AppResult<ProductRow> {
+    let row: Option<DbRow> = sqlx::query_as(&format!("{ROW_SELECT} AND p.id = $3"))
+        .bind(s.brand_id)
+        .bind(s.office_id)
+        .bind(id)
+        .fetch_optional(&state.pool)
+        .await?;
+    row.map(ProductRow::from).ok_or(AppError::NotFound)
+}
+
+async fn row_response(state: &AppState, s: &Session, id: i64, msg: &str) -> AppResult<Response> {
+    use axum::response::IntoResponse;
+    let p = load_row(state, s, id).await?;
+    Ok((super::toast(msg), super::html(RowPartial { p })?).into_response())
+}
+
+/// Redirect an htmx response into the product's row (the request itself
+/// targeted `#modal` — the delete-confirmation slot).
+fn row_retarget(id: i64, msg: &str, body: String) -> Response {
+    use axum::response::IntoResponse;
+    (
+        [
+            (header::HeaderName::from_static("hx-retarget"), format!("#prow-{id}")),
+            (header::HeaderName::from_static("hx-reswap"), "outerHTML".to_string()),
+            (
+                header::HeaderName::from_static("hx-trigger"),
+                serde_json::json!({ "toast": msg }).to_string(),
+            ),
+        ],
+        Html(body),
+    )
+        .into_response()
+}
+
+/// Modal editor with every product attribute + per-office stock + photo.
+#[derive(Template)]
+#[template(path = "partials/product_edit_dialog.html")]
+struct EditDialog {
+    p: ProductRow,
+    categories: Vec<(i64, String)>,
+    office_name: String,
+}
+
+pub async fn edit_dialog(
+    State(state): State<AppState>,
+    s: Session,
+    Path(id): Path<i64>,
+) -> AppResult<Html<String>> {
+    s.require(s.role.can_manage_catalog())?;
+    let p = load_row(&state, &s, id).await?;
+    let categories: Vec<(i64, String)> =
+        sqlx::query_as("SELECT id, name FROM categories WHERE brand_id = $1 ORDER BY name")
+            .bind(s.brand_id)
+            .fetch_all(&state.pool)
+            .await?;
+    super::html(EditDialog { p, categories, office_name: s.office_name.clone() })
 }
 
 fn parse_dec(v: &str, field: &str) -> AppResult<Decimal> {
@@ -115,9 +313,36 @@ pub struct ProductForm {
     pub add_to_office: bool,
     #[serde(default)]
     pub stock: String,
+    /// KPD 2025 šifra (obavezna na eRačunu od 1.1.2026.).
+    #[serde(default)]
+    pub kpd: String,
+    #[serde(default = "default_unit")]
+    pub unit: String,
+    /// Namjena: retail | salon | both (D-003).
+    #[serde(default = "default_purpose")]
+    pub purpose: String,
+    /// Nabavna cijena (neto).
+    #[serde(default)]
+    pub purchase_price: String,
 }
 fn default_vat() -> String { "25".into() }
+fn default_unit() -> String { "kom".into() }
+fn default_purpose() -> String { "both".into() }
 fn yes() -> bool { true }
+
+fn parse_purpose(v: &str) -> &str {
+    match v {
+        "retail" | "salon" | "both" => v,
+        _ => "both",
+    }
+}
+
+fn parse_opt_dec(v: &str, field: &str) -> AppResult<Option<Decimal>> {
+    match v.trim() {
+        "" => Ok(None),
+        raw => parse_dec(raw, field).map(Some),
+    }
+}
 
 pub async fn create(
     State(state): State<AppState>,
@@ -133,8 +358,9 @@ pub async fn create(
     let barcode = if f.barcode.trim().is_empty() { None } else { Some(f.barcode.trim()) };
 
     let (pid,): (i64,) = sqlx::query_as(
-        "INSERT INTO products (brand_id, category_id, name, barcode, price, vat_rate, is_service)
-         VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id",
+        "INSERT INTO products (brand_id, category_id, name, barcode, price, vat_rate, is_service,
+                               kpd, unit, purpose, purchase_price)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id",
     )
     .bind(s.brand_id)
     .bind(f.category_id)
@@ -143,11 +369,32 @@ pub async fn create(
     .bind(price)
     .bind(vat)
     .bind(f.is_service)
+    .bind(f.kpd.trim())
+    .bind(if f.unit.trim().is_empty() { "kom" } else { f.unit.trim() })
+    .bind(parse_purpose(&f.purpose))
+    .bind(parse_opt_dec(&f.purchase_price, "nabavna cijena")?)
     .fetch_one(&state.pool)
     .await?;
 
+    // Pricelists gate the offer: join every brand list following base price,
+    // so the new product is offered everywhere until deliberately removed.
+    sqlx::query(
+        "INSERT INTO price_list_items (price_list_id, product_id, price)
+         SELECT id, $2, NULL FROM price_lists WHERE brand_id = $1
+         ON CONFLICT (price_list_id, product_id) DO NOTHING",
+    )
+    .bind(s.brand_id)
+    .bind(pid)
+    .execute(&state.pool)
+    .await?;
+
     if f.add_to_office || f.is_service {
-        let stock = parse_dec(if f.stock.trim().is_empty() { "0" } else { &f.stock }, "zaliha")?;
+        // Services burn down from a huge starting stock so sales count usage.
+        let stock = if f.is_service {
+            Decimal::from(99_999_999)
+        } else {
+            parse_dec(if f.stock.trim().is_empty() { "0" } else { &f.stock }, "zaliha")?
+        };
         sqlx::query(
             "INSERT INTO office_products (office_id, product_id, stock) VALUES ($1,$2,$3)
              ON CONFLICT DO NOTHING",
@@ -157,6 +404,18 @@ pub async fn create(
         .bind(stock)
         .execute(&state.pool)
         .await?;
+        if !f.is_service && stock != Decimal::ZERO {
+            sqlx::query(
+                "INSERT INTO stock_movements (office_id, product_id, user_id, kind, qty, stock_after, note)
+                 VALUES ($1, $2, $3, 'initial', $4, $4, 'početna zaliha')",
+            )
+            .bind(s.office_id)
+            .bind(pid)
+            .bind(s.sub)
+            .bind(stock)
+            .execute(&state.pool)
+            .await?;
+        }
     }
     Ok(Redirect::to("/products"))
 }
@@ -172,6 +431,14 @@ pub struct UpdateForm {
     pub category_id: Option<i64>,
     #[serde(default)]
     pub active: bool,
+    #[serde(default)]
+    pub kpd: String,
+    #[serde(default = "default_unit")]
+    pub unit: String,
+    #[serde(default = "default_purpose")]
+    pub purpose: String,
+    #[serde(default)]
+    pub purchase_price: String,
 }
 
 pub async fn update(
@@ -179,13 +446,14 @@ pub async fn update(
     s: Session,
     Path(id): Path<i64>,
     Form(f): Form<UpdateForm>,
-) -> AppResult<impl IntoResponse> {
+) -> AppResult<Response> {
     s.require(s.role.can_manage_catalog())?;
     let price = parse_dec(&f.price, "cijena")?;
     let vat = parse_dec(&f.vat_rate, "PDV")?;
     let barcode = if f.barcode.trim().is_empty() { None } else { Some(f.barcode.trim()) };
     sqlx::query(
-        "UPDATE products SET name=$3, barcode=$4, price=$5, vat_rate=$6, category_id=$7, active=$8
+        "UPDATE products SET name=$3, barcode=$4, price=$5, vat_rate=$6, category_id=$7, active=$8,
+                kpd=$9, unit=$10, purpose=$11, purchase_price=$12
          WHERE id = $1 AND brand_id = $2",
     )
     .bind(id)
@@ -196,9 +464,203 @@ pub async fn update(
     .bind(vat)
     .bind(f.category_id)
     .bind(f.active)
+    .bind(f.kpd.trim())
+    .bind(if f.unit.trim().is_empty() { "kom" } else { f.unit.trim() })
+    .bind(parse_purpose(&f.purpose))
+    .bind(parse_opt_dec(&f.purchase_price, "nabavna cijena")?)
     .execute(&state.pool)
     .await?;
-    Ok(Redirect::to("/products"))
+    row_response(&state, &s, id, "Spremljeno.").await
+}
+
+/// Soft delete. Products keep their id (invoices, ledger and pricelist rows
+/// stay intact) but disappear from every list except the "izbrisani" filter.
+/// Goods must be drained to zero stock first — they can no longer be sold or
+/// procured; services have no real stock and can go anytime.
+#[derive(Deserialize)]
+pub struct DeleteForm {
+    /// "" = first attempt, "zero" = write off stock and delete, "deactivate" = keep but hide from POS.
+    #[serde(default)]
+    mode: String,
+}
+
+#[derive(Template)]
+#[template(path = "partials/product_delete_dialog.html")]
+struct DeleteDialog {
+    id: i64,
+    name: String,
+    stock: String,
+}
+
+pub async fn delete(
+    State(state): State<AppState>,
+    s: Session,
+    Path(id): Path<i64>,
+    Form(f): Form<DeleteForm>,
+) -> AppResult<Response> {
+    s.require(s.role.can_manage_catalog())?;
+    let row: Option<(String, bool, Decimal)> = sqlx::query_as(
+        "SELECT p.name, p.is_service, COALESCE(SUM(op.stock), 0)
+         FROM products p
+         LEFT JOIN office_products op ON op.product_id = p.id
+         WHERE p.id = $1 AND p.brand_id = $2
+         GROUP BY p.id",
+    )
+    .bind(id)
+    .bind(s.brand_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let (name, is_service, stock) = row.ok_or(AppError::NotFound)?;
+
+    if f.mode == "deactivate" {
+        sqlx::query("UPDATE products SET active = false WHERE id = $1 AND brand_id = $2")
+            .bind(id)
+            .bind(s.brand_id)
+            .execute(&state.pool)
+            .await?;
+        let p = load_row(&state, &s, id).await?;
+        let body = super::html(RowPartial { p })?.0;
+        return Ok(row_retarget(id, "Deaktiviran — ostaje na zalihi, ne nudi se na kasi.", body));
+    }
+
+    if !is_service && stock != Decimal::ZERO && f.mode != "zero" {
+        // Stocked product: let the user pick write-off-and-delete or deactivate.
+        return Ok(super::html(DeleteDialog {
+            id,
+            name,
+            stock: stock.normalize().to_string(),
+        })?
+        .into_response());
+    }
+
+    let mut tx = state.pool.begin().await?;
+    if f.mode == "zero" {
+        sqlx::query(
+            "INSERT INTO stock_movements (office_id, product_id, user_id, kind, qty, stock_after, note)
+             SELECT op.office_id, op.product_id, $2, 'adjustment', -op.stock, 0, 'otpis pri brisanju proizvoda'
+             FROM office_products op
+             JOIN products p ON p.id = op.product_id
+             WHERE op.product_id = $1 AND p.brand_id = $3 AND op.stock <> 0",
+        )
+        .bind(id)
+        .bind(s.sub)
+        .bind(s.brand_id)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "UPDATE office_products op SET stock = 0
+             FROM products p WHERE p.id = op.product_id AND op.product_id = $1 AND p.brand_id = $2",
+        )
+        .bind(id)
+        .bind(s.brand_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    sqlx::query(
+        "UPDATE products SET deleted_at = now(), active = false
+         WHERE id = $1 AND brand_id = $2",
+    )
+    .bind(id)
+    .bind(s.brand_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    // Empty outerHTML swap removes the row in place.
+    Ok(row_retarget(id, "Proizvod je izbrisan — možete ga vratiti iz filtera izbrisanih.", String::new()))
+}
+
+/// Undo a soft delete; comes back as inactive so it doesn't silently reappear
+/// in POS until deliberately re-activated. The row leaves the „izbrisani“
+/// filter, so the htmx response just removes it and toasts where it went.
+pub async fn restore(
+    State(state): State<AppState>,
+    s: Session,
+    Path(id): Path<i64>,
+) -> AppResult<impl IntoResponse> {
+    s.require(s.role.can_manage_catalog())?;
+    let done = sqlx::query(
+        "UPDATE products SET deleted_at = NULL, active = false
+         WHERE id = $1 AND brand_id = $2",
+    )
+    .bind(id)
+    .bind(s.brand_id)
+    .execute(&state.pool)
+    .await?;
+    if done.rows_affected() == 0 {
+        return Err(AppError::NotFound);
+    }
+    Ok((
+        super::toast("Vraćen kao neaktivan — potražite ga u filteru „samo neaktivni“."),
+        Html(String::new()),
+    ))
+}
+
+/// The clickable thumb cell: photo/icon summary + lazy icon picker dropdown.
+/// The 40-icon grid is fetched on first click (see `icon_grid`), never
+/// rendered per row — with 500 rows that inlined grid weighed megabytes.
+#[derive(Template)]
+#[template(path = "partials/product_icon_cell.html")]
+struct IconCell {
+    pid: i64,
+    icon: String,
+    img_v: Option<i64>,
+    is_service: bool,
+}
+
+/// Dropdown content for one product's icon picker, loaded on demand.
+#[derive(Template)]
+#[template(path = "partials/icon_grid.html")]
+struct IconGrid {
+    pid: i64,
+    icon: String,
+    icons: &'static [IconDef],
+}
+
+pub async fn icon_grid(
+    State(state): State<AppState>,
+    s: Session,
+    Path(id): Path<i64>,
+) -> AppResult<Html<String>> {
+    s.require(s.role.can_manage_catalog())?;
+    let row: Option<(String,)> =
+        sqlx::query_as("SELECT icon FROM products WHERE id = $1 AND brand_id = $2")
+            .bind(id)
+            .bind(s.brand_id)
+            .fetch_optional(&state.pool)
+            .await?;
+    let (icon,) = row.ok_or(AppError::NotFound)?;
+    super::html(IconGrid { pid: id, icon, icons: ICONS })
+}
+
+#[derive(Deserialize)]
+pub struct IconForm {
+    #[serde(default)]
+    pub icon: String,
+}
+
+pub async fn set_icon(
+    State(state): State<AppState>,
+    s: Session,
+    Path(id): Path<i64>,
+    Form(f): Form<IconForm>,
+) -> AppResult<Html<String>> {
+    s.require(s.role.can_manage_catalog())?;
+    if !f.icon.is_empty() && !ICONS.iter().any(|i| i.slug == f.icon) {
+        return Err(AppError::Bad("Nepoznata ikona.".into()));
+    }
+    let row: Option<(bool, Option<i64>)> = sqlx::query_as(
+        "UPDATE products p SET icon = $3 WHERE p.id = $1 AND p.brand_id = $2
+         RETURNING p.is_service,
+                   (SELECT extract(epoch FROM pi.updated_at)::bigint
+                    FROM product_images pi WHERE pi.product_id = p.id)",
+    )
+    .bind(id)
+    .bind(s.brand_id)
+    .bind(&f.icon)
+    .fetch_optional(&state.pool)
+    .await?;
+    let (is_service, img_v) = row.ok_or(AppError::NotFound)?;
+    super::html(IconCell { pid: id, icon: f.icon, img_v, is_service })
 }
 
 #[derive(Deserialize)]
@@ -206,16 +668,18 @@ pub struct StockForm {
     pub stock: String,
     #[serde(default)]
     pub desired: String,
+    #[serde(default)]
+    pub note: String,
 }
 
 /// Set the current office's stock/desired stock for a product (adds it to the
-/// office assortment if missing).
+/// office assortment if missing). The delta lands in the movement ledger.
 pub async fn set_stock(
     State(state): State<AppState>,
     s: Session,
     Path(id): Path<i64>,
     Form(f): Form<StockForm>,
-) -> AppResult<impl IntoResponse> {
+) -> AppResult<Response> {
     s.require(s.role.can_manage_catalog())?;
     let stock = parse_dec(&f.stock, "zaliha")?;
     let desired = parse_dec(if f.desired.trim().is_empty() { "0" } else { &f.desired }, "željena zaliha")?;
@@ -229,6 +693,14 @@ pub async fn set_stock(
     if owned.is_none() {
         return Err(AppError::NotFound);
     }
+    let mut tx = state.pool.begin().await?;
+    let old: Option<(Decimal,)> = sqlx::query_as(
+        "SELECT stock FROM office_products WHERE office_id = $1 AND product_id = $2 FOR UPDATE",
+    )
+    .bind(s.office_id)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
     sqlx::query(
         "INSERT INTO office_products (office_id, product_id, stock, desired_stock)
          VALUES ($1,$2,$3,$4)
@@ -239,9 +711,25 @@ pub async fn set_stock(
     .bind(id)
     .bind(stock)
     .bind(desired)
-    .execute(&state.pool)
+    .execute(&mut *tx)
     .await?;
-    Ok(Redirect::to("/products"))
+    let delta = stock - old.map(|(v,)| v).unwrap_or_default();
+    if delta != Decimal::ZERO {
+        sqlx::query(
+            "INSERT INTO stock_movements (office_id, product_id, user_id, kind, qty, stock_after, note)
+             VALUES ($1, $2, $3, 'adjustment', $4, $5, $6)",
+        )
+        .bind(s.office_id)
+        .bind(id)
+        .bind(s.sub)
+        .bind(delta)
+        .bind(stock)
+        .bind(f.note.trim())
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    row_response(&state, &s, id, "Zaliha je spremljena.").await
 }
 
 #[derive(Deserialize)]
@@ -264,4 +752,125 @@ pub async fn create_category(
         .execute(&state.pool)
         .await?;
     Ok(Redirect::to("/products"))
+}
+
+// ---------- product images ----------
+
+/// Composite transparency onto white and encode as JPEG, downscaled to `max`px.
+fn encode_jpeg(img: &image::DynamicImage, max: u32) -> AppResult<Vec<u8>> {
+    let resized =
+        if img.width() > max || img.height() > max { img.thumbnail(max, max) } else { img.clone() };
+    let rgba = resized.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    let mut rgb = image::RgbImage::new(w, h);
+    for (x, y, p) in rgba.enumerate_pixels() {
+        let a = p[3] as u32;
+        let blend = |c: u8| (((c as u32) * a + 255 * (255 - a)) / 255) as u8;
+        rgb.put_pixel(x, y, image::Rgb([blend(p[0]), blend(p[1]), blend(p[2])]));
+    }
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 82)
+        .encode_image(&rgb)
+        .map_err(|e| AppError::Bad(format!("Obrada slike nije uspjela: {e}")))?;
+    Ok(out)
+}
+
+/// Upload/replace a product picture: re-encoded server-side into a POS-grid
+/// thumbnail and a larger catalog variant, stored in the DB.
+pub async fn upload_image(
+    State(state): State<AppState>,
+    s: Session,
+    Path(id): Path<i64>,
+    mut multipart: Multipart,
+) -> AppResult<Response> {
+    s.require(s.role.can_manage_catalog())?;
+    let owned: Option<(i64,)> =
+        sqlx::query_as("SELECT id FROM products WHERE id = $1 AND brand_id = $2")
+            .bind(id)
+            .bind(s.brand_id)
+            .fetch_optional(&state.pool)
+            .await?;
+    if owned.is_none() {
+        return Err(AppError::NotFound);
+    }
+    let mut data: Option<Vec<u8>> = None;
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| AppError::Bad(format!("upload: {e}")))?
+    {
+        if field.name().unwrap_or("") == "image" {
+            data = Some(field.bytes().await.map_err(|e| AppError::Bad(e.to_string()))?.to_vec());
+        }
+    }
+    let Some(data) = data.filter(|d| !d.is_empty()) else {
+        return Err(AppError::Bad("Nedostaje slika.".into()));
+    };
+    let img = image::load_from_memory(&data)
+        .map_err(|_| AppError::Bad("Datoteka nije prepoznata kao slika (JPEG/PNG/WebP).".into()))?;
+    let thumb = encode_jpeg(&img, 160)?;
+    let large = encode_jpeg(&img, 640)?;
+    sqlx::query(
+        "INSERT INTO product_images (product_id, thumb, large, content_type)
+         VALUES ($1, $2, $3, 'image/jpeg')
+         ON CONFLICT (product_id)
+         DO UPDATE SET thumb = $2, large = $3, content_type = 'image/jpeg', updated_at = now()",
+    )
+    .bind(id)
+    .bind(&thumb)
+    .bind(&large)
+    .execute(&state.pool)
+    .await?;
+    row_response(&state, &s, id, "Slika je spremljena.").await
+}
+
+#[derive(Deserialize)]
+pub struct ImageQuery {
+    #[serde(default)]
+    pub size: String,
+}
+
+/// Serve a product picture. URLs carry a `v` cache-buster (upload epoch), so
+/// the response is safely immutable.
+pub async fn image(
+    State(state): State<AppState>,
+    _s: Session,
+    Path(id): Path<i64>,
+    Query(q): Query<ImageQuery>,
+) -> AppResult<Response> {
+    let large = q.size == "large";
+    let row: Option<(Vec<u8>, String)> = sqlx::query_as(
+        "SELECT CASE WHEN $2 THEN large ELSE thumb END, content_type
+         FROM product_images WHERE product_id = $1",
+    )
+    .bind(id)
+    .bind(large)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some((bytes, content_type)) = row else { return Err(AppError::NotFound) };
+    Ok((
+        [
+            (header::CONTENT_TYPE, content_type),
+            (header::CACHE_CONTROL, "public, max-age=31536000, immutable".to_string()),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
+pub async fn delete_image(
+    State(state): State<AppState>,
+    s: Session,
+    Path(id): Path<i64>,
+) -> AppResult<Response> {
+    s.require(s.role.can_manage_catalog())?;
+    sqlx::query(
+        "DELETE FROM product_images pi USING products p
+         WHERE pi.product_id = $1 AND p.id = pi.product_id AND p.brand_id = $2",
+    )
+    .bind(id)
+    .bind(s.brand_id)
+    .execute(&state.pool)
+    .await?;
+    row_response(&state, &s, id, "Slika je uklonjena.").await
 }

@@ -15,16 +15,21 @@ use crate::AppState;
 const GRID_SQL: &str = "
     SELECT p.id, p.name, p.vat_rate, p.is_service,
            COALESCE(pli.price, p.price) AS price,
-           op.stock, c.name AS category
+           op.stock, c.name AS category,
+           extract(epoch FROM pi.updated_at)::bigint AS img_v, p.icon
     FROM office_products op
     JOIN products p ON p.id = op.product_id
     JOIN offices o ON o.id = op.office_id
     LEFT JOIN categories c ON c.id = p.category_id
     LEFT JOIN price_list_items pli ON pli.price_list_id = o.price_list_id AND pli.product_id = p.id
+    LEFT JOIN product_images pi ON pi.product_id = p.id
     WHERE op.office_id = $1 AND op.active AND p.active
+      AND (o.price_list_id IS NULL OR pli.product_id IS NOT NULL)
       AND (p.is_service OR op.stock > 0)
+      AND p.purpose <> 'salon' -- salonski potrošni materijal se ne prodaje na kasi (D-003)
       AND ($2 = '' OR p.name ILIKE '%' || $2 || '%' OR p.barcode = $2)
-    ORDER BY p.name
+      AND ($3 = '' OR ($3 = 'services') = p.is_service)
+    ORDER BY CASE WHEN o.pos_sort_alpha THEN 0 ELSE op.stock END, p.name
     LIMIT 200";
 
 pub struct GridItem {
@@ -33,19 +38,29 @@ pub struct GridItem {
     pub price_fmt: String,
     pub stock_fmt: String,
     pub is_service: bool,
+    /// Image cache-buster (epoch of last upload); None = no picture.
+    pub img_v: Option<i64>,
+    /// Icon slug (static/icons/*.svg) shown when there is no photo.
+    pub icon: String,
 }
 
-async fn load_grid(state: &AppState, office_id: i64, q: &str) -> AppResult<Vec<GridItem>> {
-    let rows: Vec<(i64, String, Decimal, bool, Decimal, Decimal, Option<String>)> =
-        sqlx::query_as(GRID_SQL).bind(office_id).bind(q.trim()).fetch_all(&state.pool).await?;
+async fn load_grid(state: &AppState, office_id: i64, q: &str, f: &str) -> AppResult<Vec<GridItem>> {
+    let f = match f {
+        "services" | "products" => f,
+        _ => "",
+    };
+    let rows: Vec<(i64, String, Decimal, bool, Decimal, Decimal, Option<String>, Option<i64>, String)> =
+        sqlx::query_as(GRID_SQL).bind(office_id).bind(q.trim()).bind(f).fetch_all(&state.pool).await?;
     Ok(rows
         .into_iter()
-        .map(|(id, name, _vat, is_service, price, stock, _cat)| GridItem {
+        .map(|(id, name, _vat, is_service, price, stock, _cat, img_v, icon)| GridItem {
             id,
             name,
             price_fmt: eur(price),
             stock_fmt: if is_service { "usluga".into() } else { format!("zaliha: {stock}") },
             is_service,
+            img_v,
+            icon,
         })
         .collect())
 }
@@ -57,12 +72,14 @@ struct PosPage {
     active: &'static str,
     items: Vec<GridItem>,
     cart_html: String,
+    f: String,
 }
 
 #[derive(Template)]
 #[template(path = "partials/pos_grid.html")]
 struct GridPartial {
     items: Vec<GridItem>,
+    f: String,
 }
 
 #[derive(Template)]
@@ -79,7 +96,13 @@ pub struct CartView {
     pub loyalty: Vec<LoyaltyOption>,
     pub disc_pct: String,
     pub disc_amt: String,
+    pub tip: String,
     pub empty: bool,
+    /// Platform partners (GoCierge model): each renders as a checkout path
+    /// that issues an immediate B2B eRačun instead of a fiscal receipt.
+    pub partners: Vec<(i64, String)>,
+    /// Fresh idempotency token for the next checkout attempt.
+    pub token: String,
 }
 
 pub struct CartLineView {
@@ -116,20 +139,61 @@ pub struct CartForm {
     pub payment: String,
     #[serde(default)]
     pub q: String,
+    // "Nova stavka" dialog fields (op = add_custom).
+    #[serde(default)]
+    pub item_name: String,
+    #[serde(default)]
+    pub item_price: String,
+    #[serde(default)]
+    pub item_qty: String,
+    #[serde(default)]
+    pub item_unit: String,
+    #[serde(default)]
+    pub item_vat: String,
+    #[serde(default)]
+    pub item_save: bool,
+    #[serde(default)]
+    pub item_service: bool,
+    /// Napojnica (optional, checkout only).
+    #[serde(default)]
+    pub tip: String,
+    /// Cash tender (uplaćeno) — checkout with payment=cash only, informational.
+    #[serde(default)]
+    pub tendered: String,
+    /// Partner (platform) checkout: customer id of the partner — the sale is
+    /// invoiced to the partner as B2B + immediate eRačun, no CIS receipt.
+    #[serde(default, deserialize_with = "super::empty_as_none")]
+    pub partner_id: Option<i64>,
+    /// Partner's booking/order number for the eRačun (BuyerReference).
+    #[serde(default)]
+    pub buyer_ref: String,
+    /// One-time idempotency token minted with the cart render; a duplicate
+    /// submit re-renders the already-created invoice instead of a new sale.
+    #[serde(default)]
+    pub token: String,
 }
 
 #[derive(Deserialize)]
 pub struct GridQuery {
     #[serde(default)]
     pub q: String,
+    /// "" = all, "services", "products".
+    #[serde(default)]
+    pub f: String,
 }
 
 pub async fn screen(State(state): State<AppState>, s: Session) -> AppResult<Html<String>> {
     s.require(s.role.can_sell())?;
-    let items = load_grid(&state, s.office_id, "").await?;
+    // Services open pre-selected; offices without any fall back to everything.
+    let mut f = "services";
+    let mut items = load_grid(&state, s.office_id, "", f).await?;
+    if items.is_empty() {
+        f = "";
+        items = load_grid(&state, s.office_id, "", f).await?;
+    }
     let cart = build_cart_view(&state, &s, &CartForm::default(), vec![]).await?;
     let cart_html = cart.render().map_err(|e| AppError::Bad(e.to_string()))?;
-    super::html(PosPage { s, active: "pos", items, cart_html })
+    super::html(PosPage { s, active: "pos", items, cart_html, f: f.to_string() })
 }
 
 pub async fn grid(
@@ -138,8 +202,8 @@ pub async fn grid(
     Query(query): Query<GridQuery>,
 ) -> AppResult<Html<String>> {
     s.require(s.role.can_sell())?;
-    let items = load_grid(&state, s.office_id, &query.q).await?;
-    super::html(GridPartial { items })
+    let items = load_grid(&state, s.office_id, &query.q, &query.f).await?;
+    super::html(GridPartial { items, f: query.f })
 }
 
 /// All cart mutations: add/inc/dec/remove/clear/set_customer/clear_customer/recalc.
@@ -163,7 +227,8 @@ pub async fn cart(
                      JOIN products p ON p.id = op.product_id
                      JOIN offices o ON o.id = op.office_id
                      LEFT JOIN price_list_items pli ON pli.price_list_id = o.price_list_id AND pli.product_id = p.id
-                     WHERE op.office_id = $1 AND op.product_id = $2 AND op.active AND p.active",
+                     WHERE op.office_id = $1 AND op.product_id = $2 AND op.active AND p.active
+                       AND (o.price_list_id IS NULL OR pli.product_id IS NOT NULL)",
                 )
                 .bind(s.office_id)
                 .bind(pid)
@@ -178,6 +243,104 @@ pub async fn cart(
                     vat_rate,
                     qty: Decimal::ONE,
                     is_service,
+                });
+            }
+        }
+        "add_custom" => {
+            let mut name = form.item_name.trim().to_string();
+            if name.is_empty() {
+                return Err(AppError::Bad("Naziv stavke je obavezan.".into()));
+            }
+            let unit = form.item_unit.trim();
+            if !unit.is_empty() {
+                name = format!("{name} ({unit})");
+            }
+            // Negative price is allowed (e.g. odbitak predujma), only zero is rejected.
+            let price = form
+                .item_price
+                .trim()
+                .replace(',', ".")
+                .parse::<Decimal>()
+                .ok()
+                .map(round2)
+                .filter(|p| !p.is_zero())
+                .ok_or(AppError::Bad("Cijena mora biti različita od 0.".into()))?;
+            let qty = match form.item_qty.trim() {
+                "" => Decimal::ONE,
+                v => v
+                    .replace(',', ".")
+                    .parse::<Decimal>()
+                    .ok()
+                    .filter(|q| *q > Decimal::ZERO)
+                    .ok_or(AppError::Bad("Količina mora biti veća od 0.".into()))?,
+            };
+            let vat_rate = match form.item_vat.trim() {
+                "" => Decimal::from(25),
+                v => v
+                    .replace(',', ".")
+                    .parse::<Decimal>()
+                    .ok()
+                    .filter(|r| *r >= Decimal::ZERO && *r <= Decimal::from(100))
+                    .ok_or(AppError::Bad("Neispravna stopa PDV-a.".into()))?,
+            };
+
+            if form.item_save {
+                // Permanent: create the product and put it on this office's
+                // assortment + pricelist, then sell it like any catalog item.
+                s.require(s.role.can_manage_catalog())?;
+                let mut tx = state.pool.begin().await?;
+                let (pid,): (i64,) = sqlx::query_as(
+                    "INSERT INTO products (brand_id, name, price, vat_rate, is_service)
+                     VALUES ($1,$2,$3,$4,$5) RETURNING id",
+                )
+                .bind(s.brand_id)
+                .bind(&name)
+                .bind(price)
+                .bind(vat_rate)
+                .bind(form.item_service)
+                .fetch_one(&mut *tx)
+                .await?;
+                sqlx::query(
+                    "INSERT INTO office_products (office_id, product_id, stock)
+                     VALUES ($1,$2,$3) ON CONFLICT DO NOTHING",
+                )
+                .bind(s.office_id)
+                .bind(pid)
+                .bind(if form.item_service { Decimal::from(99_999_999) } else { Decimal::ZERO })
+                .execute(&mut *tx)
+                .await?;
+                // Pricelists gate the offer, so join every brand list (at base
+                // price) — otherwise the new product would exist only in
+                // offices without a pricelist.
+                sqlx::query(
+                    "INSERT INTO price_list_items (price_list_id, product_id, price)
+                     SELECT id, $2, NULL FROM price_lists WHERE brand_id = $1
+                     ON CONFLICT (price_list_id, product_id) DO NOTHING",
+                )
+                .bind(s.brand_id)
+                .bind(pid)
+                .execute(&mut *tx)
+                .await?;
+                tx.commit().await?;
+                lines.push(CartLine {
+                    product_id: pid,
+                    name,
+                    unit_price: price,
+                    vat_rate,
+                    qty,
+                    is_service: form.item_service,
+                });
+            } else {
+                // Temporary: negative id, lives only in the cart JSON; stored on
+                // the invoice with product_id NULL and never touches stock.
+                let tmp_id = lines.iter().map(|l| l.product_id).min().unwrap_or(0).min(0) - 1;
+                lines.push(CartLine {
+                    product_id: tmp_id,
+                    name,
+                    unit_price: price,
+                    vat_rate,
+                    qty,
+                    is_service: true,
                 });
             }
         }
@@ -359,6 +522,16 @@ async fn build_cart_view(
     lines: Vec<CartLine>,
 ) -> AppResult<CartView> {
     let (pricing, loyalty) = price_cart(state, s, form, &lines).await?;
+    // Partner checkout paths — only partners with an OIB can receive a B2B eRačun.
+    let partners: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT id, name FROM customers
+         WHERE brand_id = $1 AND is_partner AND active
+           AND length(trim(coalesce(oib, ''))) = 11
+         ORDER BY name",
+    )
+    .bind(s.brand_id)
+    .fetch_all(&state.pool)
+    .await?;
     let customer_name = match form.customer_id {
         Some(cid) => sqlx::query_as::<_, (String,)>(
             "SELECT name FROM customers WHERE id = $1 AND brand_id = $2",
@@ -384,13 +557,16 @@ async fn build_cart_view(
         subtotal: eur(pricing.subtotal),
         discount_desc: pricing.desc,
         total: eur(pricing.total),
-        total_raw: pricing.total.to_string(),
+        total_raw: format!("{:.2}", pricing.total),
         customer_id: if customer_name.is_some() { form.customer_id } else { None },
         customer_name,
         loyalty,
         disc_pct: form.disc_pct.clone(),
         disc_amt: form.disc_amt.clone(),
+        tip: form.tip.clone(),
         empty: lines.is_empty(),
+        partners,
+        token: uuid::Uuid::new_v4().to_string(),
     })
 }
 
@@ -400,8 +576,67 @@ struct CheckoutDone {
     invoice_id: i64,
     display_number: String,
     total: String,
+    tip: String,      // "" = none
+    change: String,   // "" = no tender recorded
     jir_state: String, // "ok" | "pending" | "off"
+    /// Partner (B2B eRačun) sale: partner name, else "".
+    partner_name: String,
+    buyer_ref: String,
+    einvoice_sent: bool,
+    einvoice_error: String,
     receipt_html: String,
+    print_html: String,
+}
+
+async fn render_done(
+    state: &AppState,
+    s: &Session,
+    invoice_id: i64,
+    auto_print: bool,
+) -> AppResult<Html<String>> {
+    let (display_number, total, tip, tendered, jir, zki, is_b2b, buyer_ref, einvoice_id, einvoice_error, cust_name): (
+        String, Decimal, Decimal, Option<Decimal>, Option<String>, Option<String>,
+        bool, Option<String>, Option<i64>, Option<String>, Option<String>,
+    ) = sqlx::query_as(
+        "SELECT i.display_number, i.total, i.tip_amount, i.tendered, i.jir, i.zki,
+                i.is_b2b, i.buyer_ref, i.einvoice_id, i.einvoice_error, c.name
+         FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id
+         WHERE i.id = $1",
+    )
+    .bind(invoice_id)
+    .fetch_one(&state.pool)
+    .await?;
+    let jir_state = if jir.is_some() {
+        "ok"
+    } else if zki.is_some() {
+        "pending"
+    } else {
+        "off"
+    };
+    // A partner sale has no fiscal receipt to show or print — the customer's
+    // invoice comes from the partner; ours is the eRačun on the invoice page.
+    let (receipt_html, print_html) = if is_b2b {
+        (String::new(), String::new())
+    } else {
+        (
+            super::invoices::render_receipt(state, invoice_id).await?,
+            super::print::buttons_for_invoice(state, s, invoice_id, auto_print).await?,
+        )
+    };
+    super::html(CheckoutDone {
+        invoice_id,
+        display_number,
+        total: eur(total),
+        tip: if tip.is_zero() { String::new() } else { eur(tip) },
+        change: tendered.filter(|t| *t >= total).map(|t| eur(t - total)).unwrap_or_default(),
+        jir_state: jir_state.to_string(),
+        partner_name: if is_b2b { cust_name.unwrap_or_default() } else { String::new() },
+        buyer_ref: buyer_ref.unwrap_or_default(),
+        einvoice_sent: einvoice_id.is_some(),
+        einvoice_error: einvoice_error.unwrap_or_default(),
+        receipt_html,
+        print_html,
+    })
 }
 
 pub async fn checkout(
@@ -410,22 +645,88 @@ pub async fn checkout(
     Form(form): Form<CartForm>,
 ) -> AppResult<Html<String>> {
     s.require(s.role.can_sell())?;
+
+    // Idempotency: the same cart render can produce at most one invoice. A
+    // double tap (or a retry after a timeout) lands here and gets the receipt
+    // of the sale that already happened instead of a duplicate.
+    let token: Option<uuid::Uuid> = form.token.trim().parse().ok();
+    if let Some(t) = token {
+        let existing: Option<(i64,)> =
+            sqlx::query_as("SELECT id FROM invoices WHERE checkout_token = $1")
+                .bind(t)
+                .fetch_optional(&state.pool)
+                .await?;
+        if let Some((id,)) = existing {
+            return render_done(&state, &s, id, false).await;
+        }
+    }
+
     let lines = decode_cart(&form.cart);
     if lines.is_empty() {
         return Err(AppError::Bad("Košarica je prazna.".into()));
     }
-    let payment = PaymentMethod::parse(&form.payment)
+    let mut payment = PaymentMethod::parse(&form.payment)
         .ok_or(AppError::Bad("Nepoznat način plaćanja.".into()))?;
 
+    // Partner (platform) checkout: the sale goes to the partner as a B2B
+    // invoice + immediate eRačun (GoCierge model — the partner invoices the
+    // end customer; our customer is the partner). Always a transfer payment.
+    let partner: Option<(i64, String)> = match form.partner_id {
+        Some(pid) => {
+            let row: Option<(i64, String)> = sqlx::query_as(
+                "SELECT id, name FROM customers
+                 WHERE id = $1 AND brand_id = $2 AND is_partner AND active
+                   AND length(trim(coalesce(oib, ''))) = 11",
+            )
+            .bind(pid)
+            .bind(s.brand_id)
+            .fetch_optional(&state.pool)
+            .await?;
+            Some(row.ok_or(AppError::Bad("Partner nije pronađen ili nema OIB.".into()))?)
+        }
+        None => None,
+    };
+    let buyer_ref = form.buyer_ref.trim().to_string();
+    if partner.is_some() {
+        if buyer_ref.is_empty() {
+            return Err(AppError::Bad("Unesi broj narudžbe partnera.".into()));
+        }
+        payment = PaymentMethod::Transfer;
+    }
+
+    // Napojnica: optional, non-negative, outside the invoice total.
+    let tip = match form.tip.trim() {
+        "" => Decimal::ZERO,
+        v => v
+            .replace(',', ".")
+            .parse::<Decimal>()
+            .ok()
+            .map(round2)
+            .filter(|t| *t >= Decimal::ZERO)
+            .ok_or(AppError::Bad("Neispravan iznos napojnice.".into()))?,
+    };
+    // No tips on a B2B partner invoice.
+    let tip = if partner.is_some() { Decimal::ZERO } else { tip };
+    // Uplaćeno (cash tender): informational, prints Povrat on the receipt.
+    let tendered = match (payment, form.tendered.trim()) {
+        (PaymentMethod::Cash, v) if !v.is_empty() => {
+            v.replace(',', ".").parse::<Decimal>().ok().map(round2)
+        }
+        _ => None,
+    };
+
     // Re-read authoritative prices; the cart JSON is client-round-tripped.
-    let ids: Vec<i64> = lines.iter().map(|l| l.product_id).collect();
+    // Temporary "Nova stavka" lines (negative id) have no product row — the
+    // cashier-entered price is authoritative for them.
+    let ids: Vec<i64> = lines.iter().map(|l| l.product_id).filter(|id| *id > 0).collect();
     let rows: Vec<(i64, String, Decimal, Decimal, bool)> = sqlx::query_as(
         "SELECT p.id, p.name, COALESCE(pli.price, p.price), p.vat_rate, p.is_service
          FROM office_products op
          JOIN products p ON p.id = op.product_id
          JOIN offices o ON o.id = op.office_id
          LEFT JOIN price_list_items pli ON pli.price_list_id = o.price_list_id AND pli.product_id = p.id
-         WHERE op.office_id = $1 AND op.product_id = ANY($2)",
+         WHERE op.office_id = $1 AND op.product_id = ANY($2)
+           AND (o.price_list_id IS NULL OR pli.product_id IS NOT NULL)",
     )
     .bind(s.office_id)
     .bind(&ids)
@@ -434,6 +735,10 @@ pub async fn checkout(
     let mut lines: Vec<CartLine> = lines
         .into_iter()
         .filter_map(|l| {
+            if l.product_id < 0 {
+                let unit_price = round2(l.unit_price);
+                return Some(CartLine { unit_price, is_service: true, ..l });
+            }
             rows.iter().find(|r| r.0 == l.product_id).map(|(id, name, price, vat, svc)| CartLine {
                 product_id: *id,
                 name: name.clone(),
@@ -483,20 +788,27 @@ pub async fn checkout(
 
     let (invoice_id,): (i64,) = sqlx::query_as(
         "INSERT INTO invoices (company_id, office_id, register_id, user_id, customer_id,
-                               number, year, display_number, payment_method, total, discount_total)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id",
+                               number, year, display_number, payment_method, total, discount_total,
+                               tip_amount, tip_method, tendered, checkout_token, is_b2b, buyer_ref)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id",
     )
     .bind(s.company_id)
     .bind(s.office_id)
     .bind(s.register_id)
     .bind(s.sub)
-    .bind(form.customer_id)
+    .bind(partner.as_ref().map(|(pid, _)| *pid).or(form.customer_id))
     .bind(number)
     .bind(year)
     .bind(&display_number)
     .bind(payment)
     .bind(pricing.total)
     .bind(discount_total)
+    .bind(tip)
+    .bind((!tip.is_zero()).then_some(payment))
+    .bind(tendered)
+    .bind(token)
+    .bind(partner.is_some())
+    .bind((!buyer_ref.is_empty()).then_some(buyer_ref.as_str()))
     .fetch_one(&mut *tx)
     .await?;
 
@@ -506,7 +818,7 @@ pub async fn checkout(
              VALUES ($1,$2,$3,$4,$5,0,$6,$7)",
         )
         .bind(invoice_id)
-        .bind(l.product_id)
+        .bind(if l.product_id > 0 { Some(l.product_id) } else { None })
         .bind(&l.name)
         .bind(l.qty)
         .bind(l.unit_price)
@@ -514,20 +826,37 @@ pub async fn checkout(
         .bind(l.line_total())
         .execute(&mut *tx)
         .await?;
-        if !l.is_service {
-            sqlx::query(
-                "UPDATE office_products SET stock = stock - $3 WHERE office_id = $1 AND product_id = $2",
+        // Every catalog line (services included — they burn down from a huge
+        // starting stock) hits the ledger; only temporary lines (no product
+        // row) are skipped.
+        if l.product_id > 0 {
+            let (stock_after,): (Decimal,) = sqlx::query_as(
+                "UPDATE office_products SET stock = stock - $3
+                 WHERE office_id = $1 AND product_id = $2 RETURNING stock",
             )
             .bind(s.office_id)
             .bind(l.product_id)
             .bind(l.qty)
+            .fetch_one(&mut *tx)
+            .await?;
+            sqlx::query(
+                "INSERT INTO stock_movements (office_id, product_id, user_id, kind, qty, stock_after, invoice_id)
+                 VALUES ($1, $2, $3, 'sale', $4, $5, $6)",
+            )
+            .bind(s.office_id)
+            .bind(l.product_id)
+            .bind(s.sub)
+            .bind(-l.qty)
+            .bind(stock_after)
+            .bind(invoice_id)
             .execute(&mut *tx)
             .await?;
         }
     }
 
-    // Consume loyalty discounts (atomically with the sale).
-    for (id, label, percent) in &pricing.consumed {
+    // Consume loyalty discounts (atomically with the sale). Partner sales
+    // don't burn loyalty — the invoice's customer is the partner, not a member.
+    for (id, label, percent) in pricing.consumed.iter().filter(|_| partner.is_none()) {
         if *id == -1 {
             sqlx::query(
                 "INSERT INTO customer_discounts (customer_id, description, percent, status, used_at, used_invoice_id)
@@ -552,8 +881,13 @@ pub async fn checkout(
     }
 
     // ZKI before commit: the receipt must carry it even if CIS is down.
-    let fiscal_ctx = crate::fiscal::FiscalContext::load(&state.pool, s.company_id).await;
-    let mut jir_state = "off";
+    // Partner (B2B) sales never touch CIS — their fiscalization is the eRačun.
+    let fiscal_ctx = if partner.is_some() {
+        Ok(None)
+    } else {
+        crate::fiscal::FiscalContext::load(&state.pool, s.company_id).await
+    };
+    let mut has_zki = false;
     if let Ok(Some(ctx)) = &fiscal_ctx {
         let issued_at: (chrono::DateTime<chrono::Utc>,) =
             sqlx::query_as("SELECT issued_at FROM invoices WHERE id = $1")
@@ -570,6 +904,7 @@ pub async fn checkout(
             payment,
             operator_oib: s.oib.clone().unwrap_or_else(|| ctx.company_oib.clone()),
             late_delivery: false,
+            tip: (!tip.is_zero()).then_some((tip, payment)),
         };
         let zki = crate::fiscal::compute_zki(ctx, &inv)?;
         sqlx::query("UPDATE invoices SET zki = $2 WHERE id = $1")
@@ -577,64 +912,95 @@ pub async fn checkout(
             .bind(&zki)
             .execute(&mut *tx)
             .await?;
-        jir_state = "pending";
+        has_zki = true;
     }
 
     tx.commit().await?;
 
-    // Try CIS right away; failure is fine — the sweeper retries with NakDost.
-    if jir_state == "pending" {
-        match crate::fiscal::fiscalize_stored_invoice(&state.pool, &state.http, invoice_id, false).await {
-            Ok(Some(_)) => jir_state = "ok",
-            Ok(None) => {}
-            Err(e) => tracing::warn!(invoice = invoice_id, error = %e, "immediate fiscalization failed"),
+    if partner.is_some() {
+        // The eRačun IS the fiscalization (Fiskalizacija 2.0) — send it now,
+        // while the customer is still at the counter. Failure lands in
+        // einvoice_error; the done screen offers a manual resend.
+        if let Err(e) = super::invoices::send_einvoice_core(&state, invoice_id).await {
+            tracing::warn!(invoice = invoice_id, error = %e, "partner eRačun failed at checkout");
+        }
+    } else if has_zki {
+        // Try CIS right away; failure is fine — the sweeper retries with NakDost.
+        if let Err(e) =
+            crate::fiscal::fiscalize_stored_invoice(&state.pool, &state.http, invoice_id, false).await
+        {
+            tracing::warn!(invoice = invoice_id, error = %e, "immediate fiscalization failed");
         }
     }
 
-    let receipt_html = super::invoices::render_receipt(&state, invoice_id).await?;
-    super::html(CheckoutDone {
-        invoice_id,
-        display_number,
-        total: eur(pricing.total),
-        jir_state: jir_state.to_string(),
-        receipt_html,
-    })
+    render_done(&state, &s, invoice_id, partner.is_none()).await
 }
 
 // ---------- fast operator switching ----------
 
+pub struct OperatorRow {
+    pub id: i64,
+    pub name: String,
+    pub hint: String,
+}
+
 #[derive(Template)]
 #[template(path = "partials/pos_operators.html")]
 struct OperatorsPartial {
-    operators: Vec<(i64, String, bool)>, // id, name, has_pin
+    /// This office (plus brand-wide floaters), same legal entity, and other
+    /// companies of the brand ("Sporazum o posudbi radnika" — the borrowed
+    /// operator sells on this office's register; only the receipt's operator
+    /// name/OIB change).
+    same_office: Vec<OperatorRow>,
+    same_company: Vec<OperatorRow>,
+    others: Vec<OperatorRow>,
 }
 
-/// Fragment: operators of this brand available for switching.
+/// Fragment: operators of this brand available for switching, closest first.
 pub async fn operators(State(state): State<AppState>, s: Session) -> AppResult<Html<String>> {
     s.require(s.role.can_sell())?;
-    let operators: Vec<(i64, String, bool)> = sqlx::query_as(
-        "SELECT id, display_name, (pin_hash IS NOT NULL) FROM users
-         WHERE brand_id = $1 AND active AND id <> $2
-           AND role IN ('owner', 'manager', 'cashier')
-         ORDER BY display_name",
+    let rows: Vec<(i64, String, String, String, i16)> = sqlx::query_as(
+        "SELECT u.id, u.display_name,
+                COALESCE(o.name, ''), COALESCE(c.name, ''),
+                CASE WHEN u.office_id IS NULL OR u.office_id = $3 THEN 0
+                     WHEN c.id = $4 THEN 1 ELSE 2 END::int2 AS grp
+         FROM users u
+         LEFT JOIN offices o ON o.id = u.office_id
+         LEFT JOIN companies c ON c.id = o.company_id
+         WHERE (u.brand_id = $1 OR u.role = 'admin') AND u.active AND u.id <> $2
+           AND u.role IN ('admin', 'owner', 'manager', 'cashier')
+         ORDER BY grp, u.display_name",
     )
     .bind(s.brand_id)
     .bind(s.sub)
+    .bind(s.office_id)
+    .bind(s.company_id)
     .fetch_all(&state.pool)
     .await?;
-    super::html(OperatorsPartial { operators })
+
+    let (mut same_office, mut same_company, mut others) = (vec![], vec![], vec![]);
+    for (id, name, office, company, grp) in rows {
+        let (hint, bucket) = match grp {
+            0 => (
+                if office.is_empty() { "sve poslovnice".to_string() } else { String::new() },
+                &mut same_office,
+            ),
+            1 => (office, &mut same_company),
+            _ => (format!("{company} · {office}"), &mut others),
+        };
+        bucket.push(OperatorRow { id, name, hint });
+    }
+    super::html(OperatorsPartial { same_office, same_company, others })
 }
 
 #[derive(Deserialize)]
 pub struct SwitchForm {
     pub user_id: i64,
-    #[serde(default)]
-    pub pin: String,
 }
 
-/// Switch the POS to another operator: requires an already-authenticated
-/// device session plus the target operator's PIN (or full password when no
-/// PIN is set). Mints a fresh JWT — receipts then carry the new operator.
+/// Switch the POS to another operator with a single tap: the register already
+/// holds an authenticated device session, so no per-operator secret is asked.
+/// Mints a fresh JWT — receipts then carry the new operator.
 pub async fn switch_operator(
     State(state): State<AppState>,
     s: Session,
@@ -643,31 +1009,18 @@ pub async fn switch_operator(
 ) -> AppResult<axum::response::Response> {
     use axum::response::IntoResponse;
     s.require(s.role.can_sell())?;
-    let row: Option<(String, crate::auth::Role, Option<String>, Option<String>, Option<String>)> =
-        sqlx::query_as(
-            "SELECT display_name, role, oib, pin_hash, password_hash FROM users
-             WHERE id = $1 AND brand_id = $2 AND active
-               AND role IN ('owner', 'manager', 'cashier')",
-        )
-        .bind(f.user_id)
-        .bind(s.brand_id)
-        .fetch_optional(&state.pool)
-        .await?;
-    let Some((name, role, oib, pin_hash, password_hash)) = row else {
+    let row: Option<(String, crate::auth::Role, Option<String>)> = sqlx::query_as(
+        "SELECT display_name, role, oib FROM users
+         WHERE id = $1 AND (brand_id = $2 OR role = 'admin') AND active
+           AND role IN ('admin', 'owner', 'manager', 'cashier')",
+    )
+    .bind(f.user_id)
+    .bind(s.brand_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some((name, role, oib)) = row else {
         return Err(AppError::Bad("Operater nije dostupan.".into()));
     };
-    let secret = f.pin.trim();
-    let ok = match &pin_hash {
-        Some(h) => crate::auth::verify_password(secret, h),
-        None => password_hash
-            .as_deref()
-            .map(|h| crate::auth::verify_password(secret, h))
-            .unwrap_or(false),
-    };
-    if !ok {
-        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
-        return Err(AppError::Bad("Pogrešan PIN.".into()));
-    }
 
     let session = crate::auth::Session {
         sub: f.user_id,

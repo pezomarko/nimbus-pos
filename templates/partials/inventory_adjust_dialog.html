@@ -1,0 +1,23 @@
+<dialog id="inv-adjust-dlg" class="dlg-dismiss ctx-dlg">
+  <div class="dlg-head"><h3>Korekcija zalihe</h3></div>
+  <button class="dlg-close" type="button" onclick="this.closest('dialog').close()" aria-label="Zatvori">×</button>
+  <div class="dlg-body" tabindex="-1">
+    <p style="margin-top:0"><strong>{{ name }}</strong><br>
+      <span class="muted">Trenutno stanje: {{ stock }} {{ unit }}</span></p>
+    <form hx-post="/inventory/adjust" hx-target="#inv-main" hx-swap="outerHTML"
+          hx-on::after-request="if(event.detail.successful) this.closest('dialog').close()">
+      <input type="hidden" name="product_id" value="{{ id }}">
+      <input type="hidden" name="q" value="{{ q }}">
+      <input type="hidden" name="filter_id" value="{{ filter_id }}">
+      <div class="form-row">
+        <label class="field" style="max-width:130px"><span>+/− količina</span>
+          <input name="delta" inputmode="decimal" required placeholder="-2 ili 5" autocomplete="off" autofocus></label>
+        <label class="field"><span>Razlog</span>
+          <input name="note" placeholder="lom, inventura, interna potrošnja…"></label>
+      </div>
+      <p class="muted" style="font-size:.85rem">Negativno za otpis (−2), pozitivno za višak ili primku (5). Korekcija se trajno knjiži u povijest promjena.</p>
+      <button class="btn" type="submit">Proknjiži</button>
+    </form>
+  </div>
+</dialog>
+<script>document.getElementById('inv-adjust-dlg').showModal()</script>

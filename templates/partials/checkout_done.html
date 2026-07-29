@@ -1,6 +1,24 @@
-<div style="text-align:center;padding:.5rem 0">
+<div style="text-align:center;padding:.5rem 0" id="checkout-done">
   <h2>✅ Račun {{ display_number }}</h2>
   <p class="sum" style="font-size:1.6rem;font-weight:800">{{ total }} €</p>
+  {% if !change.is_empty() %}
+  <p style="font-size:1.35rem">Povrat: <strong>{{ change }} €</strong></p>
+  {% endif %}
+  {% if !tip.is_empty() %}
+  <p class="muted">Napojnica: {{ tip }} € (evidentirana, nije u računu)</p>
+  {% endif %}
+  {% if !partner_name.is_empty() %}
+  <p><span class="badge info">🤝 {{ partner_name }}</span>
+    {% if !buyer_ref.is_empty() %}<span class="muted">· narudžba <span class="mono">{{ buyer_ref }}</span></span>{% endif %}
+  </p>
+  {% if einvoice_sent %}
+  <span class="badge ok">eRačun izdan i fiskaliziran</span>
+  {% else %}
+  <span class="badge warn">eRačun nije poslan — pošalji s računa</span>
+  {% if !einvoice_error.is_empty() %}<p class="muted" style="max-width:36ch;margin:.4rem auto 0">{{ einvoice_error }}</p>{% endif %}
+  {% endif %}
+  <p class="muted" style="max-width:36ch;margin:.6rem auto 0">Kupcu se ne izdaje račun — račun krajnjem kupcu šalje {{ partner_name }}.</p>
+  {% else %}
   {% if jir_state == "ok" %}
   <span class="badge ok">Fiskalizirano (JIR dodijeljen)</span>
   {% else if jir_state == "pending" %}
@@ -8,8 +26,12 @@
   {% else %}
   <span class="badge info">Fiskalizacija isključena</span>
   {% endif %}
+  {% endif %}
   <div class="toolbar" style="justify-content:center;margin-top:1rem">
-    <button class="btn secondary" type="button" onclick="window.print()">🖨️ Ispis</button>
+    {% if !partner_name.is_empty() %}
+    <a class="btn secondary" href="/invoices/{{ invoice_id }}">🧾 Otvori račun</a>
+    {% endif %}
+    {{ print_html|safe }}
     <button class="btn" type="button" hx-post="/pos/cart" hx-vals='{"op":"clear","cart":"[]"}' hx-target="#cart-panel">➕ Novi račun</button>
   </div>
 </div>

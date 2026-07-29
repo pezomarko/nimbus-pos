@@ -515,6 +515,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .execute(&mut *tx)
             .await?;
     }
+    // Pricelists gate the POS offer: every brand product joins every list,
+    // following base price, so the sparse override lists above don't narrow
+    // the imported offer.
+    sqlx::query(
+        "INSERT INTO price_list_items (price_list_id, product_id, price)
+         SELECT pl.id, p.id, NULL
+         FROM price_lists pl JOIN products p ON p.brand_id = pl.brand_id
+         ON CONFLICT (price_list_id, product_id) DO NOTHING",
+    )
+    .execute(&mut *tx)
+    .await?;
     println!("office stock rows: {n_op} | pricelists: {n_lists}");
 
     // ---- 7. Invoices (RACUN) -------------------------------------------------

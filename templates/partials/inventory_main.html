@@ -1,0 +1,64 @@
+<div id="inv-main">
+<div class="grid cols-4" style="margin-bottom:1rem">
+  <div class="card stat"><div class="label">Artikala u poslovnici</div><div class="value">{{ sku_count }}</div></div>
+  <div class="card stat"><div class="label">Ispod željene zalihe</div><div class="value">{{ low_count }}</div><div class="sub"><a href="/orders">→ naruči</a></div></div>
+  <div class="card stat"><div class="label">Vrijednost zalihe</div><div class="value">{{ stock_value }} €</div><div class="sub">po prodajnim cijenama</div></div>
+</div>
+
+<div class="grid cols-2">
+  <div class="card">
+    <form class="toolbar" method="get" action="/inventory">
+      <input id="inv-q" type="search" name="q" value="{{ q }}" placeholder="Traži naziv ili barkod…" style="max-width:280px">
+      <button class="btn secondary" type="submit">Traži</button>
+    </form>
+    <input type="hidden" id="inv-filter" name="filter_id" value="{{ filter_id }}">
+    <div class="table-wrap" style="max-height:60vh;overflow-y:auto">
+      <table class="data">
+        <thead><tr><th>Proizvod</th><th class="num">Zaliha</th><th class="num">Željeno</th><th class="num">Vrijednost</th><th></th></tr></thead>
+        <tbody>
+          {% for r in rows %}
+          <tr>
+            <td>{{ r.name }} {% if r.low %}<span class="badge warn">nisko</span>{% endif %}</td>
+            <td class="num">{{ r.stock }}</td>
+            <td class="num">{{ r.desired }}</td>
+            <td class="num">{{ r.value }} €</td>
+            <td style="white-space:nowrap;text-align:right">
+              {% if can_adjust %}
+              <button class="btn secondary sm" type="button" title="Korekcija zalihe (lom, inventura, interna potrošnja)"
+                      hx-get="/inventory/adjust" hx-vals='{"product_id":"{{ r.product_id }}"}'
+                      hx-include="#inv-q,#inv-filter" hx-target="#ctx-modal" hx-swap="innerHTML">±</button>
+              {% endif %}
+              <a class="btn secondary sm" href="/inventory?product_id={{ r.product_id }}" title="Povijest promjena ovog proizvoda">🕘</a>
+            </td>
+          </tr>
+          {% endfor %}
+          {% if rows.is_empty() %}<tr><td colspan="5" class="muted">Nema proizvoda.</td></tr>{% endif %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Povijest promjena{% if !product_filter_name.is_empty() %} — {{ product_filter_name }} <a class="btn secondary sm" href="/inventory">sve</a>{% endif %}</h2>
+    <div class="table-wrap" style="max-height:70vh;overflow-y:auto">
+      <table class="data">
+        <thead><tr><th>Kada</th><th>Proizvod</th><th>Vrsta</th><th class="num">Promjena</th><th class="num">Stanje</th><th>Veza</th><th>Tko</th></tr></thead>
+        <tbody>
+          {% for m in movements %}
+          <tr>
+            <td>{{ m.when }}</td>
+            <td>{{ m.product }}</td>
+            <td>{{ m.kind }}</td>
+            <td class="num" {% if m.negative %}style="color:var(--danger)"{% else %}style="color:var(--success)"{% endif %}>{{ m.qty }}</td>
+            <td class="num">{{ m.after }}</td>
+            <td class="muted">{{ m.reference }}</td>
+            <td class="muted">{{ m.user }}</td>
+          </tr>
+          {% endfor %}
+          {% if movements.is_empty() %}<tr><td colspan="7" class="muted">Nema promjena.</td></tr>{% endif %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+</div>

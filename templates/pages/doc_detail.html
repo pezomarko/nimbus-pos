@@ -1,0 +1,50 @@
+{% extends "shell.html" %}
+{% block title %}{{ d.kind_label }} {{ d.display_number }} — Nimbus POS{% endblock %}
+{% block content %}
+<h1>{{ d.kind_label }} {{ d.display_number }}</h1>
+<p class="muted">
+  {{ d.company }} · {{ d.created }}
+  {% if !d.supplier.is_empty() %} · dobavljač: {{ d.supplier }}{% endif %}
+  {% if !d.from_office.is_empty() %} · iz: {{ d.from_office }}{% endif %}
+  {% if !d.to_office.is_empty() %} · za: {{ d.to_office }}{% endif %}
+  {% if !d.created_by.is_empty() %} · izradio: {{ d.created_by }}{% endif %}
+</p>
+<div class="toolbar">
+  <a class="btn secondary" href="/docs/{{ d.id }}/print" target="_blank">🖨️ Ispis A4</a>
+  <a class="btn secondary" href="/docs/{{ d.id }}/pdf" target="_blank">📄 PDF</a>
+  <button class="btn secondary" type="button" hx-post="/docs/{{ d.id }}/thermal" hx-swap="none">🧾 Termalni ispis</button>
+  {% if let Some(oid) = d.order_id %}
+  <a class="btn secondary" href="/orders/{{ oid }}">Narudžba #{{ oid }}</a>
+  {% endif %}
+  {% if let Some(inv) = d.invoice %}
+  <a class="btn" href="/invoices/{{ inv.0 }}">🧾 Račun {{ inv.1 }}</a>
+  {% endif %}
+</div>
+<div class="card table-wrap">
+  <table class="data">
+    <thead>
+      <tr>
+        <th>Naziv</th><th>JM</th><th class="num">Količina</th>
+        {% if d.is_inventura %}<th class="num">Knjižno</th><th class="num">Razlika</th>{% endif %}
+        {% if !d.total_cost.is_empty() %}<th class="num">Nab. cijena</th><th class="num">Nab. iznos</th>{% endif %}
+        {% if !d.total_price.is_empty() %}<th class="num">MPC</th><th class="num">Iznos MPC</th>{% endif %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for i in d.items %}
+      <tr>
+        <td>{{ i.name }}</td><td>{{ i.unit }}</td><td class="num">{{ i.qty }}</td>
+        {% if d.is_inventura %}<td class="num">{{ i.expected }}</td><td class="num"></td>{% endif %}
+        {% if !d.total_cost.is_empty() %}<td class="num">{{ i.unit_cost }}</td><td class="num">{{ i.total_cost }}</td>{% endif %}
+        {% if !d.total_price.is_empty() %}<td class="num">{{ i.unit_price }}</td><td class="num">{{ i.total_price }}</td>{% endif %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <div style="text-align:right;margin-top:.6rem">
+    {% if !d.total_cost.is_empty() %}<div>Ukupno nabavno: <strong>{{ d.total_cost }} €</strong></div>{% endif %}
+    {% if !d.total_price.is_empty() %}<div>Ukupno po MPC: <strong>{{ d.total_price }} €</strong></div>{% endif %}
+  </div>
+  {% if !d.note.is_empty() %}<p class="muted">{{ d.note }}</p>{% endif %}
+</div>
+{% endblock %}

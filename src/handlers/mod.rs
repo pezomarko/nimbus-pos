@@ -1,11 +1,16 @@
 pub mod admin;
 pub mod auth;
+pub mod cloudprnt;
 pub mod customers;
 pub mod dashboard;
+pub mod docs;
+pub mod einbox;
+pub mod inventory;
 pub mod invoices;
 pub mod orders;
 pub mod pos;
 pub mod pricelists;
+pub mod print;
 pub mod products;
 pub mod register;
 pub mod reports;
@@ -17,6 +22,17 @@ use crate::error::{AppError, AppResult};
 /// Render an Askama template into an HTML response.
 pub fn html<T: askama::Template>(t: T) -> AppResult<Html<String>> {
     Ok(Html(t.render().map_err(|e| AppError::Bad(e.to_string()))?))
+}
+
+/// Full client-side navigation after an htmx request (a 3xx would get
+/// swapped into the target instead of navigating).
+pub fn hx_redirect(to: &str) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    (
+        [(axum::http::HeaderName::from_static("hx-redirect"), to.to_string())],
+        Html(String::new()),
+    )
+        .into_response()
 }
 
 /// Standard HX-Trigger toast header value.

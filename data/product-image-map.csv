@@ -1,0 +1,68 @@
+image_file,name_pattern,note
+9-tones.png,Izbjeljivač- bijeli%,Best guess: 9 TONES white bleaching powder ↔ legacy 'Izbjeljivač- bijeli' — verify
+actival.png,Silky Actival Phials%,
+anti-yellow-shampoo.png,Silky Anti Yellow Shampoo%,
+anti-yellow-shampoo.png,Silver šampon%,Legacy generic name for the same silver/anti-yellow shampoo
+bleaching-powder-blue.png,Bleaching Bar blue%,
+bleaching-powder-blue.png,Izbjeljivač- plavi%,Same blue powder under legacy name
+coloration-color-vive-color-ultralift.png,,No single product — generic coloration tube (shades get swatches instead)
+crystal-serum.png,Silky Crystal Serum%,
+daily-shampoo.png,%Daily Shampoo%,Covers 1000ml and 10lt
+dressing-hair-color.png,,Not found in POS catalog
+feel-good-cream-conditioner.png,,Feel Good line not in POS catalog
+feel-good-mist.png,,Feel Good line not in POS catalog
+feel-good-serum.png,,Feel Good line not in POS catalog
+feel-good-shampoo.png,,Feel Good line not in POS catalog
+fixing.png,Fixing 1000ml,Perm fixative
+glaze-shape.png,,Uncertain — no obvious POS product
+hi-gloss-wax.png,Silky Hi Gloss Wax%,
+hydro-herb-balm.png,%Hydro Herb Balm%,250ml + 1000ml
+hydro-herb-mask.png,%Hydro Herb Mask%,250ml + 1000ml
+intensive-mask.png,%Intensive Mask%,250ml + 1000ml
+iron-mousse.png,,Maybe 'Pjena za kosu' — verify before mapping
+mega-hold.png,,Maybe 'Lak za kosu - čvrsti' — verify before mapping
+never-yellow-bleaching-powder.png,Izbjeljivač- ljubičasti%,Violet anti-yellow powder
+nutrix-fluid.png,Silky Nutrix Fluid%,
+oil-of-argan.png,Silky Argan Oil%,
+ondulate.png,Ondulate%,Same bottle for Ondulate 0/1/2
+opaque-styler.png,,Matt paste has its own photo in the legacy dir ('Mat paste.png')
+oxygen.png,Hidrogen%,Developer — all vol. variants share the bottle
+sebo-therapy-shampoo.png,%Sebo Therapy Shampoo%,250ml + 1000ml
+sebo-therapy-shampoo-2.png,,Alternate shot of the same product
+sebo-therapy-treatment.png,Silky Sebo Therapy Serum%,Treatment = 10x10ml phials
+sebo-therapy-treatment-2.png,,Alternate shot
+treat-shampoo.png,,Hair Repair line — no clear POS match
+trivix-shampoo.png,Silky Trivix Shampoo%,
+trivix-shampoo-2.png,,Alternate shot
+trivix-treatment.png,Silky Trivix Phials%,
+trivix-treatment-2.png,,Alternate shot
+very-color-bi-phase.png,,Not in POS catalog
+very-color-conditioner.png,,Maybe 'Silky Conditioning Bath' — verify
+very-color-mask.png,,Not in POS catalog
+very-color-serum.png,,Not in POS catalog
+very-color-shampoo.png,Color Care Shampoo%,Very Color line = Color Care shampoo in POS
+volumizing-no-gas.png,Sprej za volumen%,No-gas volume spray
+web.png,Silky Web 100ml,
+x-trim-shampoo.png,Silky X-Trim Shampoo%,
+x-trim-treatment.png,Silky X-Trim Phials%,
+silky-color-reload-autumn.png,Silky Color Reload Autumn%,Legacy dir only
+color-reload-river-pearl.png,Silky Color Reload River Pearl%,Legacy dir only
+silky-color-reload-champagne.png,Color Reload Champagne%,Legacy dir only
+silky-color-reload-chilly-orange.png,Color Reload Chilly Orange%,Legacy dir only
+silky-color-reload-cinnamon.png,Color Reload Cinnamon%,Legacy dir only
+silky-color-reload-coffee.png,Color Reload Coffee%,Legacy dir only
+silky-color-reload-mocaccino.png,Color Reload Mocaccino%,Legacy dir only
+silky-color-reload-neutral.png,Color Reload Neutral%,Legacy dir only
+Optimage amp.png,BTX Optimage ampule%,Legacy dir only
+Oprimage mask.png,BTX Optimage maska%,Legacy dir only (source file really is misspelled 'Oprimage')
+Optimage serum.png,BTX Optimage serum%,Legacy dir only
+Optimage Shampoo.png,BTX Optimage šampon%,Legacy dir only
+Rew color.png,Rew Color%,Legacy dir only
+Protective oil.png,Zaštitno ulje%,Legacy dir only
+Color clean.png,Skidač boje s lica%,Legacy dir only
+Decocream.png,Krema za izbjeljivanje%,Legacy dir only
+Trilogy.png,Silky Trilogy Treatment%,Legacy dir only
+silky-anti-orange.png,%Anti Orange Shampoo%,Legacy dir only — 200ml
+silky-anti-orange.png,Shampoo anti-orange%,Legacy dir only — 1000ml legacy name
+silky-restitutive-mask-250.png,%Restitutive%,Legacy dir only — all Restitutive mask variants
+Mat paste.png,Silky Matt Paste%,Legacy dir only

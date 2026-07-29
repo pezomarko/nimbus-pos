@@ -1,5 +1,5 @@
 <div class="card" id="einvoice-panel">
-  <h2>eRačun (Fiskalizacija 2.0)</h2>
+  <h2>eRačun (Fiskalizacija 2.0){% if is_b2b %} <span class="badge info">B2B veleprodaja</span>{% endif %}</h2>
   {% if let Some(eid) = einvoice_id %}
   <p>
     <span class="badge ok">poslan</span>
@@ -22,5 +22,22 @@
   {% endif %}
   {% if !error.is_empty() %}
   <div class="alert err" style="margin-top:.6rem">{{ error }}</div>
+  {% endif %}
+  {% if is_b2b %}
+  <div style="margin-top:.8rem;border-top:1px solid var(--border);padding-top:.6rem">
+    {% if !paid_on.is_empty() %}
+    <p>💰 Naplaćen: <strong>{{ paid_on }}</strong>
+      <button class="btn secondary sm" hx-post="/invoices/{{ invoice_id }}/paid" hx-vals='{"paid_on":"clear"}'
+              hx-target="#einvoice-panel" hx-swap="outerHTML">poništi</button>
+    </p>
+    {% else %}
+    <form hx-post="/invoices/{{ invoice_id }}/paid" hx-target="#einvoice-panel" hx-swap="outerHTML" class="form-row">
+      <label class="field" style="margin:0;max-width:180px"><span>Datum naplate</span>
+        <input type="date" name="paid_on"></label>
+      <button class="btn sm" style="align-self:end" type="submit">💰 Označi naplaćeno</button>
+    </form>
+    <p class="muted">Podatak o naplati ulazi u mjesečni CSV za eIzvještavanje (rok: 20. u mjesecu za prethodni mjesec).</p>
+    {% endif %}
+  </div>
   {% endif %}
 </div>

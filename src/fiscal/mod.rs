@@ -76,6 +76,9 @@ pub struct FiscalInvoice {
     pub payment: PaymentMethod,
     pub operator_oib: String,
     pub late_delivery: bool, // NakDost
+    /// Napojnica: (amount, payment method). Outside the total and the ZKI;
+    /// reported through the dedicated Napojnica element.
+    pub tip: Option<(Decimal, PaymentMethod)>,
 }
 
 /// Amounts in fiscal messages: dot decimal, exactly 2 places, no grouping.
@@ -126,6 +129,16 @@ fn build_racun_zahtjev(ctx: &FiscalContext, inv: &FiscalInvoice, zki: &str, msg_
         }
         pdv.push_str("</tns:Pdv>");
     }
+    // Napojnica (since 2024): appended after NakDost per the f73 schema.
+    let tip = match &inv.tip {
+        Some((amount, method)) if !amount.is_zero() => format!(
+            "<tns:Napojnica><tns:iznosNapojnice>{}</tns:iznosNapojnice>\
+<tns:nacinPlacanjaNapojnice>{}</tns:nacinPlacanjaNapojnice></tns:Napojnica>",
+            fmt_amount(*amount),
+            method.fiscal_symbol()
+        ),
+        _ => String::new(),
+    };
     format!(
         "<tns:RacunZahtjev xmlns:tns=\"{ns}\" Id=\"RacunZahtjev\">\
 <tns:Zaglavlje><tns:IdPoruke>{id}</tns:IdPoruke><tns:DatumVrijeme>{now}</tns:DatumVrijeme></tns:Zaglavlje>\
@@ -141,6 +154,7 @@ fn build_racun_zahtjev(ctx: &FiscalContext, inv: &FiscalInvoice, zki: &str, msg_
 <tns:OibOper>{oper}</tns:OibOper>\
 <tns:ZastKod>{zki}</tns:ZastKod>\
 <tns:NakDost>{nak}</tns:NakDost>\
+{tip}\
 </tns:Racun>\
 </tns:RacunZahtjev>",
         ns = NS_F73,
@@ -158,6 +172,7 @@ fn build_racun_zahtjev(ctx: &FiscalContext, inv: &FiscalInvoice, zki: &str, msg_
         oper = esc(&inv.operator_oib),
         zki = zki,
         nak = inv.late_delivery,
+        tip = tip,
     )
 }
 
@@ -213,20 +228,21 @@ pub async fn fiscalize_stored_invoice(
     invoice_id: i64,
     late: bool,
 ) -> AppResult<Option<String>> {
-    let row: Option<(i64, DateTime<Utc>, i32, String, i32, Decimal, PaymentMethod, Option<String>, String)> =
+    let row: Option<(i64, DateTime<Utc>, i32, String, i32, Decimal, PaymentMethod, Option<String>, String, Decimal, Option<PaymentMethod>)> =
         sqlx::query_as(
             "SELECT i.company_id, i.issued_at, i.number, o.premises_code, r.device_code,
-                    i.total, i.payment_method, u.oib, COALESCE(i.zki, '')
+                    i.total, i.payment_method, u.oib, COALESCE(i.zki, ''),
+                    i.tip_amount, i.tip_method
              FROM invoices i
              JOIN offices o ON o.id = i.office_id
              JOIN registers r ON r.id = i.register_id
              JOIN users u ON u.id = i.user_id
-             WHERE i.id = $1 AND i.jir IS NULL",
+             WHERE i.id = $1 AND i.jir IS NULL AND NOT i.is_b2b",
         )
         .bind(invoice_id)
         .fetch_optional(pool)
         .await?;
-    let Some((company_id, issued_at, number, premises, device, total, payment, oper_oib, zki)) = row
+    let Some((company_id, issued_at, number, premises, device, total, payment, oper_oib, zki, tip_amount, tip_method)) = row
     else {
         return Ok(None);
     };
@@ -262,6 +278,7 @@ pub async fn fiscalize_stored_invoice(
         payment,
         operator_oib: oper_oib.unwrap_or_else(|| ctx.company_oib.clone()),
         late_delivery: late,
+        tip: (!tip_amount.is_zero()).then(|| (tip_amount, tip_method.unwrap_or(payment))),
     };
 
     let zki = if zki.is_empty() { compute_zki(&ctx, &inv)? } else { zki };
@@ -312,8 +329,8 @@ pub async fn retry_sweeper(pool: PgPool, client: reqwest::Client, interval_secs:
         tick.tick().await;
         let pending: Vec<(i64,)> = match sqlx::query_as(
             "SELECT i.id FROM invoices i JOIN companies c ON c.id = i.company_id
-             WHERE i.jir IS NULL AND i.zki IS NOT NULL AND c.fiscal_env <> 'disabled'
-               AND c.fiscal_cert_p12 IS NOT NULL
+             WHERE i.jir IS NULL AND i.zki IS NOT NULL AND NOT i.is_b2b
+               AND c.fiscal_env <> 'disabled' AND c.fiscal_cert_p12 IS NOT NULL
              ORDER BY i.id LIMIT 25",
         )
         .fetch_all(&pool)

@@ -1,0 +1,70 @@
+<dialog id="product-edit-dialog" class="dlg-dismiss ctx-dlg dlg-wide">
+  <div class="dlg-head"><h3>{{ p.name }}</h3></div>
+  <button class="dlg-close" type="button" onclick="this.closest('dialog').close()" aria-label="Zatvori">×</button>
+  <div class="dlg-body" tabindex="-1" autofocus>
+    <form hx-post="/products/{{ p.id }}" hx-target="#prow-{{ p.id }}" hx-swap="outerHTML"
+          hx-on::after-request="if(event.detail.successful) this.closest('dialog').close()">
+      <div class="form-row">
+        <label class="field"><span>Naziv</span><input name="name" value="{{ p.name }}" required></label>
+        <label class="field" style="max-width:170px"><span>Barkod</span><input name="barcode" value="{{ p.barcode }}"></label>
+      </div>
+      <div class="form-row">
+        <label class="field" style="max-width:130px"><span>Cijena € (s PDV-om)</span><input name="price" value="{{ p.price_raw }}" inputmode="decimal" required></label>
+        <label class="field" style="max-width:90px"><span>PDV %</span><input name="vat_rate" value="{{ p.vat }}" inputmode="decimal"></label>
+        <label class="field"><span>Kategorija</span>
+          <select name="category_id">
+            <option value="">—</option>
+            {% for c in categories %}<option value="{{ c.0 }}" {% if p.category_id.unwrap_or(-1) == c.0 %}selected{% endif %}>{{ c.1 }}</option>{% endfor %}
+          </select>
+        </label>
+      </div>
+      <div class="form-row">
+        <label class="field" style="max-width:140px"><span>KPD šifra (eRačun)</span><input name="kpd" value="{{ p.kpd }}" placeholder="npr. 96.02.11"></label>
+        <label class="field" style="max-width:90px"><span>Jed. mjere</span><input name="unit" value="{{ p.unit }}" maxlength="10"></label>
+        <label class="field"><span>Namjena</span>
+          <select name="purpose">
+            <option value="both" {% if p.purpose == "both" %}selected{% endif %}>maloprodaja + salon</option>
+            <option value="retail" {% if p.purpose == "retail" %}selected{% endif %}>samo maloprodaja</option>
+            <option value="salon" {% if p.purpose == "salon" %}selected{% endif %}>samo salonska upotreba</option>
+          </select>
+        </label>
+        <label class="field" style="max-width:140px"><span>Nabavna € (neto)</span><input name="purchase_price" value="{{ p.purchase_raw }}" inputmode="decimal" placeholder="—"></label>
+      </div>
+      <label style="display:flex;gap:.4rem;align-items:center;margin-bottom:.8rem">
+        <input style="width:auto" type="checkbox" name="active" value="true" {% if p.active %}checked{% endif %}> aktivan (nudi se na kasi)
+      </label>
+      <button class="btn" type="submit">Spremi</button>
+    </form>
+
+    {% if !p.is_service %}
+    <h4 class="dlg-section">Zaliha — {{ office_name }}</h4>
+    <form class="form-row" hx-post="/products/{{ p.id }}/stock" hx-target="#prow-{{ p.id }}" hx-swap="outerHTML"
+          hx-on::after-request="if(event.detail.successful) this.closest('dialog').close()">
+      <label class="field" style="max-width:110px"><span>Zaliha</span><input name="stock" value="{{ p.stock }}" inputmode="decimal"></label>
+      <label class="field" style="max-width:110px"><span>Željena</span><input name="desired" value="{{ p.desired }}" inputmode="decimal"></label>
+      <label class="field"><span>Razlog promjene</span><input name="note" placeholder="npr. inventura"></label>
+      <button class="btn sm secondary" style="align-self:end" type="submit">Spremi zalihu</button>
+    </form>
+    {% if !p.in_office %}<p class="muted" style="margin-top:-.3rem">Proizvod još nije u ovoj poslovnici — spremanjem zalihe dodaje se u njezin asortiman.</p>{% endif %}
+    {% endif %}
+
+    <h4 class="dlg-section">Slika za POS karticu</h4>
+    <form class="form-row" hx-post="/products/{{ p.id }}/image" hx-encoding="multipart/form-data"
+          hx-target="#prow-{{ p.id }}" hx-swap="outerHTML"
+          hx-on::after-request="if(event.detail.successful) this.closest('dialog').close()">
+      {% if let Some(v) = p.img_v %}
+      <img class="product-thumb" style="flex:0 0 auto;min-width:36px;align-self:end" src="/products/{{ p.id }}/image?size=thumb&v={{ v }}" alt="">
+      {% endif %}
+      <label class="field"><span>Fotografija (JPEG/PNG/WebP)</span><input type="file" name="image" accept="image/*" required></label>
+      <button class="btn sm secondary" style="align-self:end" type="submit">Učitaj</button>
+    </form>
+    {% if p.img_v.is_some() %}
+    <form hx-post="/products/{{ p.id }}/image/delete" hx-target="#prow-{{ p.id }}" hx-swap="outerHTML"
+          hx-on::after-request="if(event.detail.successful) this.closest('dialog').close()">
+      <button class="btn sm danger" type="submit">Ukloni sliku</button>
+    </form>
+    {% endif %}
+    <p class="muted" style="margin-bottom:0">Fotografija ima prednost pred ikonom; ikonu birate klikom na sličicu u tablici.</p>
+  </div>
+</dialog>
+<script>document.getElementById('product-edit-dialog').showModal()</script>

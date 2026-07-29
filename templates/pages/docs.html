@@ -1,0 +1,33 @@
+{% extends "shell.html" %}
+{% block title %}Dokumenti — Nimbus POS{% endblock %}
+{% block content %}
+<h1>Robni dokumenti</h1>
+<div class="toolbar">
+  <a class="btn {% if kind != "" %}secondary{% endif %}" href="/docs">Svi</a>
+  <a class="btn {% if kind != "primka" %}secondary{% endif %}" href="/docs?kind=primka">Primke</a>
+  <a class="btn {% if kind != "otpremnica" %}secondary{% endif %}" href="/docs?kind=otpremnica">Otpremnice</a>
+  <a class="btn {% if kind != "medjuskladisnica" %}secondary{% endif %}" href="/docs?kind=medjuskladisnica">Međuskladišnice</a>
+  <a class="btn {% if kind != "inventura" %}secondary{% endif %}" href="/docs?kind=inventura">Inventure</a>
+  <div class="grow"></div>
+  <a class="btn success" href="/inventory/count">📋 Nova inventura</a>
+  <a class="btn secondary" href="/inventory/knjiga">📖 Knjiga popisa</a>
+</div>
+<p class="muted">Primke nastaju zaprimanjem narudžbe od dobavljača, otpremnice i međuskladišnice isporukom internih narudžbi (Narudžbe → izvor iz skladišta), inventure popisom robe.</p>
+<div class="card table-wrap">
+  <table class="data">
+    <thead><tr><th>Broj</th><th>Vrsta</th><th>Relacija</th><th>Datum</th><th class="num">Vrijednost</th></tr></thead>
+    <tbody>
+      {% for r in rows %}
+      <tr>
+        <td><a href="/docs/{{ r.0 }}">{{ r.1 }}</a></td>
+        <td>{{ r.2 }}</td>
+        <td>{{ r.3 }}</td>
+        <td>{{ r.4 }}</td>
+        <td class="num">{% if !r.5.is_empty() %}{{ r.5 }} €{% endif %}</td>
+      </tr>
+      {% endfor %}
+      {% if rows.is_empty() %}<tr><td colspan="5" class="muted">Nema dokumenata.</td></tr>{% endif %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

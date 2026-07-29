@@ -1,0 +1,27 @@
+<tr id="prow-{{ p.id }}"{% if p.deleted %} style="opacity:.55"{% endif %}>
+  <td style="width:44px">
+    {% let pid = p.id %}
+    {% let icon = p.icon.clone() %}
+    {% let img_v = p.img_v %}
+    {% let is_service = p.is_service %}
+    {% include "partials/product_icon_cell.html" %}
+  </td>
+  <td><strong>{{ p.name }}</strong> {% if p.deleted %}<span class="badge err">izbrisan</span>{% else if !p.active %}<span class="badge warn">neaktivan</span>{% endif %} {% if p.is_service %}<span class="badge info">usluga</span>{% endif %}</td>
+  <td>{{ p.category }}</td>
+  <td class="mono">{{ p.barcode }}</td>
+  <td class="num">{{ p.price }} €</td>
+  <td class="num">{{ p.vat }}%</td>
+  <td class="num">{% if !p.in_office %}<span class="muted">nije u poslovnici</span>{% else if p.is_service %}<span class="muted">usluga</span>{% else %}{{ p.stock }} / {{ p.desired }}{% endif %}</td>
+  <td style="white-space:nowrap;text-align:right">
+    {% if p.deleted %}
+    <button class="btn secondary sm" type="button" title="Vrati izbrisani proizvod (kao neaktivan)"
+            hx-post="/products/{{ p.id }}/restore" hx-target="closest tr" hx-swap="outerHTML">↩︎ Vrati</button>
+    {% else %}
+    <button class="btn secondary sm" type="button"
+            hx-get="/products/{{ p.id }}/edit" hx-target="#modal" hx-swap="innerHTML">Uredi</button>
+    <button class="btn danger sm" type="button" title="Izbriši (ostaje na starim računima)"
+            hx-post="/products/{{ p.id }}/delete" hx-target="#modal" hx-swap="innerHTML"
+            hx-confirm="Izbrisati proizvod {{ p.name }}? Ostaje na starim računima, a možete ga vratiti iz filtera izbrisanih.">🗑</button>
+    {% endif %}
+  </td>
+</tr>

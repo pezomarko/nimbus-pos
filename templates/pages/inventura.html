@@ -1,0 +1,29 @@
+{% extends "shell.html" %}
+{% block title %}Inventura — Nimbus POS{% endblock %}
+{% block content %}
+<h1>Inventura — {{ s.office_name }}</h1>
+<p class="muted">Unesite stvarno izbrojene količine. Prazno polje = artikl se preskače.
+Razlike se knjiže kao korekcije zalihe, a cijeli popis se arhivira kao dokument Inventura.</p>
+<form method="post" action="/inventory/count">
+  <div class="card table-wrap" style="max-height:65vh;overflow-y:auto">
+    <table class="data">
+      <thead><tr><th>Proizvod</th><th class="num">Knjižno stanje</th><th class="num" style="width:140px">Izbrojeno</th></tr></thead>
+      <tbody>
+        {% for r in rows %}
+        <tr>
+          <td>{{ r.1 }}<input type="hidden" name="cp" value="{{ r.0 }}"></td>
+          <td class="num">{{ r.2 }}</td>
+          <td class="num"><input name="cq" inputmode="decimal" placeholder="{{ r.2 }}" style="text-align:right"></td>
+        </tr>
+        {% endfor %}
+        {% if rows.is_empty() %}<tr><td colspan="3" class="muted">Nema proizvoda u poslovnici.</td></tr>{% endif %}
+      </tbody>
+    </table>
+  </div>
+  <div class="card">
+    <label class="field"><span>Napomena</span><input name="note" placeholder="npr. godišnja inventura"></label>
+    <button class="btn success lg" type="submit"
+            onclick="return confirm('Proknjižiti inventuru? Razlike će korigirati zalihu.')">✅ Zaključi inventuru</button>
+  </div>
+</form>
+{% endblock %}

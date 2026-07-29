@@ -28,9 +28,12 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 dotenvy = "0.15"
 base64 = "0.22"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 thiserror = "2"
 rand = "0.8"
 time = "0.3"
+genpdf = "0.2"
+csv = "1"
 
 [profile.release]
 lto = true

@@ -1,0 +1,14 @@
+<details class="icon-picker">
+  <summary title="Odaberi ikonu"
+           hx-get="/products/{{ pid }}/icons" hx-trigger="click once"
+           hx-target="next .icon-grid" hx-swap="innerHTML">
+    {% if let Some(v) = img_v %}
+    <img class="product-thumb" src="/products/{{ pid }}/image?size=thumb&v={{ v }}" alt="" loading="lazy">
+    {% else if !icon.is_empty() %}
+    <span class="product-thumb product-thumb-empty"><img class="icon-img" src="/static/icons/{{ icon }}.svg" alt=""></span>
+    {% else %}
+    <span class="product-thumb product-thumb-empty">{% if is_service %}🛠️{% else %}📦{% endif %}</span>
+    {% endif %}
+  </summary>
+  <div class="icon-grid"><span class="muted">…</span></div>
+</details>

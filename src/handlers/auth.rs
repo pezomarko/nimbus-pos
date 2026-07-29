@@ -6,7 +6,7 @@ use axum_extra::extract::CookieJar;
 use serde::Deserialize;
 
 use crate::auth::{clear_cookie, issue_cookie, verify_password, Role, Session};
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::AppState;
 
 #[derive(Template)]
@@ -105,4 +105,151 @@ async fn fail() -> AppResult<(CookieJar, axum::response::Response)> {
 
 pub async fn logout(jar: CookieJar) -> impl IntoResponse {
     (jar.add(clear_cookie()), Redirect::to("/login"))
+}
+
+// ---------- working-context switching (office → company/register follow) ----------
+
+pub struct OfficeRow {
+    pub id: i64,
+    pub name: String,
+    pub current: bool,
+    pub has_register: bool,
+}
+
+/// Offices grouped under a company heading — per-row hints were too noisy.
+pub struct OfficeGroup {
+    pub label: String,
+    pub offices: Vec<OfficeRow>,
+}
+
+#[derive(Template)]
+#[template(path = "partials/context_offices.html")]
+struct OfficesDialog {
+    groups: Vec<OfficeGroup>,
+    allowed: bool,
+    /// Only the current office exists — nothing to switch to.
+    single: bool,
+}
+
+/// Admins roam all offices; owners, managers and accountants across their
+/// brand; cashiers only when they are brand floaters (no home office).
+async fn may_switch_office(state: &AppState, s: &Session) -> AppResult<bool> {
+    Ok(match s.role {
+        Role::Admin | Role::Owner | Role::Manager | Role::Accountant => true,
+        Role::Cashier => {
+            let home: Option<Option<i64>> =
+                sqlx::query_scalar("SELECT office_id FROM users WHERE id = $1 AND active")
+                    .bind(s.sub)
+                    .fetch_optional(&state.pool)
+                    .await?;
+            matches!(home, Some(None))
+        }
+    })
+}
+
+/// Fragment: dialog listing the offices this session may move to.
+pub async fn offices_dialog(State(state): State<AppState>, s: Session) -> AppResult<Html<String>> {
+    let allowed = may_switch_office(&state, &s).await?;
+    let rows: Vec<(i64, String, String, String, bool)> = if allowed {
+        sqlx::query_as(
+            "SELECT o.id, o.name, c.name, b.name,
+                    EXISTS (SELECT 1 FROM registers r WHERE r.office_id = o.id AND r.active)
+             FROM offices o
+             JOIN companies c ON c.id = o.company_id
+             JOIN brands b ON b.id = c.brand_id
+             WHERE o.active AND ($1::bigint IS NULL OR c.brand_id = $1)
+             ORDER BY b.name, c.name, o.name",
+        )
+        .bind((s.role != Role::Admin).then_some(s.brand_id))
+        .fetch_all(&state.pool)
+        .await?
+    } else {
+        vec![]
+    };
+    let multi_brand = {
+        let mut brands: Vec<&str> = rows.iter().map(|r| r.3.as_str()).collect();
+        brands.sort();
+        brands.dedup();
+        brands.len() > 1
+    };
+    let mut groups: Vec<OfficeGroup> = vec![];
+    let mut total = 0usize;
+    for (id, name, company, brand, has_register) in rows {
+        // Brand qualifier only when it adds information (admin view, foreign brand).
+        let label = if multi_brand && !company.contains(brand.as_str()) {
+            format!("{company} — {brand}")
+        } else {
+            company
+        };
+        if groups.last().map(|g| g.label != label).unwrap_or(true) {
+            groups.push(OfficeGroup { label, offices: vec![] });
+        }
+        groups
+            .last_mut()
+            .unwrap()
+            .offices
+            .push(OfficeRow { id, name, current: id == s.office_id, has_register });
+        total += 1;
+    }
+    if !allowed {
+        groups.push(OfficeGroup {
+            label: s.company_name.clone(),
+            offices: vec![OfficeRow {
+                id: s.office_id,
+                name: s.office_name.clone(),
+                current: true,
+                has_register: true,
+            }],
+        });
+        total = 1;
+    }
+    super::html(OfficesDialog { groups, allowed, single: total <= 1 })
+}
+
+#[derive(Deserialize)]
+pub struct SwitchOfficeForm {
+    pub office_id: i64,
+}
+
+/// Move the session to another office: company, brand and register follow
+/// the office. Same user, so no re-authentication — just a fresh JWT.
+pub async fn switch_office(
+    State(state): State<AppState>,
+    s: Session,
+    jar: CookieJar,
+    Form(f): Form<SwitchOfficeForm>,
+) -> AppResult<axum::response::Response> {
+    s.require(may_switch_office(&state, &s).await?)?;
+    let ctx: Option<(i64, String, i64, String, i64, String, i64)> = sqlx::query_as(
+        "SELECT c.id, c.name, o.id, o.name, r.id, b.name, b.id
+         FROM offices o
+         JOIN companies c ON c.id = o.company_id
+         JOIN brands b ON b.id = c.brand_id
+         JOIN registers r ON r.office_id = o.id AND r.active
+         WHERE o.active AND o.id = $1 AND ($2::bigint IS NULL OR c.brand_id = $2)
+         ORDER BY r.device_code
+         LIMIT 1",
+    )
+    .bind(f.office_id)
+    .bind((s.role != Role::Admin).then_some(s.brand_id))
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some((cid, cname, oid, oname, rid, bname, bid)) = ctx else {
+        return Err(AppError::Bad("Poslovnica nije dostupna ili nema aktivnu blagajnu.".into()));
+    };
+    let session = Session {
+        brand_id: bid,
+        brand_name: bname,
+        company_id: cid,
+        company_name: cname,
+        office_id: oid,
+        office_name: oname,
+        register_id: rid,
+        ..s
+    };
+    let cookie = issue_cookie(&state, session)?;
+    let mut resp = Html(String::new()).into_response();
+    resp.headers_mut()
+        .insert("HX-Refresh", axum::http::HeaderValue::from_static("true"));
+    Ok((jar.add(cookie), resp).into_response())
 }

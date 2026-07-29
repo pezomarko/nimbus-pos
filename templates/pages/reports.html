@@ -2,32 +2,87 @@
 {% block title %}Izvještaji — Nimbus POS{% endblock %}
 {% block content %}
 <h1>Izvještaji — {{ s.brand_name }}</h1>
-<form class="toolbar" method="get" action="/reports">
-  <label class="field" style="margin:0"><span>Od</span><input type="date" name="from" value="{{ from }}"></label>
-  <label class="field" style="margin:0"><span>Do</span><input type="date" name="to" value="{{ to }}"></label>
-  <button class="btn secondary" style="align-self:end" type="submit">Prikaži</button>
-  <div class="grow"></div>
-  <div class="card stat" style="margin:0">
-    <div class="label">Ukupno u razdoblju</div>
-    <div class="value">{{ grand_total }} €</div>
-    <div class="sub">{{ grand_count }} računa</div>
+
+<div class="card">
+  <form class="toolbar" method="get" action="/reports" style="margin-bottom:.7rem">
+    <label class="field" style="margin:0"><span>Od</span><input type="date" name="from" value="{{ from }}"></label>
+    <label class="field" style="margin:0"><span>Do</span><input type="date" name="to" value="{{ to }}"></label>
+    <button class="btn secondary" style="align-self:end" type="submit">Prikaži</button>
+  </form>
+  <div class="toolbar" style="margin-bottom:0">
+    {% for p in presets %}
+    <a class="chip{% if from == p.1 && to == p.2 %} sel{% endif %}" href="/reports?from={{ p.1 }}&to={{ p.2 }}">{{ p.0 }}</a>
+    {% endfor %}
   </div>
-</form>
-<div class="grid cols-2">
+</div>
+
+<div class="grid cols-4" style="margin-bottom:1rem">
+  <div class="card stat" style="margin:0">
+    <div class="label">Promet u razdoblju</div>
+    <div class="value">{{ grand_total }} €</div>
+    <div class="sub">storno uračunat</div>
+  </div>
+  <div class="card stat" style="margin:0">
+    <div class="label">Računa</div>
+    <div class="value">{{ grand_count }}</div>
+    <div class="sub">{{ from }} — {{ to }}</div>
+  </div>
+  <div class="card stat" style="margin:0">
+    <div class="label">Prosječan račun</div>
+    <div class="value">{{ avg }} €</div>
+    <div class="sub">promet / broj računa</div>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Za knjigovođu</h2>
+  <div class="toolbar" style="margin-bottom:0">
+    <a class="btn secondary" hx-boost="false" href="/reports/ira.csv?from={{ from }}&to={{ to }}"
+       title="Knjiga izlaznih računa s razradom PDV-a po stopama za odabrano razdoblje">⬇ I-RA (CSV)</a>
+    <form class="toolbar" method="get" action="/reports/naplata.csv" hx-boost="false" style="margin:0">
+      <label class="field" style="margin:0"><span>Naplata B2B za mjesec</span>
+        <input type="month" name="month" value="{{ naplata_month }}"></label>
+      <button class="btn secondary" style="align-self:end" type="submit"
+              title="Naplaćeni B2B računi mjeseca — podloga za eIzvještavanje (rok: 20. u mjesecu)">⬇ Naplata B2B (CSV)</button>
+    </form>
+  </div>
+</div>
+
+<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(380px,1fr))">
   <div class="card">
     <h2>Po danima</h2>
-    <div class="table-wrap" style="max-height:340px;overflow-y:auto">
+    <div class="table-wrap" style="max-height:340px;overflow-y:auto;padding-right:.6rem">
       <table class="data">
-        <thead><tr><th>Dan</th><th class="num">Računa</th><th class="num">Iznos</th></tr></thead>
-        <tbody>{% for r in by_day %}<tr><td>{{ r.0 }}</td><td class="num">{{ r.2 }}</td><td class="num">{{ r.1 }} €</td></tr>{% endfor %}</tbody>
+        <thead><tr><th>Dan</th><th></th><th class="num">Računa</th><th class="num">Iznos</th></tr></thead>
+        <tbody>
+          {% for r in by_day %}
+          <tr>
+            <td style="white-space:nowrap">{{ r.0 }}</td>
+            <td class="bar-cell"><div class="mini-bar" style="width:{{ r.3 }}%"></div></td>
+            <td class="num">{{ r.2 }}</td>
+            <td class="num">{{ r.1 }} €</td>
+          </tr>
+          {% endfor %}
+          {% if by_day.is_empty() %}<tr><td colspan="4" class="muted">Nema računa u razdoblju.</td></tr>{% endif %}
+        </tbody>
       </table>
     </div>
   </div>
   <div class="card">
     <h2>Po mjesecima</h2>
     <table class="data">
-      <thead><tr><th>Mjesec</th><th class="num">Računa</th><th class="num">Iznos</th></tr></thead>
-      <tbody>{% for r in by_month %}<tr><td>{{ r.0 }}</td><td class="num">{{ r.2 }}</td><td class="num">{{ r.1 }} €</td></tr>{% endfor %}</tbody>
+      <thead><tr><th>Mjesec</th><th></th><th class="num">Računa</th><th class="num">Iznos</th></tr></thead>
+      <tbody>
+        {% for r in by_month %}
+        <tr>
+          <td style="white-space:nowrap">{{ r.0 }}</td>
+          <td class="bar-cell"><div class="mini-bar" style="width:{{ r.3 }}%"></div></td>
+          <td class="num">{{ r.2 }}</td>
+          <td class="num">{{ r.1 }} €</td>
+        </tr>
+        {% endfor %}
+        {% if by_month.is_empty() %}<tr><td colspan="4" class="muted">Nema računa u razdoblju.</td></tr>{% endif %}
+      </tbody>
     </table>
   </div>
   <div class="card">

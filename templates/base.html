@@ -4,15 +4,19 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>{% block title %}Nimbus POS{% endblock %}</title>
+  <script>try{if(localStorage.getItem('nimbus-nav')==='min')document.documentElement.classList.add('nav-collapsed')}catch(e){}</script>
   <link rel="stylesheet" href="/static/css/app.css">
   <link rel="manifest" href="/static/manifest.webmanifest">
   <meta name="theme-color" content="#0f172a">
   <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
   <script src="/static/js/htmx.min.js" defer></script>
   <script src="/static/js/app.js" defer></script>
+  <script src="/static/js/print.js" defer></script>
 </head>
-<body>
+<body hx-boost="true">
+<div id="offline-banner" hidden>📡 Nema internetske veze — naplata i fiskalizacija nisu moguće dok se veza ne vrati.</div>
 {% block body %}{% endblock %}
 <div id="toast"></div>
+<div id="modal"></div>
 </body>
 </html>

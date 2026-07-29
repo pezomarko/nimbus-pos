@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Narudžba #{{ id }} — ispis{% endblock %}
+{% block body %}
+<div class="order-print">
+  <h1 style="font-size:1.3rem">Narudžbenica #{{ id }}</h1>
+  <p>
+    <strong>{{ company }}</strong> — {{ office }}<br>
+    {% if !supplier.is_empty() %}Dobavljač: <strong>{{ supplier }}</strong><br>{% endif %}
+    Datum: {{ created }} · Status: {{ status_label }}
+    {% if !note.is_empty() %}<br>Napomena: {{ note }}{% endif %}
+  </p>
+  <table class="data" style="width:100%;border-collapse:collapse">
+    <thead><tr><th style="text-align:left;border-bottom:1px solid #000;padding:.3rem">R.br.</th><th style="text-align:left;border-bottom:1px solid #000;padding:.3rem">Naziv proizvoda</th><th style="text-align:right;border-bottom:1px solid #000;padding:.3rem">Količina</th></tr></thead>
+    <tbody>
+      {% for i in items %}
+      <tr><td style="padding:.3rem;border-bottom:1px solid #ccc">{{ loop.index }}.</td><td style="padding:.3rem;border-bottom:1px solid #ccc">{{ i.0 }}</td><td style="padding:.3rem;border-bottom:1px solid #ccc;text-align:right">{{ i.1 }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <div style="display:flex;justify-content:space-between;margin-top:3rem">
+    <div>Izdao: ______________________</div>
+    <div>Primio: ______________________</div>
+  </div>
+  <div style="text-align:center;margin-top:1rem" class="no-print">
+    <button class="btn" onclick="window.print()">🖨️ Ispis</button>
+  </div>
+</div>
+<style>
+  .order-print { max-width: 720px; margin: 2rem auto; padding: 1rem; background: #fff; color: #000; }
+  @media print {
+    body * { visibility: visible; }
+    .no-print { display: none; }
+    .order-print { margin: 0; max-width: none; }
+  }
+</style>
+{% endblock %}

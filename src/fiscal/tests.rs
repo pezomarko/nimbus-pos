@@ -45,6 +45,7 @@ fn test_invoice() -> FiscalInvoice {
         payment: PaymentMethod::Cash,
         operator_oib: "98765432109".into(),
         late_delivery: false,
+        tip: None,
     }
 }
 
@@ -121,6 +122,28 @@ fn signed_xml_verifies_and_has_expected_shape() {
     let mut verifier = Verifier::new(MessageDigest::sha1(), &ctx.key).unwrap();
     verifier.update(signed_info.as_bytes()).unwrap();
     assert!(verifier.verify(&sig_bytes).unwrap(), "SignedInfo signature must verify");
+}
+
+#[test]
+fn tip_is_reported_but_stays_out_of_zki_and_total() {
+    let ctx = test_context();
+    let mut inv = test_invoice();
+    let zki_without = compute_zki(&ctx, &inv).unwrap();
+    inv.tip = Some((dec!(2.00), PaymentMethod::Card));
+    // ZKI ignores the tip: same signature input either way.
+    assert_eq!(compute_zki(&ctx, &inv).unwrap(), zki_without);
+    let msg_id = uuid::Uuid::new_v4();
+    let xml = build_racun_zahtjev(&ctx, &inv, &zki_without, &msg_id);
+    assert!(xml.contains(
+        "<tns:Napojnica><tns:iznosNapojnice>2.00</tns:iznosNapojnice>\
+<tns:nacinPlacanjaNapojnice>K</tns:nacinPlacanjaNapojnice></tns:Napojnica>"
+    ));
+    assert!(xml.contains("<tns:IznosUkupno>125.50</tns:IznosUkupno>"));
+    // The element sits after NakDost, at the end of Racun.
+    assert!(xml.contains("</tns:NakDost><tns:Napojnica>"));
+    // No tip → no element.
+    inv.tip = None;
+    assert!(!build_racun_zahtjev(&ctx, &inv, &zki_without, &msg_id).contains("Napojnica"));
 }
 
 #[test]

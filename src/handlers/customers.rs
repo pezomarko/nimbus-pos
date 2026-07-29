@@ -73,6 +73,10 @@ pub struct CustomerForm {
     pub birthday: String,
     #[serde(default)]
     pub is_company: bool,
+    /// Platform partner (GoCierge model): offered as a POS checkout path that
+    /// issues an immediate B2B eRačun. Needs an OIB to actually show up.
+    #[serde(default)]
+    pub is_partner: bool,
     #[serde(default)]
     pub gdpr_consent: bool,
 }
@@ -94,8 +98,8 @@ pub async fn create(
     let card = norm(&f.loyalty_card_uid);
     let (id,): (i64,) = sqlx::query_as(
         "INSERT INTO customers (brand_id, name, oib, email, phone, address, loyalty_card_uid,
-                                loyalty_member, birthday, is_company, gdpr_consent_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, CASE WHEN $11 THEN now() END)
+                                loyalty_member, birthday, is_company, is_partner, gdpr_consent_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, CASE WHEN $12 THEN now() END)
          RETURNING id",
     )
     .bind(s.brand_id)
@@ -108,6 +112,7 @@ pub async fn create(
     .bind(card.is_some())
     .bind(birthday)
     .bind(f.is_company)
+    .bind(f.is_partner)
     .bind(f.gdpr_consent)
     .fetch_one(&state.pool)
     .await?;
@@ -139,6 +144,7 @@ struct DetailPage {
     card: String,
     birthday: String,
     is_company: bool,
+    is_partner: bool,
     gdpr: String,
     discounts: Vec<(String, String, String, String)>, // desc, percent, status, dates
     purchases: Vec<(i64, String, String, String)>,    // id, number, date, total
@@ -150,16 +156,16 @@ pub async fn detail(
     s: Session,
     Path(id): Path<i64>,
 ) -> AppResult<Html<String>> {
-    let row: Option<(String, Option<String>, Option<String>, Option<String>, String, Option<String>, Option<chrono::NaiveDate>, bool, Option<chrono::DateTime<chrono::Utc>>)> =
+    let row: Option<(String, Option<String>, Option<String>, Option<String>, String, Option<String>, Option<chrono::NaiveDate>, bool, bool, Option<chrono::DateTime<chrono::Utc>>)> =
         sqlx::query_as(
-            "SELECT name, oib, email, phone, address, loyalty_card_uid, birthday, is_company, gdpr_consent_at
+            "SELECT name, oib, email, phone, address, loyalty_card_uid, birthday, is_company, is_partner, gdpr_consent_at
              FROM customers WHERE id = $1 AND brand_id = $2",
         )
         .bind(id)
         .bind(s.brand_id)
         .fetch_optional(&state.pool)
         .await?;
-    let Some((name, oib, email, phone, address, card, birthday, is_company, gdpr)) = row else {
+    let Some((name, oib, email, phone, address, card, birthday, is_company, is_partner, gdpr)) = row else {
         return Err(AppError::NotFound);
     };
 
@@ -197,6 +203,7 @@ pub async fn detail(
         card: card.unwrap_or_default(),
         birthday: birthday.map(|d| d.to_string()).unwrap_or_default(),
         is_company,
+        is_partner,
         gdpr: gdpr
             .map(|t| t.with_timezone(&Zagreb).format("%d.%m.%Y").to_string())
             .unwrap_or_default(),
@@ -244,8 +251,8 @@ pub async fn update(
 
     sqlx::query(
         "UPDATE customers SET name=$3, oib=$4, email=$5, phone=$6, address=$7,
-                loyalty_card_uid=$8, loyalty_member=$9, birthday=$10, is_company=$11,
-                gdpr_consent_at = CASE WHEN $12 AND gdpr_consent_at IS NULL THEN now() ELSE gdpr_consent_at END
+                loyalty_card_uid=$8, loyalty_member=$9, birthday=$10, is_company=$11, is_partner=$12,
+                gdpr_consent_at = CASE WHEN $13 AND gdpr_consent_at IS NULL THEN now() ELSE gdpr_consent_at END
          WHERE id = $1 AND brand_id = $2",
     )
     .bind(id)
@@ -259,6 +266,7 @@ pub async fn update(
     .bind(card.is_some())
     .bind(birthday)
     .bind(f.is_company)
+    .bind(f.is_partner)
     .bind(f.gdpr_consent)
     .execute(&state.pool)
     .await?;

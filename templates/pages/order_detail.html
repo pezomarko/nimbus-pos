@@ -2,7 +2,8 @@
 {% block title %}Narudžba #{{ id }} — Nimbus POS{% endblock %}
 {% block content %}
 <h1>Narudžba #{{ id }} <span class="badge info">{{ status_label }}</span></h1>
-<p class="muted">{{ office }} · {{ created }}{% if !note.is_empty() %} · {{ note }}{% endif %}</p>
+<p class="muted">{{ office }}{% if !supplier.is_empty() %} · dobavljač: {{ supplier }}{% endif %}{% if is_internal %} · interno iz: 🏬 {{ source }}{% endif %} · {{ created }}{% if !note.is_empty() %} · {{ note }}{% endif %}
+{% if let Some(inv) = invoice %} · B2B račun: <a href="/invoices/{{ inv.0 }}">{{ inv.1 }}</a>{% endif %}</p>
 
 <div class="card">
   <div class="toolbar">
@@ -12,14 +13,47 @@
     {% if status == "ordered" && can_approve %}
     <form method="post" action="/orders/{{ id }}/status"><input type="hidden" name="action" value="approve"><button class="btn" type="submit">✅ Odobri</button></form>
     {% endif %}
-    {% if status == "approved" %}
-    <form method="post" action="/orders/{{ id }}/status"><input type="hidden" name="action" value="deliver"><button class="btn success" type="submit">📦 Potvrdi isporuku (zaliha +)</button></form>
-    {% endif %}
+    <a class="btn secondary" href="/orders/{{ id }}/print" target="_blank">🖨️ Narudžbenica</a>
+    <a class="btn secondary" href="/orders/{{ id }}/pdf" target="_blank">📄 PDF</a>
     {% if status != "delivered" && status != "cancelled" %}
-    <form method="post" action="/orders/{{ id }}/status"><input type="hidden" name="action" value="cancel"><button class="btn danger" type="submit" onclick="return confirm('Otkazati narudžbu?')">Otkaži</button></form>
+    <form method="post" action="/orders/{{ id }}/status" hx-confirm="Otkazati narudžbu?"><input type="hidden" name="action" value="cancel"><button class="btn danger" type="submit">Otkaži</button></form>
     {% endif %}
   </div>
 
+  {% if status == "approved" %}
+  <form method="post" action="/orders/{{ id }}/status">
+    <input type="hidden" name="action" value="deliver">
+    <table class="data">
+      <thead><tr><th>Proizvod</th><th class="num">Naručeno</th><th class="num">Primljeno</th>{% if !is_internal %}<th class="num">Nab. cijena € (neto)</th>{% endif %}</tr></thead>
+      <tbody>
+        {% for i in items %}
+        <tr>
+          <td>{{ i.1 }}</td>
+          <td class="num">{{ i.2 }}</td>
+          <td class="num" style="max-width:130px">
+            <input type="hidden" name="rp" value="{{ i.0 }}">
+            <input name="rq" value="{{ i.2 }}" inputmode="decimal" style="text-align:right">
+          </td>
+          {% if !is_internal %}
+          <td class="num" style="max-width:140px">
+            <input name="rc" inputmode="decimal" placeholder="0,00" style="text-align:right">
+          </td>
+          {% endif %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if is_internal %}
+    <p class="muted" style="margin-top:.5rem">Isporuka razdužuje {{ source }} i zadužuje {{ office }}.
+    Ako su tvrtke različite, automatski se izdaje B2B račun (eRačun) po cjeniku izvora.</p>
+    <button class="btn success lg" type="submit">🚚 Isporuči (izvor − / ovdje +)</button>
+    {% else %}
+    <p class="muted" style="margin-top:.5rem">Korigirajte količine ako je isporuka nepotpuna — zaliha se povećava za stvarno primljeno.
+    Nabavne cijene ulaze u primku i knjigu popisa (prazno = bez cijene).</p>
+    <button class="btn success lg" type="submit">📦 Zaprimi robu (primka + zaliha)</button>
+    {% endif %}
+  </form>
+  {% else %}
   <table class="data">
     <thead><tr><th>Proizvod</th><th class="num">Naručeno</th><th class="num">Primljeno</th><th></th></tr></thead>
     <tbody>
@@ -40,6 +74,7 @@
       {% if items.is_empty() %}<tr><td colspan="4" class="muted">Narudžba je prazna.</td></tr>{% endif %}
     </tbody>
   </table>
+  {% endif %}
 
   {% if status == "draft" || status == "ordered" %}
   <form method="post" action="/orders/{{ id }}/status" class="form-row" style="margin-top:.8rem">

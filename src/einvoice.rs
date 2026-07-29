@@ -84,6 +84,28 @@ pub struct DocLine {
     pub quantity: Decimal,   // positive
     pub gross_total: Decimal, // positive, VAT-inclusive, after all discounts
     pub vat_rate: Decimal,   // percent
+    /// KPD 2025 classification (mandatory per line from 1.1.2026); "" = omit.
+    pub kpd: String,
+    /// Unit of measure as entered ("kom", "kg"…); mapped to a UBL unitCode.
+    pub unit: String,
+}
+
+/// UN/ECE Rec 20 unit codes for the units used around a salon.
+pub fn unit_code(unit: &str) -> &'static str {
+    match unit.trim().to_lowercase().as_str() {
+        "" | "kom" | "komad" | "kos" => "H87", // piece
+        "kg" => "KGM",
+        "g" => "GRM",
+        "l" | "lit" => "LTR",
+        "ml" => "MLT",
+        "m" => "MTR",
+        "cm" => "CMT",
+        "h" | "sat" => "HUR",
+        "min" => "MIN",
+        "par" => "PR",
+        "pak" | "paket" => "XPK",
+        _ => "C62", // unit (generic)
+    }
 }
 
 pub struct EDocument {
@@ -92,6 +114,9 @@ pub struct EDocument {
     pub issued_at: DateTime<Utc>,
     /// For a credit note: the original invoice's number and issue date.
     pub reference: Option<(String, DateTime<Utc>)>,
+    /// Buyer's own order/booking number (UBL BuyerReference, BT-10) — the
+    /// platform booking id on partner sales.
+    pub buyer_ref: Option<String>,
     pub supplier: DocParty,
     pub supplier_vat_liable: bool,
     pub supplier_iban: Option<String>,
@@ -247,6 +272,14 @@ pub fn build_ubl(doc: &EDocument) -> String {
         )
     };
 
+    let buyer_reference = doc
+        .buyer_ref
+        .as_deref()
+        .map(str::trim)
+        .filter(|r| !r.is_empty())
+        .map(|r| format!("<cbc:BuyerReference>{}</cbc:BuyerReference>", esc(r)))
+        .unwrap_or_default();
+
     let billing_reference = match &doc.reference {
         Some((num, date)) => format!(
             "<cac:BillingReference><cac:InvoiceDocumentReference>\
@@ -294,16 +327,29 @@ pub fn build_ubl(doc: &EDocument) -> String {
         .map(|(i, l)| {
             let net = line_net(l, doc.supplier_vat_liable);
             let unit_net = if l.quantity.is_zero() { net } else { net / l.quantity };
+            // KPD šifra (BT-158): mandatory per line under Fiskalizacija 2.0.
+            let kpd = if l.kpd.trim().is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "<cac:CommodityClassification>\
+                     <cbc:ItemClassificationCode listID=\"CG\" listVersionID=\"KPD 2025\">{}</cbc:ItemClassificationCode>\
+                     </cac:CommodityClassification>",
+                    esc(l.kpd.trim())
+                )
+            };
+            let uc = unit_code(&l.unit);
             format!(
                 "<{line_el}>\
                  <cbc:ID>{id}</cbc:ID>\
-                 <{qty_el} unitCode=\"H87\">{qty:.3}</{qty_el}>\
+                 <{qty_el} unitCode=\"{uc}\">{qty:.3}</{qty_el}>\
                  <cbc:LineExtensionAmount currencyID=\"EUR\">{net}</cbc:LineExtensionAmount>\
                  <cac:Item><cbc:Name>{name}</cbc:Name>\
+                 {kpd}\
                  {cat}\
                  </cac:Item>\
                  <cac:Price><cbc:PriceAmount currencyID=\"EUR\">{price:.6}</cbc:PriceAmount>\
-                 <cbc:BaseQuantity unitCode=\"H87\">1.000</cbc:BaseQuantity></cac:Price>\
+                 <cbc:BaseQuantity unitCode=\"{uc}\">1.000</cbc:BaseQuantity></cac:Price>\
                  </{line_el}>",
                 id = i + 1,
                 qty = l.quantity,
@@ -347,6 +393,7 @@ xmlns:hrextac=\"urn:mfin.gov.hr:schema:xsd:HRExtensionAggregateComponents-1\">\
 {due}\
 {type_el}\
 <cbc:DocumentCurrencyCode>EUR</cbc:DocumentCurrencyCode>\
+{buyer_reference}\
 {billing_reference}\
 <cac:AccountingSupplierParty>{supplier}{seller_contact}</cac:AccountingSupplierParty>\
 <cac:AccountingCustomerParty>{customer}</cac:AccountingCustomerParty>\
@@ -450,6 +497,82 @@ pub struct StatusHistoryEntry {
     pub status_text: String,
 }
 
+/// One received (incoming) document from the ePoslovanje account.
+pub struct IncomingDoc {
+    pub edoc_id: i64,
+    pub sender_name: String,
+    pub sender_oib: String,
+    pub doc_number: String,
+    pub issued_on: Option<chrono::NaiveDate>,
+    pub amount: Option<Decimal>,
+    pub status: String,
+}
+
+/// Pull the list of received documents (ulazni eRačuni). The response shape
+/// is parsed tolerantly (the v2 docs are behind a SPA); unknown fields are
+/// simply skipped so a schema drift degrades to blanks, not errors.
+pub async fn fetch_incoming(
+    client: &reqwest::Client,
+    cfg: &EinvoiceConfig,
+    from: chrono::NaiveDate,
+    to: chrono::NaiveDate,
+) -> AppResult<Vec<IncomingDoc>> {
+    let resp = client
+        .get(format!(
+            "{}/api/v2/document/incoming?issuedFrom={from}&issuedTo={to}&limit=200",
+            cfg.base_url
+        ))
+        .header("Authorization", &cfg.api_key)
+        .send()
+        .await
+        .map_err(|e| AppError::Bad(format!("ePoslovanje nedostupan: {e}")))?;
+    let status = resp.status();
+    let body = resp.text().await.map_err(|e| AppError::Bad(e.to_string()))?;
+    if !status.is_success() {
+        let msg = serde_json::from_str::<ApiError>(&body)
+            .map(|e| e.error)
+            .unwrap_or_else(|_| format!("HTTP {status}: {}", body.chars().take(200).collect::<String>()));
+        return Err(AppError::Bad(format!("dohvat ulaznih eRačuna: {msg}")));
+    }
+    let value: serde_json::Value =
+        serde_json::from_str(&body).map_err(|e| AppError::Bad(format!("neočekivan odgovor: {e}")))?;
+    let items = value
+        .as_array()
+        .cloned()
+        .or_else(|| value.get("documents").and_then(|d| d.as_array().cloned()))
+        .or_else(|| value.get("data").and_then(|d| d.as_array().cloned()))
+        .unwrap_or_default();
+    let text = |v: &serde_json::Value, keys: &[&str]| -> String {
+        keys.iter()
+            .find_map(|k| v.get(*k))
+            .map(|x| match x {
+                serde_json::Value::String(s) => s.clone(),
+                other => other.to_string().trim_matches('"').to_string(),
+            })
+            .unwrap_or_default()
+    };
+    Ok(items
+        .iter()
+        .filter_map(|d| {
+            let edoc_id = d.get("id").and_then(|v| v.as_i64())?;
+            let issued = text(d, &["issued", "issueDate", "issuedDate", "date"]);
+            let amount = text(d, &["amount", "payableAmount", "total", "totalAmount"]);
+            Some(IncomingDoc {
+                edoc_id,
+                sender_name: text(d, &["senderName", "sender", "supplierName", "issuerName"]),
+                sender_oib: text(d, &["senderOib", "senderId", "supplierOib", "issuerOib"]),
+                doc_number: text(d, &["documentNumber", "number", "invoiceNumber", "docNumber"]),
+                issued_on: issued.get(..10).and_then(|s| s.parse().ok()),
+                amount: amount.replace(',', ".").parse().ok(),
+                status: {
+                    let s = text(d, &["status", "statusText"]);
+                    s.parse::<i64>().map(|c| status_label(c).to_string()).unwrap_or(s)
+                },
+            })
+        })
+        .collect())
+}
+
 pub async fn fetch_status(
     client: &reqwest::Client,
     cfg: &EinvoiceConfig,
@@ -480,6 +603,51 @@ pub async fn fetch_status(
     Ok(status_label(code).to_string())
 }
 
+/// Background refresher: keep eRačun delivery statuses current without the
+/// user pressing "Osvježi" (rejections surface on the dashboard/invoice).
+pub async fn status_sweeper(
+    pool: PgPool,
+    client: reqwest::Client,
+    config: std::sync::Arc<crate::config::Config>,
+) {
+    let mut tick = tokio::time::interval(std::time::Duration::from_secs(900));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tick.tick().await;
+        let rows: Vec<(i64, i64, i64)> = match sqlx::query_as(
+            "SELECT i.id, i.einvoice_id, i.company_id FROM invoices i
+             WHERE i.einvoice_id IS NOT NULL
+               AND COALESCE(i.einvoice_status, '') NOT IN
+                   ('Odobren', 'Plaćen u potpunosti', 'Odbijen', 'Neuspješna isporuka')
+             ORDER BY i.einvoice_sent_at DESC NULLS LAST LIMIT 50",
+        )
+        .fetch_all(&pool)
+        .await
+        {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::error!(error = %e, "einvoice status sweeper query failed");
+                continue;
+            }
+        };
+        for (id, edoc, company_id) in rows {
+            let Ok(cfg) = resolve_config(&pool, &config, company_id).await else { continue };
+            match fetch_status(&client, &cfg, edoc).await {
+                Ok(label) => {
+                    let _ = sqlx::query(
+                        "UPDATE invoices SET einvoice_status = $2, einvoice_error = NULL WHERE id = $1",
+                    )
+                    .bind(id)
+                    .bind(&label)
+                    .execute(&pool)
+                    .await;
+                }
+                Err(e) => tracing::debug!(invoice = id, error = %e, "einvoice status refresh failed"),
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -493,6 +661,7 @@ pub(crate) mod tests {
                 .unwrap()
                 .with_timezone(&Utc),
             reference: None,
+            buyer_ref: None,
             supplier: DocParty {
                 name: "Studio & Co d.o.o.".into(),
                 oib: Some("47523637355".into()),
@@ -513,10 +682,45 @@ pub(crate) mod tests {
             },
             payment: PaymentMethod::Transfer,
             lines: vec![
-                DocLine { name: "Šišanje".into(), quantity: dec!(2), gross_total: dec!(50.00), vat_rate: dec!(25) },
-                DocLine { name: "Kava".into(), quantity: dec!(1), gross_total: dec!(2.50), vat_rate: dec!(25) },
+                DocLine { name: "Šišanje".into(), quantity: dec!(2), gross_total: dec!(50.00), vat_rate: dec!(25), kpd: "96.02.11".into(), unit: "kom".into() },
+                DocLine { name: "Kava".into(), quantity: dec!(1), gross_total: dec!(2.50), vat_rate: dec!(25), kpd: String::new(), unit: "kom".into() },
             ],
         }
+    }
+
+    #[test]
+    fn buyer_reference_emitted_when_set() {
+        let mut doc = sample_doc();
+        assert!(!build_ubl(&doc).contains("<cbc:BuyerReference>"));
+        doc.buyer_ref = Some(" GC-12345 & 6 ".into());
+        let xml = build_ubl(&doc);
+        assert!(xml.contains("<cbc:BuyerReference>GC-12345 &amp; 6</cbc:BuyerReference>"));
+        // Schema order: right after DocumentCurrencyCode.
+        assert!(xml.contains(
+            "</cbc:DocumentCurrencyCode><cbc:BuyerReference>"
+        ));
+    }
+
+    #[test]
+    fn kpd_classification_is_emitted_per_line() {
+        let xml = build_ubl(&sample_doc());
+        assert!(xml.contains(
+            "<cac:CommodityClassification>\
+             <cbc:ItemClassificationCode listID=\"CG\" listVersionID=\"KPD 2025\">96.02.11</cbc:ItemClassificationCode>\
+             </cac:CommodityClassification>"
+        ));
+        // The line without a KPD code omits the element entirely.
+        assert_eq!(xml.matches("CommodityClassification>").count(), 2); // open+close, one line only
+    }
+
+    #[test]
+    fn unit_codes_map_common_units() {
+        assert_eq!(unit_code("kom"), "H87");
+        assert_eq!(unit_code(""), "H87");
+        assert_eq!(unit_code("KG"), "KGM");
+        assert_eq!(unit_code("l"), "LTR");
+        assert_eq!(unit_code("sat"), "HUR");
+        assert_eq!(unit_code("čudna"), "C62");
     }
 
     #[test]

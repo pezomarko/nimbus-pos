@@ -5,81 +5,87 @@
 
 <div class="grid cols-2">
   <div class="card">
-    <h2>Novi proizvod</h2>
-    <form method="post" action="/products">
-      <div class="form-row">
-        <label class="field"><span>Naziv *</span><input name="name" required></label>
-        <label class="field"><span>Barkod</span><input name="barcode"></label>
-      </div>
-      <div class="form-row">
-        <label class="field"><span>Cijena € (s PDV-om)</span><input name="price" inputmode="decimal" required placeholder="0,00"></label>
-        <label class="field"><span>PDV %</span>
-          <select name="vat_rate"><option value="25">25</option><option value="13">13</option><option value="5">5</option><option value="0">0</option></select>
-        </label>
-        <label class="field"><span>Kategorija</span>
-          <select name="category_id">
-            <option value="">—</option>
-            {% for c in categories %}<option value="{{ c.0 }}">{{ c.1 }}</option>{% endfor %}
-          </select>
-        </label>
-      </div>
-      <div class="form-row">
-        <label style="display:flex;gap:.4rem;align-items:center"><input style="width:auto" type="checkbox" name="is_service" value="true"> usluga (bez zalihe)</label>
-        <label style="display:flex;gap:.4rem;align-items:center"><input style="width:auto" type="checkbox" name="add_to_office" value="true" checked> dodaj u ovu poslovnicu</label>
-        <label class="field" style="max-width:120px"><span>Početna zaliha</span><input name="stock" inputmode="decimal" placeholder="0"></label>
-      </div>
-      <button class="btn" type="submit">Spremi</button>
-    </form>
+    <details>
+      <summary class="btn" style="list-style:none;cursor:pointer;display:inline-flex">＋ Novi proizvod</summary>
+      <form method="post" action="/products" style="margin-top:.8rem">
+        <div class="form-row">
+          <label class="field"><span>Naziv *</span><input name="name" required></label>
+          <label class="field"><span>Barkod</span><input name="barcode"></label>
+        </div>
+        <div class="form-row">
+          <label class="field"><span>Cijena € (s PDV-om)</span><input name="price" inputmode="decimal" required placeholder="0,00"></label>
+          <label class="field"><span>PDV %</span>
+            <select name="vat_rate"><option value="25">25</option><option value="13">13</option><option value="5">5</option><option value="0">0</option></select>
+          </label>
+          <label class="field"><span>Kategorija</span>
+            <select name="category_id">
+              <option value="">—</option>
+              {% for c in categories %}<option value="{{ c.0 }}">{{ c.1 }}</option>{% endfor %}
+            </select>
+          </label>
+        </div>
+        <div class="form-row">
+          <label class="field" style="max-width:150px"><span>KPD šifra (eRačun)</span><input name="kpd" placeholder="npr. 96.02.11"></label>
+          <label class="field" style="max-width:100px"><span>Jed. mjere</span><input name="unit" value="kom" maxlength="10"></label>
+          <label class="field" style="max-width:170px"><span>Namjena</span>
+            <select name="purpose">
+              <option value="both">maloprodaja + salon</option>
+              <option value="retail">samo maloprodaja</option>
+              <option value="salon">samo salonska upotreba</option>
+            </select>
+          </label>
+          <label class="field" style="max-width:150px"><span>Nabavna € (neto)</span><input name="purchase_price" inputmode="decimal" placeholder="—"></label>
+        </div>
+        <div class="form-row">
+          <label style="display:flex;gap:.4rem;align-items:center"><input style="width:auto" type="checkbox" name="is_service" value="true"> usluga (bez zalihe)</label>
+          <label style="display:flex;gap:.4rem;align-items:center"><input style="width:auto" type="checkbox" name="add_to_office" value="true" checked> dodaj u ovu poslovnicu</label>
+          <label class="field" style="max-width:120px"><span>Početna zaliha</span><input name="stock" inputmode="decimal" placeholder="0"></label>
+        </div>
+        <p class="muted">KPD šifra (Klasifikacija proizvoda po djelatnostima 2025.) obavezna je na svakoj stavci
+        eRačuna od 1.1.2026. — npr. frizerske usluge 96.02.1, preparati za kosu 20.42.1. Namjena „samo salonska
+        upotreba" skriva proizvod s kase (potrošni materijal).</p>
+        <button class="btn" type="submit">Spremi</button>
+      </form>
+    </details>
   </div>
   <div class="card">
-    <h2>Nova kategorija</h2>
-    <form method="post" action="/categories" class="form-row">
-      <label class="field"><span>Naziv</span><input name="name" required></label>
-      <button class="btn secondary" style="align-self:end" type="submit">Dodaj</button>
-    </form>
-    <p class="muted">Kategorije: {% for c in categories %}{{ c.1 }}{% if !loop.last %}, {% endif %}{% endfor %}</p>
+    <details>
+      <summary class="btn secondary" style="list-style:none;cursor:pointer;display:inline-flex">＋ Nova kategorija</summary>
+      <form method="post" action="/categories" class="form-row" style="margin-top:.8rem">
+        <label class="field"><span>Naziv</span><input name="name" required></label>
+        <button class="btn secondary" style="align-self:end" type="submit">Dodaj</button>
+      </form>
+    </details>
+    <p class="muted" style="margin-bottom:0;margin-top:.6rem">Kategorije: {% for c in categories %}{{ c.1 }}{% if !loop.last %}, {% endif %}{% endfor %}</p>
   </div>
 </div>
 
 <div class="card">
   <form class="toolbar" method="get" action="/products">
     <input type="search" name="q" value="{{ q }}" placeholder="Traži naziv ili barkod…" style="max-width:320px">
+    <select name="t" style="max-width:210px" onchange="this.form.requestSubmit()">
+      <option value="">proizvodi i usluge</option>
+      <option value="products" {% if t == "products" %}selected{% endif %}>samo proizvodi</option>
+      <option value="services" {% if t == "services" %}selected{% endif %}>samo usluge</option>
+    </select>
+    <select name="st" style="max-width:210px" onchange="this.form.requestSubmit()">
+      <option value="">svi (bez izbrisanih)</option>
+      <option value="active" {% if st == "active" %}selected{% endif %}>samo aktivni</option>
+      <option value="inactive" {% if st == "inactive" %}selected{% endif %}>samo neaktivni</option>
+      <option value="deleted" {% if st == "deleted" %}selected{% endif %}>🗑 izbrisani</option>
+    </select>
     <button class="btn secondary" type="submit">Traži</button>
   </form>
+  <p class="muted">Klik na sličicu otvara izbor ikone za POS karticu, „Uredi“ otvara sve podatke proizvoda.
+  Proizvod s robom na zalihi prvo deaktivirajte; kad zaliha padne na 0, može se izbrisati.</p>
   <div class="table-wrap">
     <table class="data">
-      <thead><tr><th>Naziv</th><th>Kategorija</th><th>Barkod</th><th class="num">Cijena</th><th class="num">PDV</th><th class="num">Zaliha ({{ s.office_name }})</th><th></th></tr></thead>
+      <thead><tr><th></th><th>Naziv</th><th>Kategorija</th><th>Barkod</th><th class="num">Cijena</th><th class="num">PDV</th><th class="num">Zaliha ({{ s.office_name }})</th><th></th></tr></thead>
       <tbody>
         {% for p in rows %}
-        <tr>
-          <td>{{ p.name }} {% if !p.active %}<span class="badge err">neaktivan</span>{% endif %} {% if p.is_service %}<span class="badge info">usluga</span>{% endif %}</td>
-          <td>{{ p.category }}</td>
-          <td class="mono">{{ p.barcode }}</td>
-          <td class="num">{{ p.price }} €</td>
-          <td class="num">{{ p.vat }}%</td>
-          <td class="num">{% if p.in_office %}{{ p.stock }} / {{ p.desired }}{% else %}<span class="muted">nije u poslovnici</span>{% endif %}</td>
-          <td>
-            <details>
-              <summary class="btn secondary sm" style="list-style:none;cursor:pointer">Uredi</summary>
-              <form method="post" action="/products/{{ p.id }}/stock" class="form-row" style="margin-top:.5rem">
-                <label class="field"><span>Zaliha</span><input name="stock" value="{{ p.stock }}" inputmode="decimal"></label>
-                <label class="field"><span>Željena</span><input name="desired" value="{{ p.desired }}" inputmode="decimal"></label>
-                <button class="btn sm" style="align-self:end" type="submit">Spremi zalihu</button>
-              </form>
-              <form method="post" action="/products/{{ p.id }}" class="form-row">
-                <label class="field"><span>Naziv</span><input name="name" value="{{ p.name }}"></label>
-                <label class="field"><span>Barkod</span><input name="barcode" value="{{ p.barcode }}"></label>
-                <label class="field"><span>Cijena €</span><input name="price" value="{{ p.price_raw }}" inputmode="decimal"></label>
-                <label class="field"><span>PDV %</span><input name="vat_rate" value="{{ p.vat }}" inputmode="decimal"></label>
-                <input type="hidden" name="category_id" value="">
-                <label style="display:flex;gap:.3rem;align-items:center"><input style="width:auto" type="checkbox" name="active" value="true" {% if p.active %}checked{% endif %}> aktivan</label>
-                <button class="btn sm" style="align-self:end" type="submit">Spremi</button>
-              </form>
-            </details>
-          </td>
-        </tr>
+        {% include "partials/product_row.html" %}
         {% endfor %}
-        {% if rows.is_empty() %}<tr><td colspan="7" class="muted">Nema proizvoda.</td></tr>{% endif %}
+        {% if rows.is_empty() %}<tr><td colspan="8" class="muted">Nema proizvoda.</td></tr>{% endif %}
       </tbody>
     </table>
   </div>

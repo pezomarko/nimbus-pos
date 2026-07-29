@@ -2,11 +2,15 @@
 {% block title %}Blagajna — Nimbus POS{% endblock %}
 {% block content %}
 <h1>Blagajna — {{ s.office_name }}</h1>
+<div class="toolbar">{{ print_html|safe }}</div>
 <div class="grid cols-2">
   <div>
     <div class="card stat">
       <div class="label">Gotovina u blagajni</div>
       <div class="value">{{ cash }} €</div>
+      {% if over_max %}
+      <div class="sub"><span class="badge err">⚠ iznad blagajničkog maksimuma ({{ cash_max }} €) — položite utržak</span></div>
+      {% endif %}
     </div>
     <div class="card">
       <h2>Današnji promet</h2>
@@ -17,6 +21,9 @@
           <tr><td>{{ r.0 }}</td><td class="num">{{ r.2 }}</td><td class="num">{{ r.1 }} €</td></tr>
           {% endfor %}
           <tr><td><strong>Ukupno</strong></td><td></td><td class="num"><strong>{{ today_total }} €</strong></td></tr>
+          {% for t in tips_today %}
+          <tr><td class="muted">Napojnice — {{ t.0 }} (izvan utrška)</td><td></td><td class="num muted">{{ t.1 }} €</td></tr>
+          {% endfor %}
         </tbody>
       </table>
     </div>

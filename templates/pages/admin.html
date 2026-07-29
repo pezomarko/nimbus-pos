@@ -3,7 +3,7 @@
 {% block content %}
 <h1>Postavke</h1>
 
-<div class="card">
+<div class="card" id="brands">
   <h2>Brendovi</h2>
   <p class="muted">Brend objedinjuje više pravnih osoba: dijele proizvode, cjenike, zaposlenike i kupce. Računi se i dalje izdaju na tvrtku poslovnice.</p>
   <table class="data">
@@ -28,7 +28,7 @@
   <details style="margin-top:.7rem">
     <summary class="btn secondary sm" style="list-style:none;cursor:pointer;display:inline-block">Spoji brendove</summary>
     <form method="post" action="/admin/brands/merge" class="form-row" style="margin-top:.6rem"
-          onsubmit="return confirm('Spojiti brendove? Proizvodi istog naziva bit će objedinjeni. Radnja je nepovratna.')">
+          hx-confirm="Spojiti brendove? Proizvodi istog naziva bit će objedinjeni. Radnja je nepovratna.">
       <label class="field"><span>Izvor (nestaje)</span>
         <select name="source_id">{% for b in brands %}<option value="{{ b.0 }}">{{ b.1 }}</option>{% endfor %}</select>
       </label>
@@ -41,7 +41,7 @@
   {% endif %}
 </div>
 
-<div class="card">
+<div class="card" id="companies">
   <h2>Tvrtke (pravne osobe)</h2>
   <div class="table-wrap">
     <table class="data">
@@ -59,7 +59,12 @@
             {% else %}<span class="badge err">isključena</span>{% endif %}
           </td>
           <td>
-            {% if c.has_cert %}<span class="badge ok">učitan</span>{% else %}<span class="badge err">nema</span>{% endif %}
+            {% if c.has_cert %}<span class="badge ok">učitan</span>
+              {% if !c.cert_expiry.is_empty() %}
+                {% if c.cert_expiring %}<span class="badge err">⚠ istječe {{ c.cert_expiry }}</span>
+                {% else %}<span class="muted">do {{ c.cert_expiry }}</span>{% endif %}
+              {% endif %}
+            {% else %}<span class="badge err">nema</span>{% endif %}
             <form method="post" action="/admin/companies/{{ c.id }}/cert" enctype="multipart/form-data" class="form-row" style="margin-top:.3rem">
               <input type="file" name="cert" accept=".p12,.pfx" required style="max-width:220px">
               <input type="password" name="password" placeholder="lozinka certifikata" required style="max-width:170px">
@@ -93,96 +98,111 @@
           </select>
         </label>
       </div>
-      <label style="display:flex;gap:.4rem;align-items:center;margin-bottom:.7rem"><input style="width:auto" type="checkbox" name="vat_liable" value="true" checked> u sustavu PDV-a</label>
+      <div class="form-row">
+        <label class="field" style="max-width:200px"><span>Blagajnički maksimum € (0 = bez upozorenja)</span><input name="cash_max" inputmode="decimal" placeholder="0,00"></label>
+      </div>
+      <label style="display:flex;gap:.4rem;align-items:center;margin-bottom:.4rem"><input style="width:auto" type="checkbox" name="vat_liable" value="true" checked> u sustavu PDV-a</label>
+      <label style="display:flex;gap:.4rem;align-items:center;margin-bottom:.7rem"><input style="width:auto" type="checkbox" name="einvoice_auto" value="true" checked> automatski šalji eRačun za B2B (veleprodajne) račune</label>
       <button class="btn" type="submit">Spremi tvrtku</button>
     </form>
   </details>
 </div>
 
 <div class="grid cols-2">
-  <div class="card">
+  <div class="card" id="offices-card">
     <h2>Poslovnice</h2>
     <table class="data">
-      <thead><tr><th>Naziv</th><th>Oznaka (OznPosPr)</th></tr></thead>
+      <thead><tr><th>Naziv</th><th>Oznaka (OznPosPr)</th><th>POS redoslijed</th></tr></thead>
       <tbody>
-        {% for o in offices %}<tr><td>{{ o.1 }}</td><td class="mono">{{ o.2 }}</td></tr>{% endfor %}
+        {% for o in offices %}
+        <tr>
+          <td>{{ o.1 }} {% if o.5 %}<span class="badge info">🏬 skladište</span>{% endif %}</td><td class="mono">{{ o.2 }}</td>
+          <td>
+            <form method="post" action="/admin/offices/{{ o.0 }}/pos-sort">
+              <select name="pos_sort_alpha" onchange="this.form.submit()" style="width:auto;padding:.25rem .4rem;font-size:.8rem">
+                <option value="false" {% if !o.4 %}selected{% endif %}>najprodavaniji prvi</option>
+                <option value="true" {% if o.4 %}selected{% endif %}>abecedno</option>
+              </select>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
       </tbody>
     </table>
     <form method="post" action="/admin/offices" class="form-row" style="margin-top:.7rem">
       <label class="field"><span>Naziv</span><input name="name" required></label>
       <label class="field" style="max-width:130px"><span>Oznaka</span><input name="premises_code" required placeholder="POSL1"></label>
       <label class="field"><span>Adresa</span><input name="address"></label>
+      <label style="display:flex;gap:.35rem;align-items:center;white-space:nowrap"><input style="width:auto" type="checkbox" name="is_warehouse" value="true"> 🏬 skladište</label>
       <button class="btn sm" style="align-self:end" type="submit">Dodaj</button>
     </form>
+    <p class="muted">Skladište je poslovnica-izvor internih narudžbi (npr. centralno skladište Silky robe).
+    I skladište treba naplatni uređaj radi numeracije B2B računa pri isporukama drugim tvrtkama.</p>
   </div>
-  <div class="card">
+  <div class="card" id="registers-card">
     <h2>Blagajne (naplatni uređaji)</h2>
     <table class="data">
-      <thead><tr><th>Naziv</th><th class="num">Uređaj (OznNapUr)</th><th>Poslovnica</th></tr></thead>
+      <thead><tr><th>Naziv</th><th class="num">Uređaj (OznNapUr)</th><th>Poslovnica</th><th>Pisač</th></tr></thead>
       <tbody>
-        {% for r in registers %}<tr><td>{{ r.1 }}</td><td class="num">{{ r.2 }}</td><td>{{ r.3 }}</td></tr>{% endfor %}
-      </tbody>
-    </table>
-    <form method="post" action="/admin/registers" class="form-row" style="margin-top:.7rem">
-      <label class="field"><span>Poslovnica</span>
-        <select name="office_id">{% for o in offices %}<option value="{{ o.0 }}">{{ o.1 }}</option>{% endfor %}</select>
-      </label>
-      <label class="field"><span>Naziv</span><input name="name" required></label>
-      <label class="field" style="max-width:110px"><span>Broj uređaja</span><input type="number" name="device_code" min="1" required></label>
-      <button class="btn sm" style="align-self:end" type="submit">Dodaj</button>
-    </form>
-  </div>
-</div>
-
-<div class="card">
-  <h2>Korisnici</h2>
-  <div class="table-wrap">
-    <table class="data">
-      <thead><tr><th>Korisničko ime</th><th>Ime</th><th>Uloga</th><th>Poslovnica</th><th>Status</th></tr></thead>
-      <tbody>
-        {% for u in users %}
+        {% for r in registers %}
         <tr>
-          <td class="mono">{{ u.1 }}</td><td>{{ u.2 }}</td><td>{{ u.3 }}</td><td>{{ u.4 }}</td>
+          <td>{{ r.1 }}</td><td class="num">{{ r.2 }}</td><td>{{ r.3 }}</td>
           <td>
-            {% if u.5 %}<span class="badge ok">aktivan</span>{% else %}<span class="badge err">blokiran</span>{% endif %}
-            {% if u.6 %}<span class="badge info">PIN</span>{% endif %}
+            {% if r.4 == "network" %}<span class="badge ok">mrežni</span> <span class="mono">{{ r.5 }}</span>
+            {% else if r.4 == "webusb" %}<span class="badge ok">USB</span>
+            {% else if r.4 == "rawbt" %}<span class="badge ok">Bluetooth (RawBT)</span>
+            {% else if r.4 == "cloudprnt" %}<span class="badge ok">CloudPRNT</span> <span class="mono">{{ r.5 }}</span>
+            {% else %}<span class="badge info">preglednik</span>{% endif %}
           </td>
         </tr>
         {% endfor %}
       </tbody>
     </table>
+    <details style="margin-top:.7rem">
+      <summary class="btn secondary sm" style="list-style:none;cursor:pointer;display:inline-block">Nova blagajna / postavke pisača</summary>
+      <form method="post" action="/admin/registers" style="margin-top:.6rem">
+        <div class="form-row">
+          <label class="field"><span>Poslovnica</span>
+            <select name="office_id">{% for o in offices %}<option value="{{ o.0 }}">{{ o.1 }}</option>{% endfor %}</select>
+          </label>
+          <label class="field"><span>Naziv</span><input name="name" required></label>
+          <label class="field" style="max-width:110px"><span>Broj uređaja</span><input type="number" name="device_code" min="1" required></label>
+        </div>
+        <div class="form-row">
+          <label class="field"><span>Termalni pisač</span>
+            <select name="printer_mode">
+              <option value="browser">bez pisača (ispis iz preglednika)</option>
+              <option value="network">mrežni (Ethernet/WiFi, port 9100)</option>
+              <option value="webusb">USB (WebUSB — Chrome/Edge)</option>
+              <option value="rawbt">Bluetooth — Android + RawBT</option>
+              <option value="epos">Epson ePOS — preglednik šalje na pisač u lokalnoj mreži</option>
+              <option value="cloudprnt">Cloud — Star CloudPRNT (pisač sam dohvaća ispis)</option>
+            </select>
+          </label>
+          <label class="field"><span>IP adresa (mrežni/ePOS) / MAC (cloud)</span><input name="printer_addr" placeholder="192.168.1.50 ili 00:11:62:aa:bb:cc"></label>
+          <label class="field" style="max-width:150px"><span>Širina papira</span>
+            <select name="printer_width">
+              <option value="48">80 mm (48 znakova)</option>
+              <option value="32">58 mm (32 znaka)</option>
+            </select>
+          </label>
+          <label class="field" style="max-width:190px"><span>Znakovi (č, ć, š…)</span>
+            <select name="printer_charset">
+              <option value="cp852">CP852 — hrvatski znakovi</option>
+              <option value="ascii">ASCII — c, s, z (stariji pisači)</option>
+            </select>
+          </label>
+        </div>
+        <div class="form-row" style="margin-bottom:.7rem">
+          <label style="display:flex;gap:.4rem;align-items:center"><input style="width:auto" type="checkbox" name="printer_cut" value="true" checked> automatski rez papira</label>
+          <label style="display:flex;gap:.4rem;align-items:center"><input style="width:auto" type="checkbox" name="printer_drawer" value="true"> otvori ladicu za novac uz ispis</label>
+        </div>
+        <p class="muted">Postojeća blagajna (ista poslovnica + broj uređaja) se ažurira. Podržani su ESC/POS pisači: Epson TM serija, Star (ESC/POS mod), Citizen, Bixolon, Xprinter, Rongta i ostali generički 58/80 mm pisači — bez instalacije drivera. Za Cloud (Star TSP100IV/TSP143IV, mC-Print) na pisaču se u CloudPRNT postavke upiše adresa poslužitelja <code>https://&lt;domena&gt;/cloudprnt</code>, a ovdje MAC adresa pisača (sa samotesta) — pisač tada sam povlači ispis i radi iza NAT-a; više blagajni smije dijeliti isti MAC. Za Epson ePOS (TM-T20IV, TM-m30, TM-T88…) upišite lokalnu IP adresu pisača — ispis šalje <em>preglednik</em>, pa radi i s udaljenim poslužiteljem; na pisaču mora biti isključen „Secure Printing" (web sučelje pisača), a na blagajni jednom otvorite <code>https://&lt;IP-pisača&gt;</code> i prihvatite certifikat.</p>
+        <button class="btn sm" type="submit">Spremi blagajnu</button>
+      </form>
+    </details>
   </div>
-  <details style="margin-top:.7rem">
-    <summary class="btn secondary sm" style="list-style:none;cursor:pointer;display:inline-block">Novi korisnik / promjena</summary>
-    <form method="post" action="/admin/users" style="margin-top:.6rem">
-      <div class="form-row">
-        <label class="field" style="max-width:120px"><span>ID (prazno = novi)</span><input name="id"></label>
-        <label class="field"><span>Korisničko ime</span><input name="username"></label>
-        <label class="field"><span>Lozinka (min. 8)</span><input type="password" name="password" autocomplete="new-password"></label>
-        <label class="field" style="max-width:140px"><span>PIN (brza izmjena)</span><input type="password" name="pin" inputmode="numeric" maxlength="8" autocomplete="off"></label>
-      </div>
-      <div class="form-row">
-        <label class="field"><span>Ime i prezime</span><input name="display_name" required></label>
-        <label class="field"><span>OIB operatera (fiskalizacija)</span><input name="oib" maxlength="11"></label>
-        <label class="field"><span>Uloga</span>
-          <select name="role">
-            <option value="cashier">Blagajnik</option>
-            <option value="manager">Voditelj</option>
-            <option value="accountant">Računovođa</option>
-            <option value="owner">Vlasnik</option>
-            {% if is_global_admin %}<option value="admin">Administrator</option>{% endif %}
-          </select>
-        </label>
-        <label class="field"><span>Matična poslovnica</span>
-          <select name="office_id">
-            <option value="">— sve —</option>
-            {% for o in offices %}<option value="{{ o.0 }}">{{ o.1 }}</option>{% endfor %}
-          </select>
-        </label>
-      </div>
-      <label style="display:flex;gap:.4rem;align-items:center;margin-bottom:.7rem"><input style="width:auto" type="checkbox" name="active" value="true" checked> aktivan</label>
-      <button class="btn" type="submit">Spremi korisnika</button>
-    </form>
-  </details>
 </div>
+
+{% include "partials/admin_users.html" %}
 {% endblock %}

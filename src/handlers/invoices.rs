@@ -112,6 +112,7 @@ struct DetailPage {
     payment: &'static str,
     total: String,
     customer: String,
+    buyer_ref: String,
     operator: String,
     zki: String,
     jir: String,
@@ -120,6 +121,7 @@ struct DetailPage {
     is_storno: bool,
     items: Vec<(String, String, String, String)>, // name, qty, price, total
     receipt_html: String,
+    print_html: String,
 }
 
 pub async fn detail(
@@ -127,10 +129,10 @@ pub async fn detail(
     s: Session,
     Path(id): Path<i64>,
 ) -> AppResult<Html<String>> {
-    let row: Option<(String, DateTime<Utc>, PaymentMethod, Decimal, Option<String>, String, Option<String>, Option<String>, Option<String>, Option<i64>)> =
+    let row: Option<(String, DateTime<Utc>, PaymentMethod, Decimal, Option<String>, String, Option<String>, Option<String>, Option<String>, Option<i64>, Option<String>)> =
         sqlx::query_as(
             "SELECT i.display_number, i.issued_at, i.payment_method, i.total, c.name,
-                    u.display_name, i.zki, i.jir, i.fiscal_error, i.reversal_of
+                    u.display_name, i.zki, i.jir, i.fiscal_error, i.reversal_of, i.buyer_ref
              FROM invoices i
              LEFT JOIN customers c ON c.id = i.customer_id
              JOIN users u ON u.id = i.user_id
@@ -141,7 +143,7 @@ pub async fn detail(
         .bind(s.brand_id)
         .fetch_optional(&state.pool)
         .await?;
-    let Some((num, at, pay, total, cust, oper, zki, jir, ferr, rev)) = row else {
+    let Some((num, at, pay, total, cust, oper, zki, jir, ferr, rev, buyer_ref)) = row else {
         return Err(AppError::NotFound);
     };
 
@@ -153,6 +155,7 @@ pub async fn detail(
     .await?;
 
     let receipt_html = render_receipt(&state, id).await?;
+    let print_html = super::print::buttons_for_invoice(&state, &s, id, false).await?;
     super::html(DetailPage {
         s,
         active: "invoices",
@@ -162,6 +165,7 @@ pub async fn detail(
         payment: pay.label(),
         total: eur(total),
         customer: cust.unwrap_or_default(),
+        buyer_ref: buyer_ref.unwrap_or_default(),
         operator: oper,
         fiscal: fiscal_badge(&zki, &jir, &rev),
         zki: zki.unwrap_or_default(),
@@ -173,39 +177,48 @@ pub async fn detail(
             .map(|(n, q, p, t)| (n, q.normalize().to_string(), eur(p), eur(t)))
             .collect(),
         receipt_html,
+        print_html,
     })
 }
 
 #[derive(Template)]
 #[template(path = "partials/receipt.html")]
-struct Receipt {
-    company: String,
-    company_addr: String,
-    company_oib: String,
-    office: String,
-    display_number: String,
-    issued: String,
-    operator: String,
-    payment: &'static str,
-    items: Vec<(String, String, String, String)>,
-    subtotal: String,
-    discount: String,
-    has_discount: bool,
-    vat_lines: Vec<(String, String, String)>, // rate, base, amount
-    vat_liable: bool,
-    total: String,
-    zki: String,
-    jir: String,
-    qr_svg: String,
+pub struct Receipt {
+    pub company: String,
+    pub company_addr: String,
+    pub company_oib: String,
+    pub office: String,
+    pub display_number: String,
+    pub issued: String,
+    pub operator: String,
+    pub payment: &'static str,
+    pub items: Vec<(String, String, String, String)>,
+    pub subtotal: String,
+    pub discount: String,
+    pub has_discount: bool,
+    pub vat_lines: Vec<(String, String, String)>, // rate, base, amount
+    pub vat_liable: bool,
+    pub total: String,
+    /// Napojnica — "" when none.
+    pub tip: String,
+    /// Cash tender: Uplaćeno/Povrat lines ("" when not recorded).
+    pub tendered: String,
+    pub change: String,
+    pub zki: String,
+    pub jir: String,
+    pub qr_svg: String,
+    /// Raw fiscal verification URL — the ESC/POS renderer prints this as a
+    /// native QR instead of the SVG.
+    pub qr_data: String,
 }
 
-/// Render the printable receipt for an invoice (shared by POS checkout and archive).
-pub async fn render_receipt(state: &AppState, invoice_id: i64) -> AppResult<String> {
-    let row: Option<(String, String, String, String, String, DateTime<Utc>, PaymentMethod, Decimal, Decimal, Option<String>, Option<String>, String, bool)> =
+/// Load receipt data for an invoice (shared by the HTML and ESC/POS renderers).
+pub async fn load_receipt(state: &AppState, invoice_id: i64) -> AppResult<Receipt> {
+    let row: Option<(String, String, String, String, String, DateTime<Utc>, PaymentMethod, Decimal, Decimal, Option<String>, Option<String>, String, bool, Decimal, Option<Decimal>)> =
         sqlx::query_as(
             "SELECT co.name, co.address || ', ' || co.city, co.oib, o.name, i.display_number,
                     i.issued_at, i.payment_method, i.total, i.discount_total, i.zki, i.jir,
-                    u.display_name, co.vat_liable
+                    u.display_name, co.vat_liable, i.tip_amount, i.tendered
              FROM invoices i
              JOIN companies co ON co.id = i.company_id
              JOIN offices o ON o.id = i.office_id
@@ -215,7 +228,7 @@ pub async fn render_receipt(state: &AppState, invoice_id: i64) -> AppResult<Stri
         .bind(invoice_id)
         .fetch_optional(&state.pool)
         .await?;
-    let Some((cname, caddr, coib, oname, num, at, pay, total, disc, zki, jir, oper, vat_liable)) = row
+    let Some((cname, caddr, coib, oname, num, at, pay, total, disc, zki, jir, oper, vat_liable, tip, tendered)) = row
     else {
         return Err(AppError::NotFound);
     };
@@ -246,22 +259,23 @@ pub async fn render_receipt(state: &AppState, invoice_id: i64) -> AppResult<Stri
         })
         .collect();
 
-    let qr_svg = match &zki {
+    let (qr_svg, qr_data) = match &zki {
         Some(z) => {
             let url = crate::fiscal::qr_url(jir.as_deref(), z, at, total);
-            QrCode::new(url.as_bytes())
+            let svg = QrCode::new(url.as_bytes())
                 .map(|code| {
                     code.render::<svg::Color>()
                         .min_dimensions(128, 128)
                         .quiet_zone(false)
                         .build()
                 })
-                .unwrap_or_default()
+                .unwrap_or_default();
+            (svg, url)
         }
-        None => String::new(),
+        None => (String::new(), String::new()),
     };
 
-    let tpl = Receipt {
+    Ok(Receipt {
         company: cname,
         company_addr: caddr,
         company_oib: coib.trim().to_string(),
@@ -280,10 +294,22 @@ pub async fn render_receipt(state: &AppState, invoice_id: i64) -> AppResult<Stri
         vat_lines,
         vat_liable,
         total: eur(total),
+        tip: if tip.is_zero() { String::new() } else { eur(tip) },
+        tendered: tendered.map(eur).unwrap_or_default(),
+        change: tendered
+            .filter(|t| *t >= total)
+            .map(|t| eur(t - total))
+            .unwrap_or_default(),
         zki: zki.unwrap_or_default(),
         jir: jir.unwrap_or_default(),
         qr_svg,
-    };
+        qr_data,
+    })
+}
+
+/// Render the printable receipt for an invoice (shared by POS checkout and archive).
+pub async fn render_receipt(state: &AppState, invoice_id: i64) -> AppResult<String> {
+    let tpl = load_receipt(state, invoice_id).await?;
     tpl.render().map_err(|e| AppError::Bad(e.to_string()))
 }
 
@@ -319,8 +345,9 @@ pub async fn storno(
     Path(id): Path<i64>,
 ) -> AppResult<Html<String>> {
     s.require(s.role.can_view_reports() || s.role.can_sell())?;
-    let orig: Option<(i64, i64, Decimal, Decimal, PaymentMethod, Option<i64>)> = sqlx::query_as(
-        "SELECT i.company_id, i.office_id, i.total, i.discount_total, i.payment_method, i.reversal_of
+    let orig: Option<(i64, i64, Decimal, Decimal, PaymentMethod, Option<i64>, Option<i64>, bool, Option<String>)> = sqlx::query_as(
+        "SELECT i.company_id, i.office_id, i.total, i.discount_total, i.payment_method, i.reversal_of,
+                i.customer_id, i.is_b2b, i.buyer_ref
          FROM invoices i JOIN companies cx ON cx.id = i.company_id
          WHERE i.id = $1 AND cx.brand_id = $2",
     )
@@ -328,7 +355,7 @@ pub async fn storno(
     .bind(s.brand_id)
     .fetch_optional(&state.pool)
     .await?;
-    let Some((company_id, office_id, total, disc, payment, rev)) = orig else {
+    let Some((company_id, office_id, total, disc, payment, rev, customer_id, is_b2b, buyer_ref)) = orig else {
         return Err(AppError::NotFound);
     };
     if rev.is_some() {
@@ -366,8 +393,9 @@ pub async fn storno(
 
     let (new_id,): (i64,) = sqlx::query_as(
         "INSERT INTO invoices (company_id, office_id, register_id, user_id, number, year,
-                               display_number, payment_method, total, discount_total, reversal_of)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id",
+                               display_number, payment_method, total, discount_total, reversal_of,
+                               customer_id, is_b2b, buyer_ref)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id",
     )
     .bind(company_id)
     .bind(office_id)
@@ -380,6 +408,9 @@ pub async fn storno(
     .bind(-total)
     .bind(-disc)
     .bind(id)
+    .bind(customer_id)
+    .bind(is_b2b)
+    .bind(&buyer_ref)
     .fetch_one(&mut *tx)
     .await?;
 
@@ -393,21 +424,38 @@ pub async fn storno(
     .execute(&mut *tx)
     .await?;
 
-    // Returned goods go back to stock.
+    // Returned goods go back to stock (services too — their usage-tracking
+    // stock must climb back so most-used ordering stays honest).
     sqlx::query(
         "UPDATE office_products op SET stock = op.stock + ii.quantity
          FROM invoice_items ii
-         JOIN products p ON p.id = ii.product_id
-         WHERE ii.invoice_id = $1 AND NOT p.is_service
+         WHERE ii.invoice_id = $1 AND ii.product_id IS NOT NULL
            AND op.office_id = $2 AND op.product_id = ii.product_id",
     )
     .bind(id)
     .bind(office_id)
     .execute(&mut *tx)
     .await?;
+    sqlx::query(
+        "INSERT INTO stock_movements (office_id, product_id, user_id, kind, qty, stock_after, invoice_id)
+         SELECT $2, ii.product_id, $3, 'storno', ii.quantity, op.stock, $4
+         FROM invoice_items ii
+         JOIN office_products op ON op.office_id = $2 AND op.product_id = ii.product_id
+         WHERE ii.invoice_id = $1",
+    )
+    .bind(id)
+    .bind(office_id)
+    .bind(s.sub)
+    .bind(new_id)
+    .execute(&mut *tx)
+    .await?;
 
-    // ZKI for the reversal.
-    if let Some(ctx) = crate::fiscal::FiscalContext::load(&state.pool, company_id).await? {
+    // ZKI for the reversal. B2B invoices live in the eRačun world: their
+    // storno goes out as a CreditNote through ePoslovanje, never to CIS.
+    if let Some(ctx) = (!is_b2b)
+        .then_some(crate::fiscal::FiscalContext::load(&state.pool, company_id).await?)
+        .flatten()
+    {
         let issued_at: (DateTime<Utc>,) =
             sqlx::query_as("SELECT issued_at FROM invoices WHERE id = $1")
                 .bind(new_id)
@@ -423,6 +471,7 @@ pub async fn storno(
             payment,
             operator_oib: s.oib.clone().unwrap_or_else(|| ctx.company_oib.clone()),
             late_delivery: false,
+            tip: None,
         };
         let zki = crate::fiscal::compute_zki(&ctx, &inv)?;
         sqlx::query("UPDATE invoices SET zki = $2 WHERE id = $1")
@@ -433,7 +482,11 @@ pub async fn storno(
     }
     tx.commit().await?;
 
-    if let Err(e) = crate::fiscal::fiscalize_stored_invoice(&state.pool, &state.http, new_id, false).await {
+    if is_b2b {
+        if let Err(e) = send_einvoice_core(&state, new_id).await {
+            tracing::warn!(invoice = new_id, error = %e, "storno eRačun failed — resend from invoice detail");
+        }
+    } else if let Err(e) = crate::fiscal::fiscalize_stored_invoice(&state.pool, &state.http, new_id, false).await {
         tracing::warn!(invoice = new_id, error = %e, "storno fiscalization deferred");
     }
 
@@ -463,6 +516,164 @@ pub async fn refiscalize(
     }
 }
 
+// ---------- A4 PDF ----------
+
+/// A4 PDF of an invoice (B2B veleprodaja and archive copies).
+pub async fn pdf(
+    State(state): State<AppState>,
+    s: Session,
+    Path(id): Path<i64>,
+) -> AppResult<axum::response::Response> {
+    #[derive(sqlx::FromRow)]
+    struct Head {
+        co_name: String,
+        co_addr: String,
+        co_oib: String,
+        co_iban: Option<String>,
+        num: String,
+        at: DateTime<Utc>,
+        pay: PaymentMethod,
+        total: Decimal,
+        disc: Decimal,
+        zki: Option<String>,
+        jir: Option<String>,
+        oper: String,
+        vat_liable: bool,
+        is_b2b: bool,
+        cust: Option<String>,
+        cust_oib: Option<String>,
+        cust_addr: Option<String>,
+        buyer_ref: Option<String>,
+    }
+    let head: Option<Head> = sqlx::query_as(
+        "SELECT co.name AS co_name, co.address || ', ' || co.city AS co_addr, co.oib AS co_oib,
+                co.iban AS co_iban, i.display_number AS num,
+                i.issued_at AS at, i.payment_method AS pay, i.total, i.discount_total AS disc,
+                i.zki, i.jir, u.display_name AS oper, co.vat_liable, i.is_b2b,
+                c.name AS cust, c.oib AS cust_oib, c.address AS cust_addr, i.buyer_ref
+         FROM invoices i
+         JOIN companies co ON co.id = i.company_id
+         JOIN users u ON u.id = i.user_id
+         LEFT JOIN customers c ON c.id = i.customer_id
+         WHERE i.id = $1 AND co.brand_id = $2",
+    )
+    .bind(id)
+    .bind(s.brand_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some(Head { co_name, co_addr, co_oib, co_iban, num, at, pay, total, disc, zki, jir, oper, vat_liable, is_b2b, cust, cust_oib, cust_addr, buyer_ref }) = head
+    else {
+        return Err(AppError::NotFound);
+    };
+
+    let items: Vec<(String, String, Decimal, Decimal, Decimal, Decimal)> = sqlx::query_as(
+        "SELECT ii.name, COALESCE(p.unit, 'kom'), ii.quantity, ii.unit_price, ii.vat_rate, ii.line_total
+         FROM invoice_items ii LEFT JOIN products p ON p.id = ii.product_id
+         WHERE ii.invoice_id = $1 ORDER BY ii.id",
+    )
+    .bind(id)
+    .fetch_all(&state.pool)
+    .await?;
+
+    let mut meta = vec![
+        ("Datum".to_string(), at.with_timezone(&Zagreb).format("%d.%m.%Y %H:%M:%S").to_string()),
+        ("Operater".to_string(), oper),
+        ("Način plaćanja".to_string(), pay.label().to_string()),
+    ];
+    if let Some(c) = &cust {
+        meta.push(("Kupac".to_string(), c.clone()));
+    }
+    if let Some(o) = cust_oib.as_deref().map(str::trim).filter(|o| !o.is_empty()) {
+        meta.push(("OIB kupca".to_string(), o.to_string()));
+    }
+    if let Some(a) = cust_addr.as_deref().filter(|a| !a.trim().is_empty()) {
+        meta.push(("Adresa kupca".to_string(), a.trim().to_string()));
+    }
+    if let Some(r) = buyer_ref.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
+        meta.push(("Narudžba kupca".to_string(), r.to_string()));
+    }
+    if pay == PaymentMethod::Transfer {
+        if let Some(iban) = co_iban.as_deref().filter(|i| !i.trim().is_empty()) {
+            meta.push(("IBAN za uplatu".to_string(), iban.trim().to_string()));
+        }
+    }
+
+    let rows = items
+        .iter()
+        .enumerate()
+        .map(|(i, (name, unit, qty, price, vat, line))| {
+            vec![
+                format!("{}.", i + 1),
+                name.clone(),
+                unit.clone(),
+                qty.normalize().to_string(),
+                format!("{} €", eur(*price)),
+                format!("{}%", vat.normalize()),
+                format!("{} €", eur(*line)),
+            ]
+        })
+        .collect();
+
+    // VAT recap over the charged total (same math as the fiscal message).
+    let items_sum: Decimal = items.iter().map(|i| i.5).sum();
+    let factor = if items_sum.is_zero() { Decimal::ONE } else { total / items_sum };
+    let mut by_rate: Vec<(Decimal, Decimal)> = vec![];
+    for (_, _, _, _, vat, line) in &items {
+        match by_rate.iter_mut().find(|(r, _)| r == vat) {
+            Some((_, g)) => *g += *line,
+            None => by_rate.push((*vat, *line)),
+        }
+    }
+    let mut totals = vec![];
+    if disc > Decimal::ZERO {
+        totals.push(("Popust".to_string(), format!("−{} €", eur(disc))));
+    }
+    if vat_liable {
+        for (rate, gross) in by_rate {
+            let charged = round2(gross * factor);
+            let (base, vat) = vat_split(charged, rate);
+            totals.push((format!("Osnovica {}%", rate.normalize()), format!("{} €", eur(base))));
+            totals.push((format!("PDV {}%", rate.normalize()), format!("{} €", eur(vat))));
+        }
+    }
+    totals.push(("UKUPNO".to_string(), format!("{} €", eur(total))));
+
+    let mut note = String::new();
+    if !vat_liable {
+        note.push_str("Porezni obveznik nije u sustavu PDV-a (čl. 90. st. 2. Zakona o PDV-u). ");
+    }
+    if is_b2b {
+        note.push_str("Račun se fiskalizira kao eRačun (Fiskalizacija 2.0). ");
+    }
+    if let Some(z) = zki.as_deref() {
+        note.push_str(&format!("ZKI: {z}  "));
+    }
+    if let Some(j) = jir.as_deref() {
+        note.push_str(&format!("JIR: {j}"));
+    }
+
+    use crate::pdf::{Col, PdfDoc};
+    let bytes = crate::pdf::render(&PdfDoc {
+        title: format!("Račun {num}"),
+        issuer: vec![co_name, co_addr, format!("OIB: {}", co_oib.trim())],
+        meta,
+        columns: vec![
+            Col { header: "R.br.", weight: 2, right: false },
+            Col { header: "Naziv", weight: 11, right: false },
+            Col { header: "JM", weight: 2, right: false },
+            Col { header: "Kol.", weight: 2, right: true },
+            Col { header: "Cijena", weight: 3, right: true },
+            Col { header: "PDV", weight: 2, right: true },
+            Col { header: "Iznos", weight: 3, right: true },
+        ],
+        rows,
+        totals,
+        note,
+        signatures: vec![],
+    })?;
+    Ok(crate::pdf::response(&format!("racun-{}.pdf", num.replace('/', "-")), bytes))
+}
+
 // ---------- eRačun (Fiskalizacija 2.0, ePoslovanje.hr) ----------
 
 #[derive(Template)]
@@ -476,13 +687,15 @@ struct EinvoicePanel {
     can_send: bool,
     mode: &'static str, // "b2b" | "b2c" | "none"
     customer: String,
+    is_b2b: bool,
+    paid_on: String, // "" = unpaid
 }
 
 async fn einvoice_panel_data(state: &AppState, s: &Session, id: i64) -> AppResult<EinvoicePanel> {
-    let row: Option<(Option<i64>, Option<String>, Option<DateTime<Utc>>, Option<String>, Option<String>, Option<String>, Option<String>)> =
+    let row: Option<(Option<i64>, Option<String>, Option<DateTime<Utc>>, Option<String>, Option<String>, Option<String>, Option<String>, bool, Option<chrono::NaiveDate>)> =
         sqlx::query_as(
             "SELECT i.einvoice_id, i.einvoice_status, i.einvoice_sent_at, i.einvoice_error,
-                    c.name, c.oib, c.email
+                    c.name, c.oib, c.email, i.is_b2b, i.paid_at
              FROM invoices i
              JOIN companies cx ON cx.id = i.company_id
              LEFT JOIN customers c ON c.id = i.customer_id
@@ -492,7 +705,7 @@ async fn einvoice_panel_data(state: &AppState, s: &Session, id: i64) -> AppResul
         .bind(s.brand_id)
         .fetch_optional(&state.pool)
         .await?;
-    let Some((eid, status, sent_at, error, cust_name, cust_oib, cust_email)) = row else {
+    let Some((eid, status, sent_at, error, cust_name, cust_oib, cust_email, is_b2b, paid_at)) = row else {
         return Err(AppError::NotFound);
     };
     let has_oib = cust_oib
@@ -520,6 +733,8 @@ async fn einvoice_panel_data(state: &AppState, s: &Session, id: i64) -> AppResul
         can_send: eid.is_none() && mode != "none",
         mode,
         customer: cust_name.unwrap_or_default(),
+        is_b2b,
+        paid_on: paid_at.map(|d| d.format("%d.%m.%Y").to_string()).unwrap_or_default(),
     })
 }
 
@@ -531,25 +746,19 @@ pub async fn einvoice_panel(
     super::html(einvoice_panel_data(&state, &s, id).await?)
 }
 
-pub async fn einvoice_send(
-    State(state): State<AppState>,
-    s: Session,
-    Path(id): Path<i64>,
-) -> AppResult<Html<String>> {
-    s.require(s.role.can_sell() || s.role.can_view_reports())?;
-
-    let head: Option<(String, DateTime<Utc>, Decimal, PaymentMethod, Option<i64>, i64, Option<i64>)> =
+/// Build and send the eRačun for a stored invoice. Reusable by the manual
+/// button and the automatic B2B path (inter-company deliveries, D-001).
+pub async fn send_einvoice_core(state: &AppState, id: i64) -> AppResult<()> {
+    let head: Option<(String, DateTime<Utc>, Decimal, PaymentMethod, Option<i64>, i64, Option<i64>, Option<String>)> =
         sqlx::query_as(
             "SELECT i.display_number, i.issued_at, i.total, i.payment_method, i.reversal_of,
-                    i.company_id, i.einvoice_id
-             FROM invoices i JOIN companies co ON co.id = i.company_id
-             WHERE i.id = $1 AND co.brand_id = $2",
+                    i.company_id, i.einvoice_id, i.buyer_ref
+             FROM invoices i WHERE i.id = $1",
         )
         .bind(id)
-        .bind(s.brand_id)
         .fetch_optional(&state.pool)
         .await?;
-    let Some((number, issued_at, total, payment, reversal_of, company_id, already)) = head else {
+    let Some((number, issued_at, total, payment, reversal_of, company_id, already, buyer_ref)) = head else {
         return Err(AppError::NotFound);
     };
     let (co_name, co_oib, co_addr, co_city, co_iban, vat_liable): (String, String, String, String, Option<String>, bool) =
@@ -586,9 +795,13 @@ pub async fn einvoice_send(
 
     // Line amounts: gross scaled by the invoice-level discount so document
     // totals match the charged amount; storno sends positive amounts as a
-    // CreditNote referencing the original.
-    let items: Vec<(String, Decimal, Decimal, Decimal)> = sqlx::query_as(
-        "SELECT name, quantity, line_total, vat_rate FROM invoice_items WHERE invoice_id = $1 ORDER BY id",
+    // CreditNote referencing the original. KPD/unit ride along from the
+    // product master (blank for ad-hoc lines).
+    let items: Vec<(String, Decimal, Decimal, Decimal, String, String)> = sqlx::query_as(
+        "SELECT ii.name, ii.quantity, ii.line_total, ii.vat_rate,
+                COALESCE(p.kpd, ''), COALESCE(p.unit, 'kom')
+         FROM invoice_items ii LEFT JOIN products p ON p.id = ii.product_id
+         WHERE ii.invoice_id = $1 ORDER BY ii.id",
     )
     .bind(id)
     .fetch_all(&state.pool)
@@ -598,11 +811,13 @@ pub async fn einvoice_send(
     let is_credit_note = reversal_of.is_some();
     let lines = items
         .into_iter()
-        .map(|(name, qty, line_total, vat)| crate::einvoice::DocLine {
+        .map(|(name, qty, line_total, vat, kpd, unit)| crate::einvoice::DocLine {
             name,
             quantity: qty.abs(),
             gross_total: crate::domain::round2((line_total * factor).abs()),
             vat_rate: vat,
+            kpd,
+            unit,
         })
         .collect();
 
@@ -623,6 +838,7 @@ pub async fn einvoice_send(
         number: number.clone(),
         issued_at,
         reference,
+        buyer_ref,
         supplier: crate::einvoice::DocParty {
             name: co_name,
             oib: Some(co_oib.trim().to_string()),
@@ -658,6 +874,7 @@ pub async fn einvoice_send(
             .execute(&state.pool)
             .await?;
             tracing::info!(invoice = id, edoc = resp.id, "eRačun sent: {}", resp.message);
+            Ok(())
         }
         Err(e) => {
             sqlx::query("UPDATE invoices SET einvoice_error = $2 WHERE id = $1")
@@ -665,7 +882,67 @@ pub async fn einvoice_send(
                 .bind(e.to_string())
                 .execute(&state.pool)
                 .await?;
+            Err(e)
         }
+    }
+}
+
+pub async fn einvoice_send(
+    State(state): State<AppState>,
+    s: Session,
+    Path(id): Path<i64>,
+) -> AppResult<Html<String>> {
+    s.require(s.role.can_sell() || s.role.can_view_reports())?;
+    let ok: Option<(i64,)> = sqlx::query_as(
+        "SELECT i.id FROM invoices i JOIN companies cx ON cx.id = i.company_id
+         WHERE i.id = $1 AND cx.brand_id = $2",
+    )
+    .bind(id)
+    .bind(s.brand_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    if ok.is_none() {
+        return Err(AppError::NotFound);
+    }
+    // Errors are stored on the invoice and shown in the panel — don't 422 here.
+    if let Err(e) = send_einvoice_core(&state, id).await {
+        tracing::warn!(invoice = id, error = %e, "eRačun send failed");
+    }
+    super::html(einvoice_panel_data(&state, &s, id).await?)
+}
+
+#[derive(Deserialize)]
+pub struct PaidForm {
+    /// Empty = today; a date input value otherwise. "clear" resets.
+    #[serde(default)]
+    pub paid_on: String,
+}
+
+/// Record the collection date (naplata) — the source for eIzvještavanje's
+/// monthly payment report and the accountant CSV.
+pub async fn mark_paid(
+    State(state): State<AppState>,
+    s: Session,
+    Path(id): Path<i64>,
+    axum::Form(f): axum::Form<PaidForm>,
+) -> AppResult<Html<String>> {
+    s.require(s.role.can_sell() || s.role.can_view_reports())?;
+    let paid_on = match f.paid_on.trim() {
+        "clear" => None,
+        "" => Some(chrono::Utc::now().with_timezone(&Zagreb).date_naive()),
+        v => Some(v.parse().map_err(|_| AppError::Bad("Neispravan datum.".into()))?),
+    };
+    let updated = sqlx::query(
+        "UPDATE invoices i SET paid_at = $3 FROM companies cx
+         WHERE i.id = $1 AND cx.id = i.company_id AND cx.brand_id = $2",
+    )
+    .bind(id)
+    .bind(s.brand_id)
+    .bind(paid_on)
+    .execute(&state.pool)
+    .await?;
+    if updated.rows_affected() == 0 {
+        return Err(AppError::NotFound);
     }
     super::html(einvoice_panel_data(&state, &s, id).await?)
 }

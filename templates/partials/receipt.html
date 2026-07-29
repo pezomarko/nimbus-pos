@@ -17,6 +17,15 @@
   </table>
   {% endif %}
   <table><tr><td style="font-size:1.1rem"><strong>UKUPNO</strong></td><td class="r" style="font-size:1.1rem"><strong>{{ total }} €</strong></td></tr></table>
+  {% if !tip.is_empty() || !tendered.is_empty() %}
+  <table>
+    {% if !tip.is_empty() %}<tr><td>Napojnica (nije u računu)</td><td class="r">{{ tip }} €</td></tr>{% endif %}
+    {% if !tendered.is_empty() %}
+    <tr><td>Uplaćeno</td><td class="r">{{ tendered }} €</td></tr>
+    <tr><td>Povrat</td><td class="r">{{ change }} €</td></tr>
+    {% endif %}
+  </table>
+  {% endif %}
   {% if vat_liable %}
   <table>
     {% for v in vat_lines %}

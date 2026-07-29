@@ -33,6 +33,16 @@ impl Role {
             Role::Accountant => "Računovođa",
         }
     }
+    /// Wire value as used in forms and the DB enum.
+    pub fn value(&self) -> &'static str {
+        match self {
+            Role::Admin => "admin",
+            Role::Owner => "owner",
+            Role::Manager => "manager",
+            Role::Cashier => "cashier",
+            Role::Accountant => "accountant",
+        }
+    }
     pub fn can_manage_catalog(&self) -> bool {
         matches!(self, Role::Admin | Role::Owner | Role::Manager)
     }

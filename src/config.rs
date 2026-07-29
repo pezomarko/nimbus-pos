@@ -16,6 +16,9 @@ pub struct Config {
     pub eposlovanje_env: String,
     /// softwareId sent with every eDocument.
     pub eposlovanje_software_id: String,
+    /// Optional path secret for CloudPRNT polling: printers must call
+    /// /cloudprnt/{secret} instead of the open /cloudprnt endpoint.
+    pub cloudprnt_secret: Option<String>,
 }
 
 impl Config {
@@ -40,6 +43,7 @@ impl Config {
             eposlovanje_env: env::var("EPOSLOVANJE_ENV").unwrap_or_else(|_| "test".into()),
             eposlovanje_software_id: env::var("EPOSLOVANJE_SOFTWARE_ID")
                 .unwrap_or_else(|_| "NIMBUS-POS-1".into()),
+            cloudprnt_secret: env::var("CLOUDPRNT_SECRET").ok().filter(|v| !v.trim().is_empty()),
         }
     }
 }

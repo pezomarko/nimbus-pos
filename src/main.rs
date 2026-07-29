@@ -3,8 +3,10 @@ mod config;
 mod domain;
 mod einvoice;
 mod error;
+mod escpos;
 mod fiscal;
 mod handlers;
+mod pdf;
 
 use axum::routing::{get, post};
 use axum::Router;
@@ -39,13 +41,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
     sqlx::migrate!("./migrations").run(&pool).await?;
     handlers::admin::ensure_bootstrap_admin(&pool).await?;
+    handlers::admin::backfill_cert_expiry(&pool).await;
 
     let http = build_http_client(&config)?;
+    let config = std::sync::Arc::new(config);
 
     // Fiscalization retry sweeper (NakDost) runs for the life of the process.
     tokio::spawn(fiscal::retry_sweeper(pool.clone(), http.clone(), config.fiscal_retry_secs));
+    // eRačun delivery-status refresher (Fiskalizacija 2.0).
+    tokio::spawn(einvoice::status_sweeper(pool.clone(), http.clone(), config.clone()));
 
-    let state = AppState { pool, config: std::sync::Arc::new(config), http };
+    let state = AppState { pool, config, http };
 
     let app = Router::new()
         .route("/login", get(handlers::auth::login_page).post(handlers::auth::login))
@@ -59,28 +65,64 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/pos/customer", post(handlers::pos::customer_search))
         .route("/pos/operators", get(handlers::pos::operators))
         .route("/pos/switch", post(handlers::pos::switch_operator))
+        // Working context (available from any page)
+        .route("/context/offices", get(handlers::auth::offices_dialog))
+        .route("/context/office", post(handlers::auth::switch_office))
         .route("/pos/checkout", post(handlers::pos::checkout))
         // Invoices & reports
         .route("/invoices", get(handlers::invoices::list))
         .route("/invoices/{id}", get(handlers::invoices::detail))
         .route("/invoices/{id}/receipt", get(handlers::invoices::receipt))
+        .route("/invoices/{id}/escpos", get(handlers::print::invoice_escpos))
+        .route("/invoices/{id}/print", post(handlers::print::invoice_print))
         .route("/invoices/{id}/storno", post(handlers::invoices::storno))
         .route("/invoices/{id}/fiscalize", post(handlers::invoices::refiscalize))
+        .route("/invoices/{id}/pdf", get(handlers::invoices::pdf))
+        .route("/invoices/{id}/paid", post(handlers::invoices::mark_paid))
         .route("/invoices/{id}/einvoice", get(handlers::invoices::einvoice_panel).post(handlers::invoices::einvoice_send))
         .route("/invoices/{id}/einvoice/refresh", post(handlers::invoices::einvoice_refresh))
+        // Ulazni eRačuni (obveza zaprimanja od 1.1.2026.)
+        .route("/eracuni", get(handlers::einbox::list))
+        .route("/eracuni/refresh", post(handlers::einbox::refresh))
         .route("/reports", get(handlers::reports::overview))
+        .route("/reports/ira.csv", get(handlers::reports::ira_csv))
+        .route("/reports/naplata.csv", get(handlers::reports::naplata_csv))
         // Cash register
         .route("/register", get(handlers::register::state))
         .route("/register/movement", post(handlers::register::add_movement))
+        .route("/register/escpos", get(handlers::print::register_escpos))
+        .route("/register/print", post(handlers::print::register_print))
         // Catalog
         .route("/products", get(handlers::products::list).post(handlers::products::create))
         .route("/products/{id}", post(handlers::products::update))
+        .route("/products/{id}/edit", get(handlers::products::edit_dialog))
+        .route("/products/{id}/delete", post(handlers::products::delete))
+        .route("/products/{id}/restore", post(handlers::products::restore))
+        .route("/products/{id}/icon", post(handlers::products::set_icon))
+        .route("/products/{id}/icons", get(handlers::products::icon_grid))
         .route("/products/{id}/stock", post(handlers::products::set_stock))
+        .route("/products/{id}/image", get(handlers::products::image).post(handlers::products::upload_image))
+        .route("/products/{id}/image/delete", post(handlers::products::delete_image))
         .route("/categories", post(handlers::products::create_category))
+        // Inventory
+        .route("/inventory", get(handlers::inventory::overview))
+        .route("/inventory/adjust", get(handlers::inventory::adjust_dialog).post(handlers::inventory::adjust))
+        .route("/inventory/count", get(handlers::docs::inventura_page).post(handlers::docs::inventura_commit))
+        .route("/inventory/knjiga", get(handlers::docs::knjiga))
+        // Robni dokumenti (primka / otpremnica / međuskladišnica / inventura)
+        .route("/docs", get(handlers::docs::list))
+        .route("/docs/{id}", get(handlers::docs::detail))
+        .route("/docs/{id}/print", get(handlers::docs::print_view))
+        .route("/docs/{id}/pdf", get(handlers::docs::pdf))
+        .route("/docs/{id}/escpos", get(handlers::docs::escpos))
+        .route("/docs/{id}/thermal", post(handlers::docs::thermal_print))
         // Pricelists
         .route("/pricelists", get(handlers::pricelists::list).post(handlers::pricelists::create))
         .route("/pricelists/assign", post(handlers::pricelists::assign))
         .route("/pricelists/{id}", get(handlers::pricelists::detail).post(handlers::pricelists::set_item))
+        .route("/pricelists/{id}/add", post(handlers::pricelists::add_item))
+        .route("/pricelists/{id}/remove", post(handlers::pricelists::remove_item))
+        .route("/pricelists/{id}/product-name", post(handlers::pricelists::rename_product))
         .route("/pricelists/{id}/rename", post(handlers::pricelists::rename))
         .route("/pricelists/{id}/adjust", post(handlers::pricelists::adjust))
         .route("/pricelists/{id}/fill", post(handlers::pricelists::fill_from_base))
@@ -95,6 +137,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/orders", get(handlers::orders::list).post(handlers::orders::create))
         .route("/orders/{id}", get(handlers::orders::detail))
         .route("/orders/{id}/status", post(handlers::orders::set_status))
+        .route("/orders/{id}/print", get(handlers::orders::print_view))
+        .route("/orders/{id}/pdf", get(handlers::orders::pdf))
+        .route("/suppliers", post(handlers::orders::save_supplier))
         // Administration
         .route("/admin", get(handlers::admin::overview))
         .route("/admin/brands/rename", post(handlers::admin::rename_brand))
@@ -102,11 +147,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/admin/companies", post(handlers::admin::save_company))
         .route("/admin/companies/{id}/cert", post(handlers::admin::upload_cert))
         .route("/admin/offices", post(handlers::admin::save_office))
+        .route("/admin/offices/{id}/pos-sort", post(handlers::admin::set_office_pos_sort))
         .route("/admin/registers", post(handlers::admin::save_register))
         .route("/admin/users", post(handlers::admin::save_user))
+        .route("/admin/users/{id}/toggle", post(handlers::admin::toggle_user))
+        // Star CloudPRNT — public: salon printers poll these from behind NAT
+        // (guarded by CLOUDPRNT_SECRET when set; no session cookie exists).
+        .route("/cloudprnt", post(handlers::cloudprnt::poll)
+            .get(handlers::cloudprnt::job)
+            .delete(handlers::cloudprnt::confirm))
+        .route("/cloudprnt/{secret}", post(handlers::cloudprnt::poll)
+            .get(handlers::cloudprnt::job)
+            .delete(handlers::cloudprnt::confirm))
         // PWA
         .route_service("/sw.js", ServeFile::new("static/sw.js"))
         .nest_service("/static", ServeDir::new("static").precompressed_gzip())
+        // Product photos and .p12 certs arrive as multipart; phone photos run 5–10 MB.
+        .layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024))
         .layer(CompressionLayer::new())
         .layer(TraceLayer::new_for_http())
         .with_state(state.clone());

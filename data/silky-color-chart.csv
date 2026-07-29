@@ -1,0 +1,112 @@
+code,aliases,product_name,name_hr,name_en,family,role,level,hex,swatch_file
+1,,Silky Color 1 100ml,Crna,Black,NATURALS,SHADE,1,#504B4E,1.jpg
+2,,Silky Color 2 100ml,Vrlo tamno smeđa,Very Dark Brown,NATURALS,SHADE,2,#534F53,2.jpg
+3,,Silky Color 3 100ml,Tamno smeđa,Dark Brown,NATURALS,SHADE,3,#6E5752,3.jpg
+4,,Silky Color 4 100ml,Smeđa,Brown,NATURALS,SHADE,4,#745A55,4.jpg
+5,,Silky Color 5 100ml,Svijetlo smeđa,Light Brown,NATURALS,SHADE,5,#916F63,5.jpg
+6,,Silky Color 6 100ml,Tamno plava,Dark Blonde,NATURALS,SHADE,6,#906655,6.jpg
+7,,Silky Color 7 100ml,Plava,Blonde,NATURALS,SHADE,7,#A87159,7.jpg
+8,,Silky Color 8 100ml,Svijetlo plava,Light Blonde,NATURALS,SHADE,8,#F3B589,8.jpg
+9,,Silky Color 9 100ml,Vrlo svijetlo plava,Very Light Blonde,NATURALS,SHADE,9,#FDDDBA,9.jpg
+10,,Silky Color 10 100ml,Platinasto plava,Platinum Blonde,NATURALS,SHADE,10,#FEE1BB,10.jpg
+5.0,,Silky Color 5.0 100ml,Svijetlo smeđa intenzivno prirodna,Light Brown Intense Natural,INTENSE_NATURALS,SHADE,5,#69514F,5.0.jpg
+6.0,,Silky Color 6.0 100ml,Tamno plava intenzivno prirodna,Dark Blonde Intense Natural,INTENSE_NATURALS,SHADE,6,#85685F,6.0.jpg
+7.0,,Silky Color 7.0 100ml,Plava intenzivno prirodna,Blonde Intense Natural,INTENSE_NATURALS,SHADE,7,#8D604D,7.0.jpg
+8.0,,Silky Color 8.0 100ml,Svijetlo plava intenzivno prirodna,Light Blonde Intense Natural,INTENSE_NATURALS,SHADE,8,#C07753,8.0.jpg
+9.0,,Silky Color 9.0 100ml,Vrlo svijetlo plava intenzivno prirodna,Very Light Blonde Intense Natural,INTENSE_NATURALS,SHADE,9,#F7C195,9.0.jpg
+10.0,,Silky Color 10.0 100ml,Platinasto plava intenzivno prirodna,Platinum Blonde Intense Natural,INTENSE_NATURALS,SHADE,10,#FBD2AF,10.0.jpg
+5.1,,Silky Color 5.1 100ml,Svijetlo smeđa pepeljasta,Light Brown Ash,ASH,SHADE,5,#67534F,5.1.jpg
+6.1,,Silky Color 6.1 100ml,Tamno plava pepeljasta,Dark Blonde Ash,ASH,SHADE,6,#AC8B83,6.1.jpg
+7.1,,Silky Color 7.1 100ml,Plava pepeljasta,Blonde Ash,ASH,SHADE,7,#BD917C,7.1.jpg
+8.1,,Silky Color 8.1 100ml,Svijetlo plava pepeljasta,Light Blonde Ash,ASH,SHADE,8,#E2B496,8.1.jpg
+9.1,,Silky Color 9.1 100ml,Vrlo svijetlo plava pepeljasta,Very Light Blonde Ash,ASH,SHADE,9,#ECCCBA,9.1.jpg
+10.1,,Silky Color 10.1 100ml,Platinasto plava pepeljasta,Platinum Blonde Ash,ASH,SHADE,10,#FCEAE1,10.1.jpg
+5.11,,Silky Color 5.11 100ml,Svijetlo smeđa intenzivno pepeljasta,Light Brown Intense Ash,INTENSE_ASH,SHADE,5,#5D5259,5.11.jpg
+6.11,,Silky Color 6.11 100ml,Tamno plava intenzivno pepeljasta,Dark Blonde Intense Ash,INTENSE_ASH,SHADE,6,#807279,6.11.jpg
+7.11,,Silky Color 7.11 100ml,Plava intenzivno pepeljasta,Blonde Intense Ash,INTENSE_ASH,SHADE,7,#A5919C,7.11.jpg
+8.11,,Silky Color 8.11 100ml,Svijetlo plava intenzivno pepeljasta,Light Blonde Intense Ash,INTENSE_ASH,SHADE,8,#C5AEB5,8.11.jpg
+9.11,,Silky Color 9.11 100ml,Vrlo svijetlo plava intenzivno pepeljasta,Very Light Blonde Intense Ash,INTENSE_ASH,SHADE,9,#D1B6BB,9.11.jpg
+1.10,,Silky Color 1.10 100ml,Plavo crna,Blue Black,FASHION_BLACK,SHADE,1,#464755,1.10.jpg
+1.20,,Silky Color 1.20 100ml,Ljubičasto crna,Violet Black,FASHION_BLACK,SHADE,1,#554357,1.20.jpg
+1.99,,Silky Color 1.99 100ml,Duboka mat crna,Deep Matt Black,FASHION_BLACK,SHADE,1,#4A494C,1.99.jpg
+7.12,,Silky Color 7.12 100ml,Plava pepeljasto ljubičasta,Blonde Ash Violet,BLONDE_IRISE,SHADE,7,#806862,7.12.jpg
+8.12,,Silky Color 8.12 100ml,Svijetlo plava pepeljasto ljubičasta,Light Blonde Ash Violet,BLONDE_IRISE,SHADE,8,#A4745C,8.12.jpg
+9.12,,Silky Color 9.12 100ml,Vrlo svijetlo plava pepeljasto ljubičasta,Very Light Blonde Ash Violet,BLONDE_IRISE,SHADE,9,#D99F83,9.12.jpg
+10.12,,Silky Color 10.12 100ml,Platinasto plava pepeljasto ljubičasta,Platinum Blonde Ash Violet,BLONDE_IRISE,SHADE,10,#E1A37D,10.12.jpg
+7.13,,Silky Color 7.13 100ml,Plava pepeljasto zlatna,Blonde Ash Golden,ASH_BEIGE,SHADE,7,#BF855E,7.13.jpg
+8.13,,Silky Color 8.13 100ml,Svijetlo plava pepeljasto zlatna,Light Blonde Ash Golden,ASH_BEIGE,SHADE,8,#D0936C,8.13.jpg
+9.13,,Silky Color 9.13 100ml,Vrlo svijetlo plava pepeljasto zlatna,Very Light Blonde Ash Golden,ASH_BEIGE,SHADE,9,#DFA373,9.13.jpg
+5.3,,Silky Color 5.3 100ml,Svijetlo smeđa zlatna,Light Brown Golden,GOLDEN,SHADE,5,#5D3C32,5.3.jpg
+6.3,,Silky Color 6.3 100ml,Tamno plava zlatna,Dark Blonde Golden,GOLDEN,SHADE,6,#75442F,6.3.jpg
+7.3,,Silky Color 7.3 100ml,Plava zlatna,Blonde Golden,GOLDEN,SHADE,7,#9E5B3A,7.3.jpg
+8.3,,Silky Color 8.3 100ml,Svijetlo plava zlatna,Light Blonde Golden,GOLDEN,SHADE,8,#A8643E,8.3.jpg
+9.3,,Silky Color 9.3 100ml,Vrlo svijetlo plava zlatna,Very Light Blonde Golden,GOLDEN,SHADE,9,#E39A59,9.3.jpg
+7.31,,Silky Color 7.31 100ml,Plava zlatno pepeljasta,Blonde Golden Ash,GOLDEN_BEIGE,SHADE,7,#6C4738,7.31.jpg
+8.31,,Silky Color 8.31 100ml,Svijetlo plava zlatno pepeljasta,Light Blonde Golden Ash,GOLDEN_BEIGE,SHADE,8,#A4684C,8.31.jpg
+9.31,,Silky Color 9.31 100ml,Vrlo svijetlo plava zlatno pepeljasta,Very Light Blonde Golden Ash,GOLDEN_BEIGE,SHADE,9,#B27350,9.31.jpg
+10.31,,Silky Color 10.31 100ml,Platinasto plava zlatno pepeljasta,Platinum Blonde Golden Ash,GOLDEN_BEIGE,SHADE,10,#F8B876,10.31.jpg
+5.34,,Silky Color 5.34 100ml,Svijetlo smeđa zlatno bakrena,Light Brown Golden Copper,COPPER_GOLD,SHADE,5,#704135,5.34.jpg
+6.34,,Silky Color 6.34 100ml,Tamno plava zlatno bakrena,Dark Blonde Golden Copper,COPPER_GOLD,SHADE,6,#9D543C,6.34.jpg
+7.34,,Silky Color 7.34 100ml,Plava zlatno bakrena,Blonde Golden Copper,COPPER_GOLD,SHADE,7,#9A4F2D,7.34.jpg
+8.34,,Silky Color 8.34 100ml,Svijetlo plava zlatno bakrena,Light Blonde Golden Copper,COPPER_GOLD,SHADE,8,#F48831,8.34.jpg
+5.35,,Silky Color 5.35 100ml,Svijetlo smeđa zlatno mahagonij,Light Brown Golden Mahogany,COFFEE,SHADE,5,#6B4A41,5.35.jpg
+6.35,,Silky Color 6.35 100ml,Tamno plava zlatno mahagonij,Dark Blonde Golden Mahogany,COFFEE,SHADE,6,#825243,6.35.jpg
+7.35,,Silky Color 7.35 100ml,Plava zlatno mahagonij,Blonde Golden Mahogany,COFFEE,SHADE,7,#955745,7.35.jpg
+5.4,,Silky Color 5.4 100ml,Svijetlo smeđa bakrena,Light Brown Copper,COPPER,SHADE,5,#5C413F,5.4.jpg
+6.4,,Silky Color 6.4 100ml,Tamno plava bakrena,Dark Blonde Copper,COPPER,SHADE,6,#834A42,6.4.jpg
+7.4,,Silky Color 7.4 100ml,Plava bakrena,Blonde Copper,COPPER,SHADE,7,#B05338,7.4.jpg
+8.4,,Silky Color 8.4 100ml,Svijetlo plava bakrena,Light Blonde Copper,COPPER,SHADE,8,#D25420,8.4.jpg
+77.44,,Silky Color 77.44 100ml,Plava intenzivno bakrena,Blonde Intense Copper,COPPER,SHADE,7,#B53C3A,77.44.jpg
+88.44,,Silky Color 88.44 100ml,Svijetlo plava intenzivno bakrena,Light Blonde Intense Copper,COPPER,SHADE,8,#FD590A,88.44.jpg
+4.5,,Silky Color 4.5 100ml,Smeđa mahagonij,Brown Mahogany,MAHOGANY,SHADE,4,#574242,4.5.jpg
+5.5,,Silky Color 5.5 100ml,Svijetlo smeđa mahagonij,Light Brown Mahogany,MAHOGANY,SHADE,5,#5C3936,5.5.jpg
+6.5,,Silky Color 6.5 100ml,Tamno plava mahagonij,Dark Blonde Mahogany,MAHOGANY,SHADE,6,#873B35,6.5.jpg
+5.53,,Silky Color 5.53 100ml,Svijetlo smeđa mahagonij zlatna,Light Brown Mahogany Golden,COCOA,SHADE,5,#774945,5.53.jpg
+6.53,,Silky Color 6.53 100ml,Tamno plava mahagonij zlatna,Dark Blonde Mahogany Golden,COCOA,SHADE,6,#6F463E,6.53.jpg
+7.53,,Silky Color 7.53 100ml,Plava mahagonij zlatna,Blonde Mahogany Golden,COCOA,SHADE,7,#684137,7.53.jpg
+5.6,,Silky Color 5.6 100ml,Svijetlo smeđa crvena,Light Brown Red,REDS,SHADE,5,#5D3836,5.6.jpg
+6.6,,Silky Color 6.6 100ml,Tamno plava crvena,Dark Blonde Red,REDS,SHADE,6,#6D3833,6.6.jpg
+7.6,,Silky Color 7.6 100ml,Plava crvena,Blonde Red,REDS,SHADE,7,#733836,7.6.jpg
+55.66,,Silky Color 55.66 100ml,Svijetlo smeđa intenzivno crvena,Light Brown Intense Red,INTENSE_REDS,SHADE,5,#883838,55.66.jpg
+66.66,,Silky Color 66.66 100ml,Tamno plava intenzivno crvena,Dark Blonde Intense Red,INTENSE_REDS,SHADE,6,#A64140,66.66.jpg
+77.66,,Silky Color 77.66 100ml,Plava intenzivno crvena,Blonde Intense Red,INTENSE_REDS,SHADE,7,#D02F33,77.66.jpg
+44.20,,Silky Color 44.20 100ml,Smeđa intenzivno ljubičasta,Brown Intense Violet,VIOLET,SHADE,4,#3E282F,44.20.jpg
+55.20,,Silky Color 55.20 100ml,Svijetlo smeđa intenzivno ljubičasta,Light Brown Intense Violet,VIOLET,SHADE,5,#56343C,55.20.jpg
+66.20,,Silky Color 66.20 100ml,Tamno plava intenzivno ljubičasta,Dark Blonde Intense Violet,VIOLET,SHADE,6,#6A3D4A,66.20.jpg
+6.22,,Silky Color 6.22 100ml,Tamno plava intenzivno ljubičasta,Dark Blonde Intense Violet,VIOLET,SHADE,6,#643441,6.22.jpg
+4.7,,Silky Color 4.7 100ml,Smeđa kestenjasta,Brown Chestnut,BROWNS,SHADE,4,#3E2927,4.7.jpg
+5.7,,Silky Color 5.7 100ml,Svijetlo smeđa kestenjasta,Light Brown Chestnut,BROWNS,SHADE,5,#4F362D,5.7.jpg
+6.7,,Silky Color 6.7 100ml,Tamno plava kestenjasta,Dark Blonde Chestnut,BROWNS,SHADE,6,#5D392D,6.7.jpg
+7.7,,Silky Color 7.7 100ml,Plava kestenjasta,Blonde Chestnut,BROWNS,SHADE,7,#744536,7.7.jpg
+6.71,,Silky Color 6.71 100ml,Tamno plava kestenjasto pepeljasta,Dark Blonde Chestnut Ash,COOL_BROWNS,SHADE,6,#744536,6.71.jpg
+7.71,,Silky Color 7.71 100ml,Plava kestenjasto pepeljasta,Blonde Chestnut Ash,COOL_BROWNS,SHADE,7,#9A776B,7.71.jpg
+8.71,,Silky Color 8.71 100ml,Svijetlo plava kestenjasto pepeljasta,Light Blonde Chestnut Ash,COOL_BROWNS,SHADE,8,#9B786B,8.71.jpg
+9.71,,Silky Color 9.71 100ml,Vrlo svijetlo plava kestenjasto pepeljasta,Very Light Blonde Chestnut Ash,COOL_BROWNS,SHADE,9,#CBA39B,9.71.jpg
+5.74,,Silky Color 5.74 100ml,Svijetlo smeđa kestenjasto bakrena,Light Brown Chestnut Copper,WARM_BROWNS,SHADE,5,#3D231F,5.74.jpg
+7.74,,Silky Color 7.74 100ml,Plava kestenjasto bakrena,Blonde Chestnut Copper,WARM_BROWNS,SHADE,7,#311C18,7.74.jpg
+4.78,,Silky Color 4.78 100ml,Smeđa kestenjasto modra,Brown Chestnut Blue,ANTI_BRASS,SHADE,4,#3F3635,4.78.jpg
+5.78,,Silky Color 5.78 100ml,Svijetlo smeđa kestenjasto modra,Light Brown Chestnut Blue,ANTI_BRASS,SHADE,5,#40322D,5.78.jpg
+6.78,,Silky Color 6.78 100ml,Tamno plava kestenjasto modra,Dark Blonde Chestnut Blue,ANTI_BRASS,SHADE,6,#503731,6.78.jpg
+10.37,,Silky Color 10.37 100ml,Platinasto plava zlatno kestenjasta,Platinum Blonde Golden Chestnut,FASHION_BLONDE,SHADE,10,#F9D6BF,10.37.jpg
+10.76,,Silky Color 10.76 100ml,Platinasto plava kestenjasto crvena,Platinum Blonde Chestnut Red,FASHION_BLONDE,SHADE,10,#FDBA89,10.76.jpg
+10.62,,Silky Color 10.62 100ml,Platinasto plava crveno ljubičasta,Platinum Blonde Red Violet,FASHION_BLONDE,SHADE,10,#F3BDB0,10.62.jpg
+900,,Silky Color 900 100ml,Prirodna superposvjetljujuća,Natural Ultra-Lift,ULTRALIFT,ULTRALIFT,11,#FCBB86,900.jpg
+901,,Silky Color 901 100ml,Pepeljasta superposvjetljujuća,Ash Ultra-Lift,ULTRALIFT,ULTRALIFT,11,#F7CFBB,901.jpg
+902,,Silky Color 902 100ml,Biserna superposvjetljujuća,Pearl Ultra-Lift,ULTRALIFT,ULTRALIFT,11,#F4CFB5,902.jpg
+11.00,11.0,Silky Color 11.00 100ml,Ultrasvijetla plava,Ultra-Light Blonde,ULTRALIFT,ULTRALIFT,11,#F9CBA1,11.00.jpg
+11.8,,Silky Color 11.8 100ml,Ultrasvijetla plava modra,Ultra-Light Blonde Blue,ULTRALIFT,ULTRALIFT,11,#E9D4CD,11.8.jpg
+11.20,,Silky Color 11.20 100ml,Ultrasvijetla plava intenzivno ljubičasta,Ultra-Light Blonde Intense Violet,ULTRALIFT,ULTRALIFT,11,#E6BAA6,11.20.jpg
+12.00,12.0,Silky Color 12.00 100ml,Polarna plava,Polar Blonde,ULTRALIFT,ULTRALIFT,12,#FEF1E3,12.00.jpg
+12.11,,Silky Color 12.11 100ml,Polarna plava intenzivno pepeljasta,Polar Blonde Intense Ash,ULTRALIFT,ULTRALIFT,12,#D1C3D0,12.11.jpg
+12.13,,Silky Color 12.13 100ml,Polarna plava pepeljasto zlatna,Polar Blonde Ash Golden,ULTRALIFT,ULTRALIFT,12,#FEF4EA,12.13.jpg
+12.22,,Silky Color 12.22 100ml,Polarna plava intenzivno ljubičasta,Polar Blonde Intense Violet,ULTRALIFT,ULTRALIFT,12,#E7D3D2,12.22.jpg
+000,,Silky Color 000 100ml,Pojačivač posvjetljivanja,Lightening Booster,LIGHTENER,LIGHTENER,,#EBEBEB,000.jpg
+NO YELLOW,Anti-Yellow|No Yellow|Anti Yellow,Silky Color Anti-Yellow 100ml,Toner protiv žutih tonova,No Yellow Toner,TONER,TONER,10,#C9968B,no_yellow.jpg
+BEIGE,,Silky Color Beige 100ml,Bež toner,Beige Toner,TONER,TONER,10,#E7A48E,beige.jpg
+ICE,,Silky Color Ice 100ml,Ledeni toner,Ice Toner,TONER,TONER,10,#DBB5A3,ice.jpg
+0.11,011,Silky Color 0.11 100ml,Pepeljasti intenzifikator,Ash Booster,BOOSTER,BOOSTER,,#4F5064,0.11.jpg
+0.22,022,Silky Color 0.22 100ml,Ljubičasti intenzifikator,Violet Booster,BOOSTER,BOOSTER,,#68275C,0.22.jpg
+0.33,033,Silky Color 0.33 100ml,Zlatni intenzifikator,Golden Booster,BOOSTER,BOOSTER,,#FEBA05,0.33.jpg
+0.66,066,Silky Color 0.66 100ml,Crveni intenzifikator,Red Booster,BOOSTER,BOOSTER,,#FD0602,0.66.jpg
+0.88,088,Silky Color 0.88 100ml,Modri intenzifikator,Blue Booster,BOOSTER,BOOSTER,,#073CC0,0.88.jpg
+0.99,099,Silky Color 0.99 100ml,Zeleni intenzifikator,Green Booster,BOOSTER,BOOSTER,,#076839,0.99.jpg

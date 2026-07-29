@@ -6,11 +6,26 @@
   <div class="card">
     <h2>Nova narudžba</h2>
     <form method="post" action="/orders">
+      <label class="field"><span>Izvor robe</span>
+        <select name="source">
+          <option value="">— bez izvora (odredite kasnije) —</option>
+          {% if !sources.is_empty() %}
+          <optgroup label="Interno — skladišta i poslovnice">
+            {% for src in sources %}<option value="o:{{ src.0 }}">{% if src.2 %}🏬 {% endif %}{{ src.1 }}</option>{% endfor %}
+          </optgroup>
+          {% endif %}
+          <optgroup label="Vanjski dobavljači">
+            {% for sup in suppliers %}{% if sup.active %}<option value="s:{{ sup.id }}">{{ sup.name }}</option>{% endif %}{% endfor %}
+          </optgroup>
+        </select>
+      </label>
       <label class="field"><span>Napomena</span><input name="note" placeholder="npr. tjedna dopuna"></label>
       <label style="display:flex;gap:.4rem;align-items:center;margin-bottom:.8rem">
         <input style="width:auto" type="checkbox" name="auto_fill" value="true" checked>
         automatski dodaj sve ispod željene zalihe
       </label>
+      <p class="muted">Interna narudžba pri isporuci razdužuje izvor i stvara međuskladišnicu (ista tvrtka)
+      ili otpremnicu + automatski B2B eRačun (druga tvrtka). Vanjska pri zaprimanju stvara primku s nabavnim cijenama.</p>
       <button class="btn" type="submit">Kreiraj narudžbu</button>
     </form>
   </div>
@@ -29,26 +44,45 @@
     </div>
   </div>
 </div>
-<div class="card table-wrap">
-  <table class="data">
-    <thead><tr><th>#</th><th>Poslovnica</th><th>Status</th><th class="num">Stavki</th><th>Kreirano</th></tr></thead>
-    <tbody>
-      {% for o in rows %}
-      <tr>
-        <td><a href="/orders/{{ o.0 }}">#{{ o.0 }}</a></td>
-        <td>{{ o.1 }}</td>
-        <td>
-          {% if o.2 == "delivered" %}<span class="badge ok">{{ o.3 }}</span>
-          {% else if o.2 == "cancelled" %}<span class="badge err">{{ o.3 }}</span>
-          {% else if o.2 == "approved" %}<span class="badge info">{{ o.3 }}</span>
-          {% else %}<span class="badge warn">{{ o.3 }}</span>{% endif %}
-        </td>
-        <td class="num">{{ o.4 }}</td>
-        <td>{{ o.5 }}</td>
-      </tr>
-      {% endfor %}
-      {% if rows.is_empty() %}<tr><td colspan="5" class="muted">Nema narudžbi.</td></tr>{% endif %}
-    </tbody>
-  </table>
+
+<div class="card">
+  <form class="toolbar" method="get" action="/orders" style="margin-bottom:.6rem">
+    <h2 style="margin:0">Sve narudžbe</h2>
+    <div class="grow"></div>
+    <select name="st" style="max-width:220px" onchange="this.form.requestSubmit()">
+      <option value="">svi statusi</option>
+      <option value="draft" {% if st == "draft" %}selected{% endif %}>u pripremi</option>
+      <option value="ordered" {% if st == "ordered" %}selected{% endif %}>naručeno</option>
+      <option value="approved" {% if st == "approved" %}selected{% endif %}>odobreno</option>
+      <option value="delivered" {% if st == "delivered" %}selected{% endif %}>isporučeno</option>
+      <option value="cancelled" {% if st == "cancelled" %}selected{% endif %}>otkazano</option>
+    </select>
+  </form>
+  <div class="table-wrap">
+    <table class="data">
+      <thead><tr><th>#</th><th>Poslovnica</th><th>Izvor</th><th>Status</th><th class="num">Stavki</th><th>Kreirano</th><th></th></tr></thead>
+      <tbody>
+        {% for o in rows %}
+        <tr>
+          <td><a href="/orders/{{ o.0 }}"><strong>#{{ o.0 }}</strong></a></td>
+          <td>{{ o.1 }}</td>
+          <td>{{ o.6 }}</td>
+          <td>
+            {% if o.2 == "delivered" %}<span class="badge ok">{{ o.3 }}</span>
+            {% else if o.2 == "cancelled" %}<span class="badge err">{{ o.3 }}</span>
+            {% else if o.2 == "approved" %}<span class="badge info">{{ o.3 }}</span>
+            {% else %}<span class="badge warn">{{ o.3 }}</span>{% endif %}
+          </td>
+          <td class="num">{{ o.4 }}</td>
+          <td>{{ o.5 }}</td>
+          <td style="text-align:right"><a class="btn secondary sm" href="/orders/{{ o.0 }}">Otvori ›</a></td>
+        </tr>
+        {% endfor %}
+        {% if rows.is_empty() %}<tr><td colspan="7" class="muted">Nema narudžbi{% if !st.is_empty() %} u odabranom statusu{% endif %}.</td></tr>{% endif %}
+      </tbody>
+    </table>
+  </div>
 </div>
+
+{% include "partials/orders_suppliers.html" %}
 {% endblock %}

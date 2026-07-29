@@ -3,3 +3,4 @@
 *.p12
 *.pfx
 *.jks
+/target-deploy
