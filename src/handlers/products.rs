@@ -66,8 +66,6 @@ pub struct ProductRow {
     pub id: i64,
     pub name: String,
     pub barcode: String,
-    pub category: String,
-    pub category_id: Option<i64>,
     pub price: String,
     pub price_raw: String,
     pub vat: String,
@@ -83,6 +81,8 @@ pub struct ProductRow {
     pub unit: String,
     pub purpose: String, // retail | salon | both
     pub purchase_raw: String,
+    pub sku: String,
+    pub original_name: String,
 }
 
 #[derive(Template)]
@@ -91,7 +91,6 @@ struct ProductsPage {
     s: Session,
     active: &'static str,
     rows: Vec<ProductRow>,
-    categories: Vec<(i64, String)>,
     q: String,
     t: String,
     st: String,
@@ -114,8 +113,6 @@ struct DbRow {
     id: i64,
     name: String,
     barcode: Option<String>,
-    category: Option<String>,
-    category_id: Option<i64>,
     price: Decimal,
     vat_rate: Decimal,
     is_service: bool,
@@ -129,18 +126,19 @@ struct DbRow {
     unit: String,
     purpose: String,
     purchase_price: Option<Decimal>,
+    sku: String,
+    original_name: String,
 }
 
 /// Shared row projection: the list and the single-row htmx endpoints must
 /// render identical `<tr>`s.
 const ROW_SELECT: &str =
-    "SELECT p.id, p.name, p.barcode, c.name AS category, p.category_id, p.price, p.vat_rate,
+    "SELECT p.id, p.name, p.barcode, p.price, p.vat_rate,
             p.is_service, p.active, (p.deleted_at IS NOT NULL) AS deleted, p.icon,
             op.stock, op.desired_stock,
             extract(epoch FROM pi.updated_at)::bigint AS img_v,
-            p.kpd, p.unit, p.purpose, p.purchase_price
+            p.kpd, p.unit, p.purpose, p.purchase_price, p.sku, p.original_name
      FROM products p
-     LEFT JOIN categories c ON c.id = p.category_id
      LEFT JOIN office_products op ON op.product_id = p.id AND op.office_id = $2
      LEFT JOIN product_images pi ON pi.product_id = p.id
      WHERE p.brand_id = $1";
@@ -151,8 +149,6 @@ impl From<DbRow> for ProductRow {
             id: r.id,
             name: r.name,
             barcode: r.barcode.unwrap_or_default(),
-            category: r.category.unwrap_or_default(),
-            category_id: r.category_id,
             price: eur(r.price),
             price_raw: format!("{:.2}", r.price),
             vat: format!("{}", r.vat_rate.normalize()),
@@ -168,6 +164,8 @@ impl From<DbRow> for ProductRow {
             unit: r.unit,
             purpose: r.purpose,
             purchase_raw: r.purchase_price.map(|v| format!("{v:.2}")).unwrap_or_default(),
+            sku: r.sku,
+            original_name: r.original_name,
         }
     }
 }
@@ -187,13 +185,14 @@ pub async fn list(
         _ => "",
     };
     let rows: Vec<DbRow> = sqlx::query_as(&format!(
-        "{ROW_SELECT} AND ($3 = '' OR p.name ILIKE '%' || $3 || '%' OR p.barcode = $3)
+        "{ROW_SELECT} AND ($3 = '' OR p.name ILIKE '%' || $3 || '%' OR p.barcode = $3
+                           OR p.sku ILIKE $3 || '%' OR p.original_name ILIKE '%' || $3 || '%')
            AND ($4 = '' OR ($4 = 'services') = p.is_service)
            AND CASE $5 WHEN 'deleted' THEN p.deleted_at IS NOT NULL
                        WHEN 'active' THEN p.active AND p.deleted_at IS NULL
                        WHEN 'inactive' THEN NOT p.active AND p.deleted_at IS NULL
                        ELSE p.deleted_at IS NULL END
-         ORDER BY p.name LIMIT 500",
+         ORDER BY p.sort_key, p.name LIMIT 500",
     ))
     .bind(s.brand_id)
     .bind(s.office_id)
@@ -204,17 +203,10 @@ pub async fn list(
     .await?;
     let rows = rows.into_iter().map(ProductRow::from).collect();
 
-    let categories: Vec<(i64, String)> =
-        sqlx::query_as("SELECT id, name FROM categories WHERE brand_id = $1 ORDER BY name")
-            .bind(s.brand_id)
-            .fetch_all(&state.pool)
-            .await?;
-
     super::html(ProductsPage {
         s,
         active: "products",
         rows,
-        categories,
         q: q.q,
         t: t.into(),
         st: st.into(),
@@ -268,7 +260,6 @@ fn row_retarget(id: i64, msg: &str, body: String) -> Response {
 #[template(path = "partials/product_edit_dialog.html")]
 struct EditDialog {
     p: ProductRow,
-    categories: Vec<(i64, String)>,
     office_name: String,
 }
 
@@ -279,12 +270,7 @@ pub async fn edit_dialog(
 ) -> AppResult<Html<String>> {
     s.require(s.role.can_manage_catalog())?;
     let p = load_row(&state, &s, id).await?;
-    let categories: Vec<(i64, String)> =
-        sqlx::query_as("SELECT id, name FROM categories WHERE brand_id = $1 ORDER BY name")
-            .bind(s.brand_id)
-            .fetch_all(&state.pool)
-            .await?;
-    super::html(EditDialog { p, categories, office_name: s.office_name.clone() })
+    super::html(EditDialog { p, office_name: s.office_name.clone() })
 }
 
 fn parse_dec(v: &str, field: &str) -> AppResult<Decimal> {
@@ -302,8 +288,6 @@ pub struct ProductForm {
     pub price: String,
     #[serde(default = "default_vat")]
     pub vat_rate: String,
-    #[serde(default, deserialize_with = "super::empty_as_none")]
-    pub category_id: Option<i64>,
     #[serde(default)]
     pub is_service: bool,
     #[serde(default = "yes")]
@@ -324,6 +308,12 @@ pub struct ProductForm {
     /// Nabavna cijena (neto).
     #[serde(default)]
     pub purchase_price: String,
+    /// Dobavljačeva šifra artikla (SKU s narudžbenice).
+    #[serde(default)]
+    pub sku: String,
+    /// Dobavljačev originalni naziv artikla.
+    #[serde(default)]
+    pub original_name: String,
 }
 fn default_vat() -> String { "25".into() }
 fn default_unit() -> String { "kom".into() }
@@ -358,21 +348,26 @@ pub async fn create(
     let barcode = if f.barcode.trim().is_empty() { None } else { Some(f.barcode.trim()) };
 
     let (pid,): (i64,) = sqlx::query_as(
-        "INSERT INTO products (brand_id, category_id, name, barcode, price, vat_rate, is_service,
-                               kpd, unit, purpose, purchase_price)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id",
+        "INSERT INTO products (brand_id, name, barcode, price, vat_rate, is_service,
+                               kpd, unit, purpose, purchase_price, sku, original_name)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id",
     )
     .bind(s.brand_id)
-    .bind(f.category_id)
     .bind(f.name.trim())
     .bind(barcode)
     .bind(price)
     .bind(vat)
     .bind(f.is_service)
-    .bind(f.kpd.trim())
+    .bind(if f.kpd.trim().is_empty() {
+        crate::kpd::suggest(f.name.trim(), f.is_service).unwrap_or("")
+    } else {
+        f.kpd.trim()
+    })
     .bind(if f.unit.trim().is_empty() { "kom" } else { f.unit.trim() })
     .bind(parse_purpose(&f.purpose))
     .bind(parse_opt_dec(&f.purchase_price, "nabavna cijena")?)
+    .bind(f.sku.trim())
+    .bind(f.original_name.trim())
     .fetch_one(&state.pool)
     .await?;
 
@@ -427,8 +422,6 @@ pub struct UpdateForm {
     pub barcode: String,
     pub price: String,
     pub vat_rate: String,
-    #[serde(default, deserialize_with = "super::empty_as_none")]
-    pub category_id: Option<i64>,
     #[serde(default)]
     pub active: bool,
     #[serde(default)]
@@ -439,6 +432,10 @@ pub struct UpdateForm {
     pub purpose: String,
     #[serde(default)]
     pub purchase_price: String,
+    #[serde(default)]
+    pub sku: String,
+    #[serde(default)]
+    pub original_name: String,
 }
 
 pub async fn update(
@@ -451,9 +448,21 @@ pub async fn update(
     let price = parse_dec(&f.price, "cijena")?;
     let vat = parse_dec(&f.vat_rate, "PDV")?;
     let barcode = if f.barcode.trim().is_empty() { None } else { Some(f.barcode.trim()) };
+    let kpd = if f.kpd.trim().is_empty() {
+        let row: Option<(bool,)> =
+            sqlx::query_as("SELECT is_service FROM products WHERE id = $1 AND brand_id = $2")
+                .bind(id)
+                .bind(s.brand_id)
+                .fetch_optional(&state.pool)
+                .await?;
+        let Some((is_service,)) = row else { return Err(AppError::NotFound) };
+        crate::kpd::suggest(f.name.trim(), is_service).unwrap_or("").to_string()
+    } else {
+        f.kpd.trim().to_string()
+    };
     sqlx::query(
-        "UPDATE products SET name=$3, barcode=$4, price=$5, vat_rate=$6, category_id=$7, active=$8,
-                kpd=$9, unit=$10, purpose=$11, purchase_price=$12
+        "UPDATE products SET name=$3, barcode=$4, price=$5, vat_rate=$6, active=$7,
+                kpd=$8, unit=$9, purpose=$10, purchase_price=$11, sku=$12, original_name=$13
          WHERE id = $1 AND brand_id = $2",
     )
     .bind(id)
@@ -462,12 +471,13 @@ pub async fn update(
     .bind(barcode)
     .bind(price)
     .bind(vat)
-    .bind(f.category_id)
     .bind(f.active)
-    .bind(f.kpd.trim())
+    .bind(&kpd)
     .bind(if f.unit.trim().is_empty() { "kom" } else { f.unit.trim() })
     .bind(parse_purpose(&f.purpose))
     .bind(parse_opt_dec(&f.purchase_price, "nabavna cijena")?)
+    .bind(f.sku.trim())
+    .bind(f.original_name.trim())
     .execute(&state.pool)
     .await?;
     row_response(&state, &s, id, "Spremljeno.").await
@@ -732,28 +742,6 @@ pub async fn set_stock(
     row_response(&state, &s, id, "Zaliha je spremljena.").await
 }
 
-#[derive(Deserialize)]
-pub struct CategoryForm {
-    pub name: String,
-}
-
-pub async fn create_category(
-    State(state): State<AppState>,
-    s: Session,
-    Form(f): Form<CategoryForm>,
-) -> AppResult<impl IntoResponse> {
-    s.require(s.role.can_manage_catalog())?;
-    if f.name.trim().is_empty() {
-        return Err(AppError::Bad("Naziv kategorije je obavezan.".into()));
-    }
-    sqlx::query("INSERT INTO categories (brand_id, name) VALUES ($1, $2) ON CONFLICT DO NOTHING")
-        .bind(s.brand_id)
-        .bind(f.name.trim())
-        .execute(&state.pool)
-        .await?;
-    Ok(Redirect::to("/products"))
-}
-
 // ---------- product images ----------
 
 /// Composite transparency onto white and encode as JPEG, downscaled to `max`px.
@@ -873,4 +861,56 @@ pub async fn delete_image(
     .execute(&state.pool)
     .await?;
     row_response(&state, &s, id, "Slika je uklonjena.").await
+}
+
+// ---------- KPD picker ----------
+
+pub struct KpdRow {
+    pub code: &'static str,
+    pub name: &'static str,
+    pub suggested: bool,
+}
+
+#[derive(Template)]
+#[template(path = "partials/kpd_results.html")]
+struct KpdResults {
+    query: String,
+    rows: Vec<KpdRow>,
+}
+
+#[derive(Deserialize)]
+pub struct KpdSearchQuery {
+    #[serde(default)]
+    pub kpd: String,
+    #[serde(default)]
+    pub name: String,
+}
+
+/// Live search over the embedded KPD 2025 list for the product editor.
+/// With an empty query it offers the keyword-rule suggestion(s) for the
+/// product name so the common case is a single tap.
+pub async fn kpd_search(s: Session, Query(q): Query<KpdSearchQuery>) -> AppResult<Html<String>> {
+    s.require(s.role.can_manage_catalog())?;
+    let query = q.kpd.trim().to_string();
+    let rows: Vec<KpdRow> = if query.is_empty() {
+        let mut rows: Vec<KpdRow> = Vec::new();
+        for svc in [true, false] {
+            if let Some(code) = crate::kpd::suggest(&q.name, svc) {
+                if !rows.iter().any(|r| r.code == code) {
+                    rows.push(KpdRow {
+                        code,
+                        name: crate::kpd::name_of(code).unwrap_or(""),
+                        suggested: true,
+                    });
+                }
+            }
+        }
+        rows
+    } else {
+        crate::kpd::search(&query, 30)
+            .into_iter()
+            .map(|(code, name)| KpdRow { code, name, suggested: false })
+            .collect()
+    };
+    super::html(KpdResults { query, rows })
 }

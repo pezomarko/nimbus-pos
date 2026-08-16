@@ -6,8 +6,8 @@
     {% let is_service = p.is_service %}
     {% include "partials/product_icon_cell.html" %}
   </td>
-  <td><strong>{{ p.name }}</strong> {% if p.deleted %}<span class="badge err">izbrisan</span>{% else if !p.active %}<span class="badge warn">neaktivan</span>{% endif %} {% if p.is_service %}<span class="badge info">usluga</span>{% endif %}</td>
-  <td>{{ p.category }}</td>
+  <td><strong{% if !p.original_name.is_empty() %} title="{{ p.original_name }}"{% endif %}>{{ p.name }}</strong> {% if p.deleted %}<span class="badge err">izbrisan</span>{% else if !p.active %}<span class="badge warn">neaktivan</span>{% endif %} {% if p.is_service %}<span class="badge info">usluga</span>{% endif %} {% if !p.deleted && p.kpd.is_empty() %}<span class="badge warn" title="Bez KPD šifre — eRačun s ovim proizvodom neće proći. Postavite je u uređivanju.">bez KPD</span>{% endif %}</td>
+  <td class="mono">{{ p.sku }}</td>
   <td class="mono">{{ p.barcode }}</td>
   <td class="num">{{ p.price }} €</td>
   <td class="num">{{ p.vat }}%</td>

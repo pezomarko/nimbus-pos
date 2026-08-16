@@ -15,21 +15,20 @@ use crate::AppState;
 const GRID_SQL: &str = "
     SELECT p.id, p.name, p.vat_rate, p.is_service,
            COALESCE(pli.price, p.price) AS price,
-           op.stock, c.name AS category,
+           op.stock,
            extract(epoch FROM pi.updated_at)::bigint AS img_v, p.icon
     FROM office_products op
     JOIN products p ON p.id = op.product_id
     JOIN offices o ON o.id = op.office_id
-    LEFT JOIN categories c ON c.id = p.category_id
     LEFT JOIN price_list_items pli ON pli.price_list_id = o.price_list_id AND pli.product_id = p.id
     LEFT JOIN product_images pi ON pi.product_id = p.id
     WHERE op.office_id = $1 AND op.active AND p.active
       AND (o.price_list_id IS NULL OR pli.product_id IS NOT NULL)
       AND (p.is_service OR op.stock > 0)
       AND p.purpose <> 'salon' -- salonski potrošni materijal se ne prodaje na kasi (D-003)
-      AND ($2 = '' OR p.name ILIKE '%' || $2 || '%' OR p.barcode = $2)
+      AND ($2 = '' OR p.name ILIKE '%' || $2 || '%' OR p.barcode = $2 OR p.sku ILIKE $2 || '%')
       AND ($3 = '' OR ($3 = 'services') = p.is_service)
-    ORDER BY CASE WHEN o.pos_sort_alpha THEN 0 ELSE op.stock END, p.name
+    ORDER BY CASE WHEN o.pos_sort_alpha THEN 0 ELSE op.stock END, p.sort_key, p.name
     LIMIT 200";
 
 pub struct GridItem {
@@ -49,11 +48,11 @@ async fn load_grid(state: &AppState, office_id: i64, q: &str, f: &str) -> AppRes
         "services" | "products" => f,
         _ => "",
     };
-    let rows: Vec<(i64, String, Decimal, bool, Decimal, Decimal, Option<String>, Option<i64>, String)> =
+    let rows: Vec<(i64, String, Decimal, bool, Decimal, Decimal, Option<i64>, String)> =
         sqlx::query_as(GRID_SQL).bind(office_id).bind(q.trim()).bind(f).fetch_all(&state.pool).await?;
     Ok(rows
         .into_iter()
-        .map(|(id, name, _vat, is_service, price, stock, _cat, img_v, icon)| GridItem {
+        .map(|(id, name, _vat, is_service, price, stock, img_v, icon)| GridItem {
             id,
             name,
             price_fmt: eur(price),
@@ -73,13 +72,62 @@ struct PosPage {
     items: Vec<GridItem>,
     cart_html: String,
     f: String,
+    /// Operators of this office (plus brand-wide floaters) for the one-tap
+    /// switch strip; empty when the current user is the only one.
+    ops: Vec<StripOp>,
+}
+
+pub struct StripOp {
+    pub id: i64,
+    /// "Ana K." — first name plus last-name initial.
+    pub label: String,
+    /// "AK" — shown inside the avatar circle.
+    pub initials: String,
+    pub current: bool,
+}
+
+/// "Ana Kovačević" → ("Ana K.", "AK"); single-word names pass through.
+fn strip_op_names(full: &str) -> (String, String) {
+    let mut words = full.split_whitespace();
+    let first = words.next().unwrap_or("?");
+    let last_initial = words.next_back().and_then(|w| w.chars().next());
+    let first_initial: String = first.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+    match last_initial {
+        Some(li) => {
+            let li: String = li.to_uppercase().collect();
+            (format!("{first} {li}."), format!("{first_initial}{li}"))
+        }
+        None => (first.to_string(), first_initial),
+    }
+}
+
+/// Operators sharing this office's register, for the POS switch strip.
+async fn load_strip_ops(state: &AppState, s: &Session) -> AppResult<Vec<StripOp>> {
+    let rows: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT u.id, u.display_name FROM users u
+         WHERE (u.brand_id = $1 OR u.role = 'admin') AND u.active
+           AND (u.office_id IS NULL OR u.office_id = $2 OR u.id = $3)
+           AND u.role IN ('admin', 'owner', 'manager', 'cashier')
+         ORDER BY u.display_name",
+    )
+    .bind(s.brand_id)
+    .bind(s.office_id)
+    .bind(s.sub)
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, name)| {
+            let (label, initials) = strip_op_names(&name);
+            StripOp { id, label, initials, current: id == s.sub }
+        })
+        .collect())
 }
 
 #[derive(Template)]
 #[template(path = "partials/pos_grid.html")]
 struct GridPartial {
     items: Vec<GridItem>,
-    f: String,
 }
 
 #[derive(Template)]
@@ -193,7 +241,8 @@ pub async fn screen(State(state): State<AppState>, s: Session) -> AppResult<Html
     }
     let cart = build_cart_view(&state, &s, &CartForm::default(), vec![]).await?;
     let cart_html = cart.render().map_err(|e| AppError::Bad(e.to_string()))?;
-    super::html(PosPage { s, active: "pos", items, cart_html, f: f.to_string() })
+    let ops = load_strip_ops(&state, &s).await?;
+    super::html(PosPage { s, active: "pos", items, cart_html, f: f.to_string(), ops })
 }
 
 pub async fn grid(
@@ -203,7 +252,7 @@ pub async fn grid(
 ) -> AppResult<Html<String>> {
     s.require(s.role.can_sell())?;
     let items = load_grid(&state, s.office_id, &query.q, &query.f).await?;
-    super::html(GridPartial { items, f: query.f })
+    super::html(GridPartial { items })
 }
 
 /// All cart mutations: add/inc/dec/remove/clear/set_customer/clear_customer/recalc.

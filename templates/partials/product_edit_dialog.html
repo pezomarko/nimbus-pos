@@ -3,23 +3,26 @@
   <button class="dlg-close" type="button" onclick="this.closest('dialog').close()" aria-label="Zatvori">×</button>
   <div class="dlg-body" tabindex="-1" autofocus>
     <form hx-post="/products/{{ p.id }}" hx-target="#prow-{{ p.id }}" hx-swap="outerHTML"
-          hx-on::after-request="if(event.detail.successful) this.closest('dialog').close()">
+          hx-on::after-request="if(event.detail.successful && event.detail.elt === this) this.closest('dialog').close()">
       <div class="form-row">
         <label class="field"><span>Naziv</span><input name="name" value="{{ p.name }}" required></label>
         <label class="field" style="max-width:170px"><span>Barkod</span><input name="barcode" value="{{ p.barcode }}"></label>
       </div>
       <div class="form-row">
-        <label class="field" style="max-width:130px"><span>Cijena € (s PDV-om)</span><input name="price" value="{{ p.price_raw }}" inputmode="decimal" required></label>
-        <label class="field" style="max-width:90px"><span>PDV %</span><input name="vat_rate" value="{{ p.vat }}" inputmode="decimal"></label>
-        <label class="field"><span>Kategorija</span>
-          <select name="category_id">
-            <option value="">—</option>
-            {% for c in categories %}<option value="{{ c.0 }}" {% if p.category_id.unwrap_or(-1) == c.0 %}selected{% endif %}>{{ c.1 }}</option>{% endfor %}
-          </select>
-        </label>
+        <label class="field" style="max-width:170px"><span>SKU (dobavljač)</span><input name="sku" value="{{ p.sku }}" placeholder="npr. TSINN774"></label>
+        <label class="field"><span>Originalni naziv (dobavljač)</span><input name="original_name" value="{{ p.original_name }}"></label>
       </div>
       <div class="form-row">
-        <label class="field" style="max-width:140px"><span>KPD šifra (eRačun)</span><input name="kpd" value="{{ p.kpd }}" placeholder="npr. 96.02.11"></label>
+        <label class="field" style="max-width:130px"><span>Cijena € (s PDV-om)</span><input name="price" value="{{ p.price_raw }}" inputmode="decimal" required></label>
+        <label class="field" style="max-width:90px"><span>PDV %</span><input name="vat_rate" value="{{ p.vat }}" inputmode="decimal"></label>
+      </div>
+      <div class="form-row">
+        <div class="field kpd-picker" style="max-width:320px"><span>KPD šifra (eRačun)</span>
+          <input name="kpd" value="{{ p.kpd }}" placeholder="npr. 96.21.11" autocomplete="off"
+                 hx-get="/kpd/search" hx-trigger="focus, input changed delay:250ms"
+                 hx-target="next .kpd-results" hx-include="closest form" hx-sync="this:replace">
+          <div class="kpd-results"></div>
+        </div>
         <label class="field" style="max-width:90px"><span>Jed. mjere</span><input name="unit" value="{{ p.unit }}" maxlength="10"></label>
         <label class="field"><span>Namjena</span>
           <select name="purpose">
@@ -39,7 +42,7 @@
     {% if !p.is_service %}
     <h4 class="dlg-section">Zaliha — {{ office_name }}</h4>
     <form class="form-row" hx-post="/products/{{ p.id }}/stock" hx-target="#prow-{{ p.id }}" hx-swap="outerHTML"
-          hx-on::after-request="if(event.detail.successful) this.closest('dialog').close()">
+          hx-on::after-request="if(event.detail.successful && event.detail.elt === this) this.closest('dialog').close()">
       <label class="field" style="max-width:110px"><span>Zaliha</span><input name="stock" value="{{ p.stock }}" inputmode="decimal"></label>
       <label class="field" style="max-width:110px"><span>Željena</span><input name="desired" value="{{ p.desired }}" inputmode="decimal"></label>
       <label class="field"><span>Razlog promjene</span><input name="note" placeholder="npr. inventura"></label>
@@ -51,7 +54,7 @@
     <h4 class="dlg-section">Slika za POS karticu</h4>
     <form class="form-row" hx-post="/products/{{ p.id }}/image" hx-encoding="multipart/form-data"
           hx-target="#prow-{{ p.id }}" hx-swap="outerHTML"
-          hx-on::after-request="if(event.detail.successful) this.closest('dialog').close()">
+          hx-on::after-request="if(event.detail.successful && event.detail.elt === this) this.closest('dialog').close()">
       {% if let Some(v) = p.img_v %}
       <img class="product-thumb" style="flex:0 0 auto;min-width:36px;align-self:end" src="/products/{{ p.id }}/image?size=thumb&v={{ v }}" alt="">
       {% endif %}
@@ -60,7 +63,7 @@
     </form>
     {% if p.img_v.is_some() %}
     <form hx-post="/products/{{ p.id }}/image/delete" hx-target="#prow-{{ p.id }}" hx-swap="outerHTML"
-          hx-on::after-request="if(event.detail.successful) this.closest('dialog').close()">
+          hx-on::after-request="if(event.detail.successful && event.detail.elt === this) this.closest('dialog').close()">
       <button class="btn sm danger" type="submit">Ukloni sliku</button>
     </form>
     {% endif %}

@@ -3,29 +3,31 @@
 {% block content %}
 <h1>Proizvodi — {{ s.company_name }}</h1>
 
-<div class="grid cols-2">
-  <div class="card">
-    <details>
-      <summary class="btn" style="list-style:none;cursor:pointer;display:inline-flex">＋ Novi proizvod</summary>
+<div class="card">
+  <details>
+    <summary class="btn" style="list-style:none;cursor:pointer;display:inline-flex">＋ Novi proizvod</summary>
       <form method="post" action="/products" style="margin-top:.8rem">
         <div class="form-row">
           <label class="field"><span>Naziv *</span><input name="name" required></label>
           <label class="field"><span>Barkod</span><input name="barcode"></label>
         </div>
         <div class="form-row">
+          <label class="field" style="max-width:170px"><span>SKU (dobavljač)</span><input name="sku" placeholder="npr. TSINN774"></label>
+          <label class="field"><span>Originalni naziv (dobavljač)</span><input name="original_name"></label>
+        </div>
+        <div class="form-row">
           <label class="field"><span>Cijena € (s PDV-om)</span><input name="price" inputmode="decimal" required placeholder="0,00"></label>
           <label class="field"><span>PDV %</span>
             <select name="vat_rate"><option value="25">25</option><option value="13">13</option><option value="5">5</option><option value="0">0</option></select>
           </label>
-          <label class="field"><span>Kategorija</span>
-            <select name="category_id">
-              <option value="">—</option>
-              {% for c in categories %}<option value="{{ c.0 }}">{{ c.1 }}</option>{% endfor %}
-            </select>
-          </label>
         </div>
         <div class="form-row">
-          <label class="field" style="max-width:150px"><span>KPD šifra (eRačun)</span><input name="kpd" placeholder="npr. 96.02.11"></label>
+          <div class="field kpd-picker" style="max-width:320px"><span>KPD šifra (eRačun)</span>
+            <input name="kpd" placeholder="npr. 96.21.11 — prazno = automatski" autocomplete="off"
+                   hx-get="/kpd/search" hx-trigger="focus, input changed delay:250ms"
+                   hx-target="next .kpd-results" hx-include="closest form" hx-sync="this:replace">
+            <div class="kpd-results"></div>
+          </div>
           <label class="field" style="max-width:100px"><span>Jed. mjere</span><input name="unit" value="kom" maxlength="10"></label>
           <label class="field" style="max-width:170px"><span>Namjena</span>
             <select name="purpose">
@@ -46,18 +48,7 @@
         upotreba" skriva proizvod s kase (potrošni materijal).</p>
         <button class="btn" type="submit">Spremi</button>
       </form>
-    </details>
-  </div>
-  <div class="card">
-    <details>
-      <summary class="btn secondary" style="list-style:none;cursor:pointer;display:inline-flex">＋ Nova kategorija</summary>
-      <form method="post" action="/categories" class="form-row" style="margin-top:.8rem">
-        <label class="field"><span>Naziv</span><input name="name" required></label>
-        <button class="btn secondary" style="align-self:end" type="submit">Dodaj</button>
-      </form>
-    </details>
-    <p class="muted" style="margin-bottom:0;margin-top:.6rem">Kategorije: {% for c in categories %}{{ c.1 }}{% if !loop.last %}, {% endif %}{% endfor %}</p>
-  </div>
+  </details>
 </div>
 
 <div class="card">
@@ -80,7 +71,7 @@
   Proizvod s robom na zalihi prvo deaktivirajte; kad zaliha padne na 0, može se izbrisati.</p>
   <div class="table-wrap">
     <table class="data">
-      <thead><tr><th></th><th>Naziv</th><th>Kategorija</th><th>Barkod</th><th class="num">Cijena</th><th class="num">PDV</th><th class="num">Zaliha ({{ s.office_name }})</th><th></th></tr></thead>
+      <thead><tr><th></th><th>Naziv</th><th>SKU</th><th>Barkod</th><th class="num">Cijena</th><th class="num">PDV</th><th class="num">Zaliha ({{ s.office_name }})</th><th></th></tr></thead>
       <tbody>
         {% for p in rows %}
         {% include "partials/product_row.html" %}
