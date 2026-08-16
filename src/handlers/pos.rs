@@ -24,7 +24,7 @@ const GRID_SQL: &str = "
     LEFT JOIN product_images pi ON pi.product_id = p.id
     WHERE op.office_id = $1 AND op.active AND p.active
       AND (o.price_list_id IS NULL OR pli.product_id IS NOT NULL)
-      AND (p.is_service OR op.stock > 0)
+      -- no stock gate: a sale must always be possible, stock may go negative
       AND p.purpose <> 'salon' -- salonski potrošni materijal se ne prodaje na kasi (D-003)
       AND ($2 = '' OR p.name ILIKE '%' || $2 || '%' OR p.barcode = $2 OR p.sku ILIKE $2 || '%')
       AND ($3 = '' OR ($3 = 'services') = p.is_service)
