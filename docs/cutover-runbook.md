@@ -4,6 +4,14 @@ Stanje 26. 8. 2026. Ovo je operativni postupak za dan prelaska i paralelni
 period; tehnička pozadina je u `README.md` (*Migrating data from the legacy
 system* i *Parallel rollout*).
 
+**Napravljeno 26. 8. 2026. (commit 239ef13):** nova verzija deployana na prod
+(migracije do 26), `.env` dopunjen (PUBLIC_URL, API_KEYS = wshp ključ,
+LEGACY_DATABASE_URL, SMTP), partnerske firme + bazen kartica uvezeni, prvi
+`--incremental` prošao bez upozorenja (1154 kupaca, 28 095 računa, 911
+uuid-a), satni cron aktivan, test-site (marcela.test) preusmjeren na pos2 za
+probu. **Ostaje za nedjelju:** certifikati (1.6), registri (1.5), pisači po
+blagajni (1.8), zaliha po poslovnici + preusmjeravanje prod sitea i Bookinga (2).
+
 ## 0. Model u jednoj rečenici
 
 Od dana 0 **Nimbus je izvor istine za kupce, loyalty kartice, popuste i poklon
@@ -91,11 +99,10 @@ Nimbus webu (telefon).
    `PUBLIC_URL=https://pos2.silkycolorshop.click` u `.env` (aplikacija sama
    dohvaća račun s te adrese). Ladica se tim putem ne otvara; nove pisače
    (Epson ePOS / Star CloudPRNT) uvoditi poslije, poslovnicu po poslovnicu.
-9. **Systemd timer** (satni sync) pripremljen, ali još ugašen:
-   ```sh
-   sudo cp deploy/nimbus-legacy-sync.{service,timer} /etc/systemd/system/
-   sudo systemctl daemon-reload
-   ```
+9. **Satni sync** — na produ radi kao cron korisnika `debian` (nema sudo):
+   `17 * * * * cd /home/debian/nimbus-pos && ./migrate_legacy --incremental >> legacy-sync.log`
+   (`crontab -l`, log u `/home/debian/nimbus-pos/legacy-sync.log`). Systemd
+   varijanta je u `deploy/` ako netko s rootom želi timer umjesto crona.
 
 ## 2. Dan 0 (ujutro, prije otvaranja)
 
@@ -120,8 +127,8 @@ Nimbus webu (telefon).
    prikazuje kupca; u Bookingu "Kupci → loyalty lookup" radi; registracija
    nove kartice iz bazena preko sitea → kupac se pojavi u Nimbusu (Kupci) s
    trajnim 10 % popustom.
-4. **Timer upaliti**: `sudo systemctl enable --now nimbus-legacy-sync.timer`
-   (`systemctl list-timers nimbus-legacy-sync.timer`).
+4. **Satni sync** već radi (cron, točka 1.9) — samo provjeriti
+   `tail -3 /home/debian/nimbus-pos/legacy-sync.log`.
 5. **Prve poslovnice prelaze** — za svaku, neposredno prije prve prodaje u
    Nimbusu:
    ```sh
@@ -156,8 +163,7 @@ sve poslovnice isti dan uče novu kasu — ostaviti jednu osobu na telefonu.
 * **Jedan pisac po poslovnici**: ili wshp ili Nimbus, nikad oba.
 * Satni sync radi sam; provjera jednom dnevno:
   ```sh
-  systemctl status nimbus-legacy-sync.service --no-pager | tail -5
-  journalctl -u nimbus-legacy-sync.service --since today | grep -E "summary|collision|warnings|✔"
+  grep -E "collision|warnings|✔" /home/debian/nimbus-pos/legacy-sync.log | tail -5
   psql -U app -h localhost -d nimbus_pos -c "SELECT id, started_at, ok, invoice_cursor, stats->>'invoices_created' AS inv, stats->>'customers_created' AS cust, stats->>'warnings' AS warn FROM legacy_sync_runs ORDER BY id DESC LIMIT 5"
   ```
   `collision` > 0 znači da netko u Nimbusu izdaje na starom uređaju → popraviti
@@ -170,8 +176,9 @@ sve poslovnice isti dan uče novu kasu — ostaviti jednu osobu na telefonu.
 ## 4. Zadnja poslovnica
 
 1. `./migrate_legacy --incremental --office <zadnja> --stock` + registri kao gore.
-2. `sudo systemctl disable --now nimbus-legacy-sync.timer`, zatim još jedan
-   ručni `./migrate_legacy --incremental` (posljednji računi).
+2. `crontab -e` → maknuti red s `migrate_legacy` (ili ga ostaviti još tjedan
+   dana — bezopasan je), zatim još jedan ručni `./migrate_legacy --incremental`
+   (posljednji računi).
 3. wshp: POS više ne izdaje račune (webshop na silkycolorshop.click ostaje dok
    se ne preseli; `silky` baza ostaje kao arhiva). `legacy_map` ostaje u
    Nimbusu — povijest računa i kupaca zna svoj wshp id.

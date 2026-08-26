@@ -1778,13 +1778,18 @@ async fn link_products(tx: &mut Tx<'_>, legacy: &PgPool, maps: &mut Maps, stats:
     }
     let product_companies = load_product_companies(legacy).await?;
     let linked = load_links(tx, "product").await?;
-    let mapped_brands: HashSet<i64> = maps.brand.values().copied().collect();
     for (lid, name, barcode, barcode2) in &products {
         let name = name.clone().unwrap_or_default();
-        let brands: HashSet<i64> = product_companies
+        // Brands whose offices carry the product; a product with no office rows
+        // yet (new in wshp, stock not booked) belongs to the default brand.
+        let mut brands: HashSet<i64> = product_companies
             .get(lid)
             .map(|cs| cs.iter().filter_map(|c| maps.brand.get(c)).copied().collect())
-            .unwrap_or_else(|| mapped_brands.clone());
+            .unwrap_or_default();
+        if brands.is_empty() {
+            brands.insert(maps.default_brand);
+        }
+        let mut matched_any = false;
         for nbrand in brands {
             let found = linked
                 .get(&(*lid, nbrand))
@@ -1798,18 +1803,18 @@ async fn link_products(tx: &mut Tx<'_>, legacy: &PgPool, maps: &mut Maps, stats:
                         .filter(|b| barcode_freq.get(*b).copied() == Some(1) && b.len() >= 8)
                         .find_map(|b| by_barcode.get(&(nbrand, b.to_string())).copied())
                 });
-            match found {
-                Some(pid) => {
-                    maps.product.insert((*lid, nbrand), pid);
-                    if !linked.contains_key(&(*lid, nbrand)) {
-                        link(tx, "product", *lid, nbrand, pid).await?;
-                    }
-                    stats.products_linked += 1;
+            if let Some(pid) = found {
+                maps.product.insert((*lid, nbrand), pid);
+                if !linked.contains_key(&(*lid, nbrand)) {
+                    link(tx, "product", *lid, nbrand, pid).await?;
                 }
-                None => {
-                    stats.unmatched_products.insert(name.clone());
-                }
+                stats.products_linked += 1;
+                matched_any = true;
             }
+        }
+        // Reported only when the product matches in none of its brands.
+        if !matched_any {
+            stats.unmatched_products.insert(name.clone());
         }
     }
     Ok(())
