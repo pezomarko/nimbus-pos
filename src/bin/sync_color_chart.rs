@@ -3,7 +3,7 @@
 //! shade catalog). The chart is authoritative:
 //!   * every chart shade gets its swatch stored as the product picture;
 //!   * shades in the chart but missing from the DB are inserted (template
-//!     values = the modal price/VAT/category/pricelist/office setup of the
+//!     values = the modal price/VAT/pricelist/office setup of the
 //!     existing color products);
 //!   * `Silky Color` products absent from the chart are deactivated, chart
 //!     products that were inactive are reactivated. Soft-deleted rows are
@@ -191,7 +191,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     #[derive(sqlx::FromRow, Clone, PartialEq, Eq, Hash)]
     struct Tpl {
-        category_id: Option<i64>,
         price: Decimal,
         vat_rate: Decimal,
         purpose: String,
@@ -201,7 +200,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         purchase_price: Option<Decimal>,
     }
     let tpls: Vec<Tpl> = sqlx::query_as(
-        "SELECT category_id, price, vat_rate, purpose, unit, kpd, icon, purchase_price
+        "SELECT price, vat_rate, purpose, unit, kpd, icon, purchase_price
          FROM products WHERE id = ANY($1)",
     )
     .bind(&ids)
@@ -209,8 +208,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     .await?;
     let tpl = modal(tpls.into_iter()).unwrap();
     println!(
-        "template: price {} / VAT {} / category {:?} / unit {} / purpose {}",
-        tpl.price, tpl.vat_rate, tpl.category_id, tpl.unit, tpl.purpose
+        "template: price {} / VAT {} / unit {} / purpose {}",
+        tpl.price, tpl.vat_rate, tpl.unit, tpl.purpose
     );
 
     // Per-pricelist modal price (NULL = follow base price).
@@ -274,12 +273,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let s = &shades[i];
         println!("  insert: {}  ({})", s.product_name, s.name_hr);
         let (pid,): (i64,) = sqlx::query_as(
-            "INSERT INTO products (brand_id, category_id, name, price, vat_rate, is_service,
+            "INSERT INTO products (brand_id, name, price, vat_rate, is_service,
                                    kpd, unit, purpose, icon, purchase_price)
-             VALUES ($1,$2,$3,$4,$5,false,$6,$7,$8,$9,$10) RETURNING id",
+             VALUES ($1,$2,$3,$4,false,$5,$6,$7,$8,$9) RETURNING id",
         )
         .bind(brand_id)
-        .bind(tpl.category_id)
         .bind(&s.product_name)
         .bind(tpl.price)
         .bind(tpl.vat_rate)

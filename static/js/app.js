@@ -87,13 +87,47 @@ function nimbusToggleNav() {
   } catch (e) { /* private mode: state just won't persist */ }
 }
 
-// ---- cash tender / change ------------------------------------------------
-function nimbusCashDialog() {
-  const d = document.getElementById('cash-dialog');
+// ---- checkout confirmation ------------------------------------------------
+// Every payment method funnels through one preview dialog: the sale is only
+// finalized (fiscalized, eRačun sent) by the explicit "Izdaj račun" button.
+function nimbusConfirmPay(method, partnerId, partnerName) {
+  const d = document.getElementById('checkout-confirm');
   if (!d) return;
+  const isPartner = method === 'partner';
+  document.getElementById('pay-method').value = isPartner ? 'transfer' : method;
+  document.getElementById('pay-partner').value = isPartner ? partnerId : '';
+  const labels = { cash: '💶 Gotovina', card: '💳 Kartica', transfer: '🏦 Transakcijski račun' };
+  document.getElementById('confirm-method').textContent =
+    isPartner ? '🤝 ' + partnerName : (labels[method] || method);
+  document.getElementById('confirm-cash').hidden = method !== 'cash';
+  document.getElementById('confirm-partner').hidden = !isPartner;
+  const cust = document.getElementById('confirm-customer');
+  if (cust) cust.hidden = isPartner;
+  if (isPartner) document.getElementById('confirm-partner-name').textContent = partnerName;
+  // Per-method fields: always reset so a cancelled flow can't leak values
+  // (a stale buyer_ref would otherwise be stored on a cash invoice).
+  const tendered = document.getElementById('cash-tendered');
+  if (tendered) tendered.value = '';
+  const buyerRef = document.getElementById('confirm-buyer-ref');
+  if (buyerRef) buyerRef.value = '';
+  document.getElementById('cash-change').textContent = '';
+  // Tip lives in the cart form but doesn't trigger a re-render — read it live.
+  const tipInput = document.querySelector('#cart-form input[name="tip"]');
+  const tip = parseFloat(((tipInput && tipInput.value) || '0').replace(',', '.'));
+  const tipRow = document.getElementById('confirm-tip');
+  if (tipRow) {
+    tipRow.hidden = isPartner || !(tip > 0);
+    if (tip > 0) {
+      document.getElementById('confirm-tip-amt').textContent =
+        tip.toFixed(2).replace('.', ',') + ' €';
+    }
+  }
+  document.getElementById('confirm-issue').textContent =
+    isPartner ? '📨 Izdaj eRačun' : '🧾 Izdaj račun';
   d.showModal();
-  nimbusCashChange();
 }
+
+// ---- cash tender / change ------------------------------------------------
 function nimbusCashSet(v) {
   const t = document.getElementById('cash-tendered');
   if (!t) return;
@@ -144,6 +178,49 @@ function nimbusNewUser() {
   document.getElementById('user-form-label').textContent = '';
 }
 
+// ---- KPD classification picker (product editor) ----------------------------
+function nimbusPickKpd(btn) {
+  const wrap = btn.closest('.kpd-picker');
+  const input = wrap.querySelector('input[name="kpd"]');
+  input.value = btn.dataset.code;
+  wrap.querySelector('.kpd-results').innerHTML = '';
+}
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('.kpd-picker')) {
+    document.querySelectorAll('.kpd-results').forEach((el) => { el.innerHTML = ''; });
+  }
+});
+
+// ---- admin: company table row actions --------------------------------------
+function nimbusEditCompany(btn) {
+  const d = btn.dataset;
+  const f = document.getElementById('company-form');
+  if (!f) return;
+  const el = f.elements;
+  el['id'].value = d.id;
+  el['name'].value = d.name;
+  el['oib'].value = d.oib;
+  el['iban'].value = d.iban;
+  el['address'].value = d.address;
+  el['city'].value = d.city;
+  el['cash_max'].value = d.cashmax;
+  el['vat_liable'].checked = d.vat === 'true';
+  el['einvoice_auto'].checked = d.einvoice === 'true';
+  el['pdf_payment_slip'].checked = d.slip === 'true';
+  document.getElementById('company-details').open = true;
+  document.getElementById('company-form-label').textContent =
+    'Uređivanje: ' + d.name + ' (ID ' + d.id + ')';
+  f.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  el['name'].focus();
+}
+function nimbusNewCompany() {
+  const f = document.getElementById('company-form');
+  if (!f) return;
+  f.reset();
+  f.elements['id'].value = '';
+  document.getElementById('company-form-label').textContent = '';
+}
+
 // ---- orders: supplier table row actions -------------------------------------
 function nimbusEditSupplier(btn) {
   const d = btn.dataset;
@@ -177,3 +254,11 @@ document.addEventListener('click', (e) => {
   const r = d.getBoundingClientRect();
   if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close();
 });
+
+// POS filter chips live in the toolbar (outside the htmx-swapped grid), so
+// their active state and the hidden f input are maintained here.
+function nimbusPosFilter(btn, f) {
+  document.getElementById('pos-filter').value = f;
+  for (const b of btn.parentElement.querySelectorAll('button')) b.classList.add('secondary');
+  btn.classList.remove('secondary');
+}

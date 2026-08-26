@@ -41,78 +41,13 @@
   {% endif %}
 </div>
 
-<div class="card" id="companies">
-  <h2>Tvrtke (pravne osobe)</h2>
-  <div class="table-wrap">
-    <table class="data">
-      <thead><tr><th>Naziv</th><th>Brend</th><th>OIB</th><th>PDV</th><th>Fiskalizacija</th><th>Certifikat</th></tr></thead>
-      <tbody>
-        {% for c in companies %}
-        <tr>
-          <td>{{ c.name }}</td>
-          <td class="muted">{{ c.brand }}</td>
-          <td class="mono">{{ c.oib }}</td>
-          <td>{% if c.vat %}<span class="badge ok">u sustavu PDV-a</span>{% else %}<span class="badge info">nije</span>{% endif %}</td>
-          <td>
-            {% if c.fiscal_env == "production" %}<span class="badge ok">produkcija</span>
-            {% else if c.fiscal_env == "test" %}<span class="badge warn">test</span>
-            {% else %}<span class="badge err">isključena</span>{% endif %}
-          </td>
-          <td>
-            {% if c.has_cert %}<span class="badge ok">učitan</span>
-              {% if !c.cert_expiry.is_empty() %}
-                {% if c.cert_expiring %}<span class="badge err">⚠ istječe {{ c.cert_expiry }}</span>
-                {% else %}<span class="muted">do {{ c.cert_expiry }}</span>{% endif %}
-              {% endif %}
-            {% else %}<span class="badge err">nema</span>{% endif %}
-            <form method="post" action="/admin/companies/{{ c.id }}/cert" enctype="multipart/form-data" class="form-row" style="margin-top:.3rem">
-              <input type="file" name="cert" accept=".p12,.pfx" required style="max-width:220px">
-              <input type="password" name="password" placeholder="lozinka certifikata" required style="max-width:170px">
-              <button class="btn secondary sm" type="submit">Učitaj .p12</button>
-            </form>
-          </td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-  <details style="margin-top:.7rem">
-    <summary class="btn secondary sm" style="list-style:none;cursor:pointer;display:inline-block">{% if is_global_admin %}Nova tvrtka / uredi{% else %}Uredi tvrtku{% endif %}</summary>
-    <form method="post" action="/admin/companies" style="margin-top:.6rem">
-      {% if !is_global_admin %}<input type="hidden" name="id" value="{{ s.company_id }}">{% else %}
-      <label class="field" style="max-width:140px"><span>ID (prazno = nova)</span><input name="id"></label>
-      {% endif %}
-      <div class="form-row">
-        <label class="field"><span>Naziv</span><input name="name" required></label>
-        <label class="field"><span>OIB</span><input name="oib" maxlength="11" required></label>
-        <label class="field"><span>IBAN</span><input name="iban"></label>
-      </div>
-      <div class="form-row">
-        <label class="field"><span>Adresa</span><input name="address"></label>
-        <label class="field"><span>Grad</span><input name="city"></label>
-        <label class="field"><span>Fiskalizacija</span>
-          <select name="fiscal_env">
-            <option value="test">test (cistest)</option>
-            <option value="production">produkcija</option>
-            <option value="disabled">isključena</option>
-          </select>
-        </label>
-      </div>
-      <div class="form-row">
-        <label class="field" style="max-width:200px"><span>Blagajnički maksimum € (0 = bez upozorenja)</span><input name="cash_max" inputmode="decimal" placeholder="0,00"></label>
-      </div>
-      <label style="display:flex;gap:.4rem;align-items:center;margin-bottom:.4rem"><input style="width:auto" type="checkbox" name="vat_liable" value="true" checked> u sustavu PDV-a</label>
-      <label style="display:flex;gap:.4rem;align-items:center;margin-bottom:.7rem"><input style="width:auto" type="checkbox" name="einvoice_auto" value="true" checked> automatski šalji eRačun za B2B (veleprodajne) račune</label>
-      <button class="btn" type="submit">Spremi tvrtku</button>
-    </form>
-  </details>
-</div>
+{% include "partials/admin_companies.html" %}
 
 <div class="grid cols-2">
   <div class="card" id="offices-card">
     <h2>Poslovnice</h2>
     <table class="data">
-      <thead><tr><th>Naziv</th><th>Oznaka (OznPosPr)</th><th>POS redoslijed</th></tr></thead>
+      <thead><tr><th>Naziv</th><th>Oznaka (OznPosPr)</th><th>POS redoslijed</th><th>Blagajna</th></tr></thead>
       <tbody>
         {% for o in offices %}
         <tr>
@@ -122,6 +57,15 @@
               <select name="pos_sort_alpha" onchange="this.form.submit()" style="width:auto;padding:.25rem .4rem;font-size:.8rem">
                 <option value="false" {% if !o.4 %}selected{% endif %}>najprodavaniji prvi</option>
                 <option value="true" {% if o.4 %}selected{% endif %}>abecedno</option>
+              </select>
+            </form>
+          </td>
+          <td>
+            <form method="post" action="/admin/offices/{{ o.0 }}/register-mode">
+              <select name="register_manual" onchange="this.form.submit()" style="width:auto;padding:.25rem .4rem;font-size:.8rem"
+                      title="Automatski: stalni polog, blagajna se svaki dan prazni do pologa. Ručno: dnevnik knjiženja.">
+                <option value="false" {% if !o.6 %}selected{% endif %}>automatski polog</option>
+                <option value="true" {% if o.6 %}selected{% endif %}>ručno knjiženje</option>
               </select>
             </form>
           </td>
@@ -141,25 +85,30 @@
   </div>
   <div class="card" id="registers-card">
     <h2>Blagajne (naplatni uređaji)</h2>
+    <div class="table-wrap">
     <table class="data">
-      <thead><tr><th>Naziv</th><th class="num">Uređaj (OznNapUr)</th><th>Poslovnica</th><th>Pisač</th></tr></thead>
+      <thead><tr><th>Naziv</th><th class="num">Uređaj</th><th>Poslovnica</th><th>Pisač</th><th></th></tr></thead>
       <tbody>
         {% for r in registers %}
         <tr>
           <td>{{ r.1 }}</td><td class="num">{{ r.2 }}</td><td>{{ r.3 }}</td>
           <td>
             {% if r.4 == "network" %}<span class="badge ok">mrežni</span> <span class="mono">{{ r.5 }}</span>
+            {% else if r.4 == "epos" %}<span class="badge ok">Epson ePOS</span> <span class="mono">{{ r.5 }}</span>
             {% else if r.4 == "webusb" %}<span class="badge ok">USB</span>
             {% else if r.4 == "rawbt" %}<span class="badge ok">Bluetooth (RawBT)</span>
             {% else if r.4 == "cloudprnt" %}<span class="badge ok">CloudPRNT</span> <span class="mono">{{ r.5 }}</span>
             {% else %}<span class="badge info">preglednik</span>{% endif %}
           </td>
+          <td class="right"><a class="btn secondary sm" href="/printer?register={{ r.0 }}" title="Postavke pisača i testni ispis" style="white-space:nowrap">Pisač</a></td>
         </tr>
         {% endfor %}
       </tbody>
     </table>
+    </div>
+    <p class="muted" style="margin:.6rem 0 0">Pisač, testni ispis i CloudPRNT status: stranica <a href="/printer">🖨️ Pisač</a> (za blagajnu ovog uređaja) ili gumb „Pisač" u retku.</p>
     <details style="margin-top:.7rem">
-      <summary class="btn secondary sm" style="list-style:none;cursor:pointer;display:inline-block">Nova blagajna / postavke pisača</summary>
+      <summary class="btn secondary sm" style="list-style:none;cursor:pointer;display:inline-block">Nova blagajna</summary>
       <form method="post" action="/admin/registers" style="margin-top:.6rem">
         <div class="form-row">
           <label class="field"><span>Poslovnica</span>
@@ -167,38 +116,9 @@
           </label>
           <label class="field"><span>Naziv</span><input name="name" required></label>
           <label class="field" style="max-width:110px"><span>Broj uređaja</span><input type="number" name="device_code" min="1" required></label>
+          <button class="btn sm" style="align-self:end" type="submit">Dodaj</button>
         </div>
-        <div class="form-row">
-          <label class="field"><span>Termalni pisač</span>
-            <select name="printer_mode">
-              <option value="browser">bez pisača (ispis iz preglednika)</option>
-              <option value="network">mrežni (Ethernet/WiFi, port 9100)</option>
-              <option value="webusb">USB (WebUSB — Chrome/Edge)</option>
-              <option value="rawbt">Bluetooth — Android + RawBT</option>
-              <option value="epos">Epson ePOS — preglednik šalje na pisač u lokalnoj mreži</option>
-              <option value="cloudprnt">Cloud — Star CloudPRNT (pisač sam dohvaća ispis)</option>
-            </select>
-          </label>
-          <label class="field"><span>IP adresa (mrežni/ePOS) / MAC (cloud)</span><input name="printer_addr" placeholder="192.168.1.50 ili 00:11:62:aa:bb:cc"></label>
-          <label class="field" style="max-width:150px"><span>Širina papira</span>
-            <select name="printer_width">
-              <option value="48">80 mm (48 znakova)</option>
-              <option value="32">58 mm (32 znaka)</option>
-            </select>
-          </label>
-          <label class="field" style="max-width:190px"><span>Znakovi (č, ć, š…)</span>
-            <select name="printer_charset">
-              <option value="cp852">CP852 — hrvatski znakovi</option>
-              <option value="ascii">ASCII — c, s, z (stariji pisači)</option>
-            </select>
-          </label>
-        </div>
-        <div class="form-row" style="margin-bottom:.7rem">
-          <label style="display:flex;gap:.4rem;align-items:center"><input style="width:auto" type="checkbox" name="printer_cut" value="true" checked> automatski rez papira</label>
-          <label style="display:flex;gap:.4rem;align-items:center"><input style="width:auto" type="checkbox" name="printer_drawer" value="true"> otvori ladicu za novac uz ispis</label>
-        </div>
-        <p class="muted">Postojeća blagajna (ista poslovnica + broj uređaja) se ažurira. Podržani su ESC/POS pisači: Epson TM serija, Star (ESC/POS mod), Citizen, Bixolon, Xprinter, Rongta i ostali generički 58/80 mm pisači — bez instalacije drivera. Za Cloud (Star TSP100IV/TSP143IV, mC-Print) na pisaču se u CloudPRNT postavke upiše adresa poslužitelja <code>https://&lt;domena&gt;/cloudprnt</code>, a ovdje MAC adresa pisača (sa samotesta) — pisač tada sam povlači ispis i radi iza NAT-a; više blagajni smije dijeliti isti MAC. Za Epson ePOS (TM-T20IV, TM-m30, TM-T88…) upišite lokalnu IP adresu pisača — ispis šalje <em>preglednik</em>, pa radi i s udaljenim poslužiteljem; na pisaču mora biti isključen „Secure Printing" (web sučelje pisača), a na blagajni jednom otvorite <code>https://&lt;IP-pisača&gt;</code> i prihvatite certifikat.</p>
-        <button class="btn sm" type="submit">Spremi blagajnu</button>
+        <p class="muted">Postojeća blagajna (ista poslovnica + broj uređaja) se preimenuje; postavke pisača ostaju i mijenjaju se na stranici Pisač.</p>
       </form>
     </details>
   </div>

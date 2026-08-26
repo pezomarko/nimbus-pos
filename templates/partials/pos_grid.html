@@ -1,28 +1,26 @@
-<div class="pos-filter">
-  <input type="hidden" id="pos-filter" name="f" value="{{ f }}">
-  <button type="button" class="btn sm {% if f == "products" || f == "services" %}secondary{% endif %}"
-          hx-get="/pos/grid" hx-vals='{"f":""}' hx-include="[name='q']" hx-target="#pos-grid">Sve</button>
-  <button type="button" class="btn sm {% if f != "products" %}secondary{% endif %}"
-          hx-get="/pos/grid" hx-vals='{"f":"products"}' hx-include="[name='q']" hx-target="#pos-grid">📦 Proizvodi</button>
-  <button type="button" class="btn sm {% if f != "services" %}secondary{% endif %}"
-          hx-get="/pos/grid" hx-vals='{"f":"services"}' hx-include="[name='q']" hx-target="#pos-grid">🛠️ Usluge</button>
-</div>
 <div class="pos-products">
+  <button class="pos-product pos-product-new" type="button"
+          onclick="document.getElementById('new-item-dialog').showModal()">
+    <span class="thumb-wrap"><span class="thumb thumb-empty">+</span></span>
+    <span class="name">Nova stavka</span>
+  </button>
   {% for p in items %}
   <button class="pos-product" type="button"
           hx-post="/pos/cart" hx-vals='{"op":"add","product_id":{{ p.id }}}'
           hx-include="#cart-form" hx-target="#cart-panel"
           hx-sync="#cart-panel:queue all" hx-indicator="#cart-busy">
-    {% if let Some(v) = p.img_v %}
-    <img class="thumb" src="/products/{{ p.id }}/image?size=thumb&v={{ v }}" alt="" loading="lazy" draggable="false">
-    {% else if !p.icon.is_empty() %}
-    <span class="thumb thumb-empty"><img class="icon-img-lg" src="/static/icons/{{ p.icon }}.svg" alt="" loading="lazy" draggable="false"></span>
-    {% else %}
-    <span class="thumb thumb-empty">{% if p.is_service %}🛠️{% else %}📦{% endif %}</span>
-    {% endif %}
+    <span class="thumb-wrap">
+      {% if let Some(v) = p.img_v %}
+      <img class="thumb" src="/products/{{ p.id }}/image?size=thumb&v={{ v }}" alt="" loading="lazy" draggable="false">
+      {% else if !p.icon.is_empty() %}
+      <span class="thumb thumb-empty"><img class="icon-img-lg" src="/static/icons/{{ p.icon }}.svg" alt="" loading="lazy" draggable="false"></span>
+      {% else %}
+      <span class="thumb thumb-empty">{% if p.is_service %}🛠️{% else %}📦{% endif %}</span>
+      {% endif %}
+      {% if !p.is_service %}<span class="type-badge" title="{{ p.stock_fmt }}">📦</span>{% endif %}
+      <span class="price-tag">{{ p.price_fmt }} €</span>
+    </span>
     <span class="name">{{ p.name }}</span>
-    <span class="stock">{{ p.stock_fmt }}</span>
-    <span class="price">{{ p.price_fmt }} €</span>
   </button>
   {% endfor %}
   {% if items.is_empty() %}

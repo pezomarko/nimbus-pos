@@ -1,0 +1,15 @@
+{% if rows.is_empty() %}
+  {% if query.is_empty() %}
+  <div class="kpd-row muted-row">Upišite pojam ili šifru za pretragu KPD 2025 popisa…</div>
+  {% else %}
+  <div class="kpd-row muted-row">Nema rezultata za „{{ query }}”.</div>
+  {% endif %}
+{% else %}
+  {% for r in rows %}
+  <button type="button" class="kpd-row" onclick="nimbusPickKpd(this)" data-code="{{ r.code }}">
+    <span class="mono">{{ r.code }}</span>
+    {% if r.suggested %}<span class="badge info">prijedlog</span>{% endif %}
+    <span class="kpd-row-name">{{ r.name }}</span>
+  </button>
+  {% endfor %}
+{% endif %}

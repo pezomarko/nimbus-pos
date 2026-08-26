@@ -25,9 +25,12 @@
     {% if s.role.can_view_reports() %}
     <a class="nav-item {% if active == "einbox" %}active{% endif %}" href="/eracuni" title="eRačuni">📨 <span class="nav-label">eRačuni</span></a>
     {% endif %}
+    <a class="nav-item {% if active == "printer" %}active{% endif %}" href="/printer" title="Pisač">🖨️ <span class="nav-label">Pisač</span></a>
     {% if s.role.can_admin_company() %}
     <a class="nav-item {% if active == "admin" %}active{% endif %}" href="/admin" title="Postavke">⚙️ <span class="nav-label">Postavke</span></a>
     {% endif %}
+    <button class="nav-item nav-context" type="button" title="Operater i poslovnica"
+            hx-get="/context/menu" hx-target="#ctx-modal" hx-swap="innerHTML">👤 <span class="nav-label">{{ s.name }}</span></button>
     <form method="post" action="/logout" class="nav-logout">
       <button class="nav-item" type="submit" title="Odjava">🚪 <span class="nav-label">Odjava</span></button>
     </form>
@@ -36,10 +39,10 @@
       {% if s.role.can_sell() %}
       <button class="ctx-btn" type="button" title="Promjena operatera"
               hx-get="/pos/operators" hx-target="#ctx-modal" hx-swap="innerHTML">
-        <span>👤</span><span class="ctx-label">{{ s.name }}</span><span class="ctx-chev">⇄</span>
+        <span class="avatar sm av-{{ s.avatar_tone }}">{{ s.initials() }}</span><span class="ctx-label">{{ s.name }}</span><span class="ctx-chev">⇄</span>
       </button>
       {% else %}
-      <div class="ctx-static">👤 <span class="ctx-label">{{ s.name }}</span></div>
+      <div class="ctx-static"><span class="avatar sm av-{{ s.avatar_tone }}">{{ s.initials() }}</span><span class="ctx-label">{{ s.name }}</span></div>
       {% endif %}
       <button class="ctx-btn" type="button" title="Promjena poslovnice"
               hx-get="/context/offices" hx-target="#ctx-modal" hx-swap="innerHTML">

@@ -29,7 +29,32 @@ use crate::error::{AppError, AppResult};
 use crate::escpos::{self, PrinterCfg};
 use crate::AppState;
 
-pub async fn load_printer(pool: &sqlx::PgPool, register_id: i64) -> AppResult<PrinterCfg> {
+/// Per-register printer settings as stored — the printer page prefills its
+/// form from these; printing uses the normalized [`PrinterCfg`].
+pub struct PrinterRow {
+    pub mode: String,
+    pub addr: String,
+    pub width: i32,
+    pub charset: String,
+    pub cut: bool,
+    pub drawer: bool,
+}
+
+impl PrinterRow {
+    pub fn cfg(&self) -> PrinterCfg {
+        PrinterCfg {
+            dialect: if self.mode == "cloudprnt" { escpos::Dialect::StarPrnt } else { escpos::Dialect::EscPos },
+            mode: self.mode.clone(),
+            addr: Some(self.addr.trim().to_string()).filter(|a| !a.is_empty()),
+            width: self.width.clamp(24, 64) as usize,
+            ascii_only: self.charset == "ascii",
+            cut: self.cut,
+            drawer: self.drawer,
+        }
+    }
+}
+
+pub async fn load_printer_row(pool: &sqlx::PgPool, register_id: i64) -> AppResult<PrinterRow> {
     let row: (String, Option<String>, i32, String, bool, bool) = sqlx::query_as(
         "SELECT printer_mode, printer_addr, printer_width, printer_charset, printer_cut, printer_drawer
          FROM registers WHERE id = $1",
@@ -37,15 +62,18 @@ pub async fn load_printer(pool: &sqlx::PgPool, register_id: i64) -> AppResult<Pr
     .bind(register_id)
     .fetch_one(pool)
     .await?;
-    Ok(PrinterCfg {
-        dialect: if row.0 == "cloudprnt" { escpos::Dialect::StarPrnt } else { escpos::Dialect::EscPos },
+    Ok(PrinterRow {
         mode: row.0,
-        addr: row.1.filter(|a| !a.trim().is_empty()),
-        width: row.2.clamp(24, 64) as usize,
-        ascii_only: row.3 == "ascii",
+        addr: row.1.unwrap_or_default(),
+        width: row.2,
+        charset: row.3,
         cut: row.4,
         drawer: row.5,
     })
+}
+
+pub async fn load_printer(pool: &sqlx::PgPool, register_id: i64) -> AppResult<PrinterCfg> {
+    Ok(load_printer_row(pool, register_id).await?.cfg())
 }
 
 // ---------- print buttons partial ----------
@@ -55,6 +83,8 @@ pub async fn load_printer(pool: &sqlx::PgPool, register_id: i64) -> AppResult<Pr
 struct PrintButtons {
     mode: String,
     auto: bool,
+    /// Button caption ("🖨️ Ispis"); the transport suffix is appended per mode.
+    label: String,
     print_path: String,
     escpos_path: String,
     rawbt_href: String,
@@ -62,6 +92,36 @@ struct PrintButtons {
     epos_addr: String,
     /// Offer window.print() — only where a printable HTML receipt is on the page.
     browser_fallback: bool,
+}
+
+const PRINT_LABEL: &str = "🖨️ Ispis";
+
+/// Print controls for a pre-rendered job (test slip, drawer kick): server-side
+/// modes post to `print_path`, browser-side modes fetch `escpos_path`; the
+/// bytes are only needed here for the RawBT link, which embeds them.
+pub fn buttons_for_bytes(
+    cfg: &PrinterCfg,
+    label: &str,
+    print_path: &str,
+    escpos_path: &str,
+    bytes: Vec<u8>,
+) -> AppResult<String> {
+    let rawbt_href = if cfg.mode == "rawbt" {
+        format!("rawbt:base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))
+    } else {
+        String::new()
+    };
+    let tpl = PrintButtons {
+        auto: false,
+        label: label.into(),
+        epos_addr: cfg.addr.clone().unwrap_or_default(),
+        mode: cfg.mode.clone(),
+        print_path: print_path.into(),
+        escpos_path: escpos_path.into(),
+        rawbt_href,
+        browser_fallback: false,
+    };
+    tpl.render().map_err(|e| AppError::Bad(e.to_string()))
 }
 
 /// Render the print controls for an invoice, matched to this device's printer.
@@ -82,6 +142,7 @@ pub async fn buttons_for_invoice(
     };
     let tpl = PrintButtons {
         auto: auto && matches!(cfg.mode.as_str(), "network" | "cloudprnt" | "epos") && cfg.addr.is_some(),
+        label: PRINT_LABEL.into(),
         epos_addr: cfg.addr.clone().unwrap_or_default(),
         mode: cfg.mode,
         print_path: format!("/invoices/{invoice_id}/print"),
@@ -104,6 +165,7 @@ pub async fn buttons_for_register(state: &AppState, s: &Session) -> AppResult<St
     };
     let tpl = PrintButtons {
         auto: false,
+        label: PRINT_LABEL.into(),
         epos_addr: cfg.addr.clone().unwrap_or_default(),
         mode: cfg.mode,
         print_path: "/register/print".into(),
@@ -131,7 +193,7 @@ async fn invoice_in_brand(state: &AppState, s: &Session, id: i64) -> AppResult<(
     Ok(())
 }
 
-fn escpos_response(bytes: Vec<u8>) -> Response {
+pub fn escpos_response(bytes: Vec<u8>) -> Response {
     (
         [
             (header::CONTENT_TYPE, "application/octet-stream"),
@@ -192,31 +254,42 @@ pub async fn register_print(
 pub async fn deliver(state: &AppState, cfg: &PrinterCfg, label: &str, bytes: Vec<u8>) -> AppResult<()> {
     if cfg.mode == "cloudprnt" {
         let mac = cfg.addr.clone().ok_or(AppError::Bad(
-            "MAC adresa cloud pisača nije postavljena (Postavke → Blagajne).".into(),
+            "MAC adresa cloud pisača nije postavljena (stranica Pisač).".into(),
         ))?;
         return super::cloudprnt::enqueue(&state.pool, &mac, label, bytes).await;
     }
     send_to_network_printer(cfg, bytes).await
 }
 
-/// Open a raw TCP connection to the printer (JetDirect port 9100 unless the
-/// address carries an explicit port) and push the ESC/POS stream.
-async fn send_to_network_printer(cfg: &PrinterCfg, bytes: Vec<u8>) -> AppResult<()> {
-    use tokio::io::AsyncWriteExt;
+/// `host:port` of a network-mode printer: JetDirect port 9100 unless the
+/// address carries an explicit port.
+pub fn network_addr(cfg: &PrinterCfg) -> AppResult<String> {
     if cfg.mode != "network" {
         return Err(AppError::Bad(
-            "Ova blagajna nema mrežni pisač — provjerite postavke blagajne.".into(),
+            "Ova blagajna nema mrežni pisač — provjerite postavke na stranici Pisač.".into(),
         ));
     }
     let addr = cfg.addr.clone().ok_or(AppError::Bad(
-        "Adresa pisača nije postavljena (Postavke → Blagajne).".into(),
+        "Adresa pisača nije postavljena (stranica Pisač).".into(),
     ))?;
-    let addr = if addr.contains(':') { addr } else { format!("{addr}:9100") };
+    Ok(if addr.contains(':') { addr } else { format!("{addr}:9100") })
+}
+
+/// Open a TCP connection to the network printer with a bounded wait.
+pub async fn connect_network_printer(cfg: &PrinterCfg) -> AppResult<(tokio::net::TcpStream, String)> {
+    let addr = network_addr(cfg)?;
     let connect = tokio::net::TcpStream::connect(&addr);
-    let mut stream = tokio::time::timeout(std::time::Duration::from_secs(5), connect)
+    let stream = tokio::time::timeout(std::time::Duration::from_secs(5), connect)
         .await
         .map_err(|_| AppError::Bad(format!("Pisač {addr} se ne javlja (timeout).")))?
         .map_err(|e| AppError::Bad(format!("Pisač {addr}: {e}")))?;
+    Ok((stream, addr))
+}
+
+/// Push the ESC/POS stream to the register's network printer.
+async fn send_to_network_printer(cfg: &PrinterCfg, bytes: Vec<u8>) -> AppResult<()> {
+    use tokio::io::AsyncWriteExt;
+    let (mut stream, _) = connect_network_printer(cfg).await?;
     stream
         .write_all(&bytes)
         .await

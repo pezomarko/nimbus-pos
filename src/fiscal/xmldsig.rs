@@ -1,4 +1,6 @@
-//! Minimal XML-DSig (enveloped, exclusive C14N, RSA-SHA1) for CIS messages.
+//! Minimal XML-DSig (enveloped, exclusive C14N, RSA-SHA256) for CIS messages.
+//! RSA-SHA1 is rejected in the TEST environment since 1.7.2026 and in
+//! production from 1.1.2027 (spec v2.7).
 //!
 //! We control the XML serialization end-to-end and always emit it in
 //! canonical form (UTF-8, no self-closing tags, namespace decls first,
@@ -27,7 +29,7 @@ pub fn sign_enveloped(
     // 1. Digest of the referenced element. The enveloped-signature transform
     //    removes the Signature element — which is not yet present — so the
     //    digest input is exactly the canonical serialization we were given.
-    let digest = hash(MessageDigest::sha1(), element_xml.as_bytes())?;
+    let digest = hash(MessageDigest::sha256(), element_xml.as_bytes())?;
     let digest_b64 = B64.encode(&digest);
 
     // 2. SignedInfo, serialized in its exclusive-C14N form (the dsig default
@@ -35,20 +37,20 @@ pub fn sign_enveloped(
     let signed_info_c14n = format!(
         "<SignedInfo xmlns=\"{DSIG_NS}\">\
 <CanonicalizationMethod Algorithm=\"http://www.w3.org/2001/10/xml-exc-c14n#\"></CanonicalizationMethod>\
-<SignatureMethod Algorithm=\"http://www.w3.org/2000/09/xmldsig#rsa-sha1\"></SignatureMethod>\
+<SignatureMethod Algorithm=\"http://www.w3.org/2001/04/xmldsig-more#rsa-sha256\"></SignatureMethod>\
 <Reference URI=\"#{id}\">\
 <Transforms>\
 <Transform Algorithm=\"http://www.w3.org/2000/09/xmldsig#enveloped-signature\"></Transform>\
 <Transform Algorithm=\"http://www.w3.org/2001/10/xml-exc-c14n#\"></Transform>\
 </Transforms>\
-<DigestMethod Algorithm=\"http://www.w3.org/2000/09/xmldsig#sha1\"></DigestMethod>\
+<DigestMethod Algorithm=\"http://www.w3.org/2001/04/xmlenc#sha256\"></DigestMethod>\
 <DigestValue>{digest_b64}</DigestValue>\
 </Reference>\
 </SignedInfo>"
     );
 
-    // 3. RSA-SHA1 signature over the canonical SignedInfo.
-    let mut signer = Signer::new(MessageDigest::sha1(), key)?;
+    // 3. RSA-SHA256 signature over the canonical SignedInfo.
+    let mut signer = Signer::new(MessageDigest::sha256(), key)?;
     signer.update(signed_info_c14n.as_bytes())?;
     let signature_b64 = B64.encode(signer.sign_to_vec()?);
 

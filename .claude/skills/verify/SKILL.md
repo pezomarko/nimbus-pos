@@ -42,8 +42,10 @@ curl -s -c cookies.txt -d "username=verify-test&password=test1234" http://127.0.
   (add/inc/dec/remove/clear/add_custom/recalc) and op-specific fields; response
   is the cart partial — grep `name="cart" value=` and `class="sum"`.
 - Checkout: POST `/pos/checkout` with `cart` + `payment=cash|card|transfer`.
-- Fiscalization only fires if the company has a cert configured; dev companies
-  don't, so checkout is safe (zki/jir stay NULL).
+- Fiscalization fires only when the company has a cert AND fiscal_env is not
+  'disabled'. In the dev DB companies 1 (Studio Marcela) and 4 (Nimbus) carry
+  the demo cert and company 4 is on 'test' — checkout as a brand-4 user DOES
+  hit cistest. Use a 'disabled' company for CIS-free checkout tests.
 
 ## Cleanup
 Delete test invoices (`invoice_items` cascade), `office_products` row before

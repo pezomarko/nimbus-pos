@@ -19,6 +19,15 @@ pub struct Config {
     /// Optional path secret for CloudPRNT polling: printers must call
     /// /cloudprnt/{secret} instead of the open /cloudprnt endpoint.
     pub cloudprnt_secret: Option<String>,
+    /// SMTP submission for invoice email (STARTTLS on 587, same relay shape
+    /// as studiomarcela-rs); disabled while SMTP_HOST is empty.
+    pub smtp_host: String,
+    pub smtp_port: u16,
+    pub smtp_username: String,
+    pub smtp_password: String,
+    /// From address — its domain's SPF/DKIM must authorize the relay, so the
+    /// POS host name is irrelevant for deliverability.
+    pub smtp_from: String,
 }
 
 impl Config {
@@ -44,6 +53,11 @@ impl Config {
             eposlovanje_software_id: env::var("EPOSLOVANJE_SOFTWARE_ID")
                 .unwrap_or_else(|_| "NIMBUS-POS-1".into()),
             cloudprnt_secret: env::var("CLOUDPRNT_SECRET").ok().filter(|v| !v.trim().is_empty()),
+            smtp_host: env::var("SMTP_HOST").unwrap_or_default(),
+            smtp_port: env::var("SMTP_PORT").ok().and_then(|v| v.parse().ok()).unwrap_or(587),
+            smtp_username: env::var("SMTP_USERNAME").unwrap_or_default(),
+            smtp_password: env::var("SMTP_PASSWORD").unwrap_or_default(),
+            smtp_from: env::var("SMTP_FROM").unwrap_or_default(),
         }
     }
 }

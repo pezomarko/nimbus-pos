@@ -1035,6 +1035,7 @@ pub async fn pdf(
         totals: vec![],
         note,
         signatures: vec!["Izdao", "Primio"],
+        ..Default::default()
     })?;
     Ok(crate::pdf::response(&format!("narudzbenica-{id}.pdf"), bytes))
 }

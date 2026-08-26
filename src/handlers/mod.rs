@@ -11,6 +11,7 @@ pub mod orders;
 pub mod pos;
 pub mod pricelists;
 pub mod print;
+pub mod printer;
 pub mod products;
 pub mod register;
 pub mod reports;

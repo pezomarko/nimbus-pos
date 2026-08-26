@@ -49,7 +49,7 @@ h2 { font-size: 1.1rem; margin: 0 0 .75rem; }
 a { color: var(--primary); text-decoration: none; }
 
 /* ---- App shell ---- */
-.shell { display: flex; min-height: 100vh; }
+.shell { display: flex; min-height: 100vh; min-height: 100svh; }
 .sidebar {
   width: var(--sidebar-w);
   background: var(--surface);
@@ -88,9 +88,11 @@ a { color: var(--primary); text-decoration: none; }
 .ctx-btn .ctx-chev { color: var(--text-2); font-size: .8rem; }
 .ctx-static { padding: .5rem .5rem; font-size: .85rem; color: var(--text); font-weight: 600; }
 .ctx-meta { padding: .15rem .5rem .45rem; font-size: .72rem; }
-/* Logout as a nav item — visible only in the mobile bottom bar. */
+/* Logout and operator/office entries — visible only in the mobile bottom bar
+   (desktop shows the full sidebar context block instead). */
 .sidebar .nav-logout { display: none; margin: 0; }
 .sidebar .nav-logout .nav-item { background: none; border: 0; cursor: pointer; width: 100%; font: inherit; }
+.sidebar .nav-context { display: none; background: none; border: 0; cursor: pointer; font: inherit; }
 main.content { flex: 1; padding: 1.25rem 1.5rem; max-width: 1280px; min-width: 0; }
 
 /* Collapsible sidebar (icons only) — more grid room on tablets. The state
@@ -127,18 +129,25 @@ main.content { flex: 1; padding: 1.25rem 1.5rem; max-width: 1280px; min-width: 0
   .shell { flex-direction: column; }
   .sidebar {
     width: 100%; height: auto; position: fixed; bottom: 0; top: auto; z-index: 50;
-    flex-direction: row; padding: .25rem .3rem calc(.25rem + env(safe-area-inset-bottom));
+    /* Constant padding on purpose — NEVER env(safe-area-inset-bottom) here:
+       Firefox on Android flips that value mid-scroll (even without
+       viewport-fit=cover), which inflates the bar under the user's finger. */
+    flex-direction: row; padding: .25rem .3rem;
     border-right: 0; border-top: 1px solid var(--border);
     justify-content: flex-start; overflow-x: auto; gap: 0;
     -webkit-overflow-scrolling: touch;
   }
   .sidebar .brand, .sidebar .context, .sidebar .spacer { display: none; }
   .sidebar .nav-logout { display: block; }
-  .sidebar a.nav-item, .sidebar .nav-logout .nav-item {
+  .sidebar .nav-context { display: flex; }
+  .sidebar a.nav-item, .sidebar .nav-context, .sidebar .nav-logout .nav-item {
     flex-direction: column; gap: .05rem; font-size: 1.05rem; padding: .35rem .45rem;
     min-width: 58px; min-height: 52px; justify-content: center; align-items: center; flex-shrink: 0;
   }
   .sidebar .nav-label { display: block; font-size: .58rem; font-weight: 600; }
+  .sidebar .nav-context .nav-label {
+    max-width: 76px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
   main.content { padding: 1rem .75rem 5.5rem; }
 }
 
@@ -223,6 +232,27 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
 .alert.err { background: var(--danger-soft); color: var(--danger); }
 .alert.ok { background: var(--success-soft); color: var(--success); }
 
+/* ---- Printer page: the settings form reveals only what the chosen mode
+   needs (address field, IP vs MAC caption, per-mode hint) — CSS :has(), no JS. */
+.printer-form .addr, .printer-form .lbl-mac, .printer-form .help { display: none; }
+.printer-form:has(select[name="printer_mode"] option[value="network"]:checked) .addr,
+.printer-form:has(select[name="printer_mode"] option[value="epos"]:checked) .addr,
+.printer-form:has(select[name="printer_mode"] option[value="cloudprnt"]:checked) .addr { display: block; }
+.printer-form:has(select[name="printer_mode"] option[value="cloudprnt"]:checked) .lbl-ip { display: none; }
+.printer-form:has(select[name="printer_mode"] option[value="cloudprnt"]:checked) .lbl-mac { display: block; }
+.printer-form:has(select[name="printer_mode"] option[value="browser"]:checked) .help-browser,
+.printer-form:has(select[name="printer_mode"] option[value="network"]:checked) .help-network,
+.printer-form:has(select[name="printer_mode"] option[value="webusb"]:checked) .help-webusb,
+.printer-form:has(select[name="printer_mode"] option[value="rawbt"]:checked) .help-rawbt,
+.printer-form:has(select[name="printer_mode"] option[value="epos"]:checked) .help-epos,
+.printer-form:has(select[name="printer_mode"] option[value="cloudprnt"]:checked) .help-cloudprnt { display: block; }
+.printer-form .checks { display: flex; gap: 1.2rem; flex-wrap: wrap; margin: .2rem 0 .9rem; }
+.printer-form .checks label { display: flex; gap: .45rem; align-items: center; font-size: .9rem; }
+.printer-form .checks input { width: auto; }
+table.kv { font-size: .9rem; border-collapse: collapse; }
+table.kv th { text-align: left; font-weight: 500; color: var(--text-2); padding: .3rem .8rem .3rem 0; white-space: nowrap; vertical-align: top; }
+table.kv td { padding: .3rem 0; }
+
 .toolbar { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; margin-bottom: 1rem; }
 .toolbar .grow { flex: 1; }
 .muted { color: var(--text-2); font-size: .85rem; }
@@ -234,11 +264,12 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
    the cart stacks and a fixed jump bar keeps the total + checkout reachable. */
 .pos-layout { display: grid; grid-template-columns: 1fr minmax(300px, 380px); gap: 1rem; align-items: start; }
 @media (max-width: 719px) { .pos-layout { grid-template-columns: 1fr; } }
-.pos-filter { display: flex; gap: .4rem; margin-bottom: .6rem; flex-wrap: wrap; }
+/* Columns may shrink below their content (long product names, wide rows). */
+.pos-layout > * { min-width: 0; }
+.pos-filter { display: flex; gap: .4rem; flex-wrap: wrap; }
 /* POS toolbar context buttons: the sidebar covers this on desktop, so they
    only show where the sidebar context is hidden (phone bottom-bar layout). */
 .ctx-toolbar-btn { display: none; }
-.ctx-toolbar-btn .trunc { max-width: 26vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 768px) { .ctx-toolbar-btn { display: inline-flex; } }
 
 /* ---- Context dialogs (operator / office switch) ---- */
@@ -301,22 +332,107 @@ dialog.ctx-dlg.dlg-wide { width: min(720px, calc(100vw - 2rem)); }
 .op-go { color: var(--text-2); font-size: 1.25rem; line-height: 1; }
 .op-row.is-current { cursor: default; background: var(--surface-2); }
 .op-row.is-disabled { cursor: default; opacity: .55; }
-.pos-products { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: .6rem; }
+/* ---- Avatars: colored initials, same tone for the same person everywhere
+   (POS strip, operator dialog, sidebar). Tones are keyed by user id in
+   src/avatar.rs; keep TONES there in sync with the .av-N list here. ---- */
+.avatar {
+  display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;
+  width: 40px; height: 40px; border-radius: 50%;
+  background: var(--av, var(--text-2)); color: #fff;
+  font-weight: 700; font-size: .85rem; letter-spacing: .02em; line-height: 1;
+  user-select: none; -webkit-user-select: none;
+}
+.avatar.sm { width: 28px; height: 28px; font-size: .66rem; }
+.avatar.lg { width: 60px; height: 60px; font-size: 1.3rem; }
+.avatar.xl { width: 72px; height: 72px; font-size: 1.55rem; }
+.av-0 { --av: #0d9488; } .av-1 { --av: #e11d48; } .av-2 { --av: #7c3aed; }
+.av-3 { --av: #b45309; } .av-4 { --av: #0284c7; } .av-5 { --av: #db2777; }
+.av-6 { --av: #15803d; } .av-7 { --av: #c2410c; } .av-8 { --av: #4f46e5; }
+.av-9 { --av: #4d7c0f; }
+.ctx-btn .avatar, .ctx-static .avatar { margin-right: .1rem; }
+.ctx-static { display: flex; align-items: center; gap: .45rem; }
+.op-row .avatar { margin-left: -.15rem; }
+.op-row .op-glyph { width: 40px; text-align: center; font-size: 1.3rem; line-height: 1; flex: 0 0 auto; }
+
+/* Operator tiles: profile-picker style — big avatar, name under it, the whole
+   tile is the tap target (≥ 84×100 px). Used by the "Tko prodaje?" dialog. */
+.op-tile {
+  position: relative; display: flex; flex-direction: column; align-items: center; gap: .4rem;
+  width: 88px; min-height: 104px; padding: .55rem .25rem .45rem;
+  border-radius: 14px; border: 1px solid transparent; background: none;
+  font-family: inherit; color: var(--text-2); cursor: pointer; touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent; transition: background-color .1s, border-color .1s;
+}
+.op-tile .op-name {
+  max-width: 100%; font-size: .8rem; font-weight: 600; line-height: 1.2; text-align: center;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.op-tile .op-hint { max-width: 100%; font-size: .68rem; line-height: 1.2; color: var(--text-2); text-align: center; }
+.op-tile .avatar { transition: transform .08s; }
+@media (hover: hover) { .op-tile:not(:disabled):hover { background: var(--surface-2); color: var(--text); } }
+.op-tile:not(:disabled):active { background: var(--surface-2); }
+.op-tile:not(:disabled):active .avatar { transform: scale(.92); }
+.op-tile:focus { outline: none; }
+.op-tile:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+/* Cart header: "Račun" + the operator on the register; tapping the pill
+   opens the "Tko prodaje?" dialog (one tap to switch from the cart). */
+.cart-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .6rem; }
+.cart-head h2 { display: flex; align-items: center; gap: .5rem; margin: 0; }
+.op-current {
+  display: inline-flex; align-items: center; gap: .45rem; min-height: 44px; max-width: 60%;
+  padding: .2rem .65rem .2rem .25rem; border-radius: 999px;
+  background: var(--surface-2); border: 1px solid var(--border);
+  font-family: inherit; font-size: .9rem; font-weight: 600; color: var(--text);
+  cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+}
+.op-current .avatar { width: 36px; height: 36px; font-size: .8rem; }
+.op-current-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.op-current-chev { color: var(--text-2); font-size: .85rem; }
+@media (hover: hover) { .op-current:hover { border-color: var(--primary); } }
+.op-current:active { background: var(--primary-soft); border-color: var(--primary); }
+.op-current:focus { outline: none; }
+.op-current:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+/* Dialog grid: bordered card tiles, full names allowed to wrap to two lines. */
+dialog.ctx-dlg.dlg-ops { width: min(620px, calc(100vw - 2rem)); }
+.op-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: .5rem; }
+.op-tile.card-tile {
+  width: auto; min-height: 136px; padding: .85rem .4rem .7rem; gap: .5rem;
+  background: var(--surface); border-color: var(--border); color: var(--text);
+}
+.op-tile.card-tile .op-name {
+  white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  font-size: .85rem;
+}
+@media (hover: hover) { .op-tile.card-tile:hover { border-color: var(--primary); background: var(--surface); } }
+.op-tile.card-tile:active { border-color: var(--primary); background: var(--primary-soft); }
+.pos-products { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: .45rem; }
 .pos-product {
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
-  padding: .7rem .8rem; cursor: pointer; text-align: left; font: inherit; color: var(--text);
-  display: flex; flex-direction: column; gap: .25rem; min-height: 84px;
+  padding: .4rem; cursor: pointer; text-align: left; font: inherit; color: var(--text);
+  display: flex; flex-direction: column; gap: .3rem;
   transition: border-color .1s, transform .05s;
 }
 @media (hover: hover) { .pos-product:hover { border-color: var(--primary); } }
 .pos-product:active { transform: scale(.97); border-color: var(--primary); }
-.pos-product .name { font-weight: 600; font-size: .88rem; line-height: 1.25; }
-.pos-product .price { color: var(--primary); font-weight: 700; font-variant-numeric: tabular-nums; margin-top: auto; }
-.pos-product .stock { font-size: .72rem; color: var(--text-2); }
+.pos-product .name { font-weight: 600; font-size: .8rem; line-height: 1.2; }
+.pos-product .thumb-wrap { position: relative; display: block; }
+/* Overlays sit on the photo; surface+border pills stay readable on both the
+   white product JPEGs and the surface-2 empty-thumb in either theme. */
+.pos-product .type-badge {
+  position: absolute; top: .2rem; left: .2rem; font-size: .68rem; line-height: 1;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 5px;
+  padding: .12rem .18rem;
+}
+.pos-product .price-tag {
+  position: absolute; right: .2rem; bottom: .2rem; font-size: .74rem; line-height: 1.2;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 5px;
+  padding: .1rem .3rem; color: var(--primary); font-weight: 700; font-variant-numeric: tabular-nums;
+}
 /* Product photos: contain (never crop) on white — the stored JPEGs are
    composited onto white, so the letterbox blends into the image. */
 .pos-product .thumb {
-  width: 100%; height: 72px; object-fit: contain; border-radius: 6px;
+  width: 100%; height: 68px; object-fit: contain; border-radius: 6px;
   background: var(--surface-2); pointer-events: none;
 }
 .pos-product img.thumb { background: #fff; }
@@ -324,6 +440,10 @@ dialog.ctx-dlg.dlg-wide { width: min(720px, calc(100vw - 2rem)); }
   display: flex; align-items: center; justify-content: center;
   font-size: 1.6rem; opacity: .45;
 }
+.pos-product-new { background: var(--success); border-color: var(--success); color: #fff; }
+.pos-product-new .thumb-empty { background: none; opacity: 1; font-size: 2.4rem; font-weight: 300; }
+@media (hover: hover) { .pos-product-new:hover { border-color: var(--success); filter: brightness(1.08); } }
+.pos-product-new:active { border-color: var(--success); }
 .product-thumb {
   width: 36px; height: 36px; object-fit: contain; border-radius: 6px;
   background: var(--surface-2); display: inline-flex; align-items: center; justify-content: center;
@@ -382,10 +502,13 @@ img.product-thumb { background: #fff; }
 .pay-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; margin-top: .5rem; }
 .quick-cash { display: flex; gap: .5rem; margin: .4rem 0 .6rem; }
 .quick-cash .btn { flex: 1; }
+.confirm-lines { display: flex; flex-direction: column; gap: .3rem; margin: .6rem 0 0; max-height: 38vh; overflow-y: auto; scrollbar-width: thin; }
+.confirm-line { display: flex; justify-content: space-between; gap: 1rem; font-variant-numeric: tabular-nums; }
+.confirm-line[hidden] { display: none; }
 /* Fixed total shortcut when the cart is below the grid (phones). */
 .cart-jump {
   display: none; position: fixed; left: .75rem; right: .75rem;
-  bottom: calc(4.6rem + env(safe-area-inset-bottom)); z-index: 40;
+  bottom: 4.6rem; z-index: 40;
   background: var(--primary); color: #fff; text-align: center; font-weight: 700;
   padding: .85rem; border-radius: 12px; box-shadow: var(--shadow); font-size: 1.05rem;
 }
@@ -432,3 +555,21 @@ img.product-thumb { background: #fff; }
 }
 #toast .t { background: var(--text); color: var(--bg); padding: .6rem 1.1rem; border-radius: 8px; font-size: .9rem; box-shadow: var(--shadow); animation: toast-in .2s ease-out; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(8px); } }
+
+/* ---- KPD classification picker (product editor) ---- */
+div.field { display: block; margin-bottom: .8rem; font-size: .85rem; font-weight: 500; }
+div.field > span { display: block; margin-bottom: .3rem; color: var(--text-2); }
+.kpd-picker { position: relative; }
+.kpd-results { position: absolute; top: 100%; left: 0; min-width: 100%; width: max-content;
+  max-width: min(480px, 90vw); z-index: 40; background: var(--surface);
+  border: 1px solid var(--border); border-radius: var(--radius);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, .14); max-height: 250px; overflow-y: auto; }
+.kpd-results:empty { display: none; }
+.kpd-row { display: flex; gap: .45rem; align-items: baseline; width: 100%; text-align: left;
+  padding: .45rem .6rem; border: 0; border-bottom: 1px solid var(--border); background: none;
+  cursor: pointer; font-size: .8rem; font-weight: 400; color: var(--text); }
+.kpd-row:last-child { border-bottom: 0; }
+.kpd-row:hover { background: var(--primary-soft); }
+.kpd-row .mono { flex-shrink: 0; }
+.kpd-row.muted-row { cursor: default; color: var(--text-2); }
+.kpd-row.muted-row:hover { background: none; }

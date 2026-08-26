@@ -1,0 +1,127 @@
+<div id="printer-panel">
+  <div class="grid cols-2">
+    <div>
+      <div class="card">
+        <h2>{{ office_name }} · {{ register_name }}</h2>
+        {% if foreign %}
+        <div class="alert err">Ovo nije blagajna uređaja na kojem ste prijavljeni — uređujete pisač druge blagajne iz Postavki.
+          Mrežni i CloudPRNT test stižu na njezin pisač; USB / ePOS / Bluetooth ispis ide s ovog uređaja.
+          <a href="/admin#registers-card">← natrag na Postavke</a></div>
+        {% endif %}
+        <table class="kv">
+          <tr><th>Način ispisa</th><td><span class="badge {% if mode == "browser" %}info{% else %}ok{% endif %}">{{ mode_label }}</span></td></tr>
+          {% if mode != "browser" %}
+          <tr><th>Širina papira</th><td>{% if width >= 42 %}80 mm ({{ width }} znakova){% else %}58 mm ({{ width }} znaka){% endif %}</td></tr>
+          <tr><th>Znakovi</th><td>{% if charset == "ascii" %}ASCII (c, s, z){% else %}CP852 (č, ć, š, ž, đ){% endif %}</td></tr>
+          <tr><th>Rez papira</th><td>{% if cut %}automatski{% else %}ne{% endif %}</td></tr>
+          <tr><th>Ladica</th><td>{% if drawer %}otvara se uz ispis{% else %}ne otvara se uz ispis{% endif %}</td></tr>
+          {% endif %}
+        </table>
+        <p class="muted" style="margin:.6rem 0 0">{{ company_name }}</p>
+      </div>
+
+      <div class="card">
+        <h2>Testni ispis</h2>
+        {% if mode == "browser" %}
+        <p class="muted" style="margin-bottom:0">Ova blagajna nema termalni pisač — računi se ispisuju iz preglednika. Za termalni pisač odaberite način ispisa u postavkama.</p>
+        {% else %}
+        <p class="muted">Listić ispisuje hrvatske znakove, ravnalo širine, podebljano i dvostruko pismo, QR kod i rez — sve što koristi i pravi račun — te postavke s kojima je ispisan.</p>
+        <div class="toolbar" style="margin-bottom:.5rem">
+          {{ test_buttons|safe }}
+          {{ drawer_buttons|safe }}
+          {% if mode == "network" %}<button class="btn secondary" type="button" hx-post="/printer/ping{{ q }}" hx-swap="none">📡 Provjeri vezu</button>{% endif %}
+          {% if !printer_host.is_empty() %}<a class="btn secondary" href="https://{{ printer_host }}/" target="_blank" rel="noopener" hx-boost="false" title="Web sučelje pisača (Web Config) — otvara se u novoj kartici">⚙️ Web sučelje pisača</a>{% endif %}
+        </div>
+        {% if !printer_host.is_empty() %}
+        <p class="muted">Web sučelje pisača: <a href="https://{{ printer_host }}/" target="_blank" rel="noopener" hx-boost="false">https://{{ printer_host }}/</a>
+          (ako ne otvara, <a href="http://{{ printer_host }}/" target="_blank" rel="noopener" hx-boost="false">http://{{ printer_host }}/</a>).
+          Upozorenje o certifikatu je normalno — pisač ima vlastiti (samopotpisani) certifikat: <em>Napredno → Nastavi</em> i certifikat je prihvaćen za ovaj uređaj.
+          Prijava: korisničko ime prazno, lozinka = <strong>serijski broj pisača</strong> (samotest ili naljepnica).
+          Postavke pisača (Epson Web Config): <em>Print Settings → Printing Control → Print Speed</em> — Level1 (sporo) … Level10/13 (brzo); niža razina = tiši i uredniji ispis.
+          <em>Secure Printing → Disable</em> za ePOS. Gumb <em>Set</em> sprema i sam ponovno pokreće pisač.</p>
+        {% endif %}
+        {% if mode == "epos" %}<p class="muted" style="margin-bottom:0">Ispis šalje ovaj preglednik izravno na pisač u lokalnoj mreži. Ako ne prolazi: u web sučelju pisača isključite „Secure Printing" (ePOS-Print), a u ovom pregledniku jednom otvorite gornju https adresu i prihvatite certifikat — inače preglednik tiho odbija slanje.</p>{% endif %}
+        {% if mode == "webusb" %}<p class="muted" style="margin-bottom:0">Radi u Chromeu / Edgeu. Prvi ispis otvara izbornik USB uređaja — odaberite pisač, izbor se pamti.</p>{% endif %}
+        {% if mode == "rawbt" %}<p class="muted" style="margin-bottom:0">Android: instalirajte aplikaciju RawBT i u njoj uparite Bluetooth (ili USB) pisač; gumb otvara RawBT s listićem.</p>{% endif %}
+        {% if mode == "cloudprnt" %}<p class="muted" style="margin-bottom:0">Test ulazi u red za ispis; pisač ga preuzima pri sljedećem javljanju (svakih par sekundi dok je online).</p>{% endif %}
+        {% if mode == "network" %}<p class="muted" style="margin-bottom:0">„Provjeri vezu" samo otvara spoj na pisač (bez papira) — razdvaja „pisač nedostupan" od „pisač ispisuje krivo".</p>{% endif %}
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Postavke pisača</h2>
+      {% if can_edit %}
+      <form class="printer-form" hx-post="/printer/settings" hx-target="#printer-panel" hx-swap="outerHTML">
+        <input type="hidden" name="register_id" value="{{ register_id }}">
+        <label class="field"><span>Način ispisa</span>
+          <select name="printer_mode">
+            <option value="browser" {% if mode == "browser" %}selected{% endif %}>bez pisača — ispis iz preglednika</option>
+            <option value="network" {% if mode == "network" %}selected{% endif %}>mrežni pisač (Ethernet / WiFi, port 9100)</option>
+            <option value="epos" {% if mode == "epos" %}selected{% endif %}>Epson ePOS — preglednik šalje na pisač u lokalnoj mreži</option>
+            <option value="cloudprnt" {% if mode == "cloudprnt" %}selected{% endif %}>Star CloudPRNT — pisač sam dohvaća ispis</option>
+            <option value="webusb" {% if mode == "webusb" %}selected{% endif %}>USB pisač (WebUSB — Chrome / Edge)</option>
+            <option value="rawbt" {% if mode == "rawbt" %}selected{% endif %}>Bluetooth — Android + RawBT</option>
+          </select>
+        </label>
+        <label class="field addr">
+          <span class="lbl-ip">IP adresa pisača (port 9100 ako nije naveden)</span>
+          <span class="lbl-mac">MAC adresa pisača (piše na samotestu, npr. 00:11:62:aa:bb:cc)</span>
+          <input name="printer_addr" value="{{ addr }}" placeholder="192.168.1.50" autocomplete="off" spellcheck="false">
+        </label>
+        <div class="form-row">
+          <label class="field"><span>Širina papira</span>
+            <select name="printer_width">
+              <option value="48" {% if width >= 42 %}selected{% endif %}>80 mm (48 znakova)</option>
+              <option value="32" {% if width < 42 %}selected{% endif %}>58 mm (32 znaka)</option>
+            </select>
+          </label>
+          <label class="field"><span>Hrvatski znakovi</span>
+            <select name="printer_charset">
+              <option value="cp852" {% if charset != "ascii" %}selected{% endif %}>CP852 — č, ć, š, ž, đ</option>
+              <option value="ascii" {% if charset == "ascii" %}selected{% endif %}>ASCII — c, s, z (stariji pisači)</option>
+            </select>
+          </label>
+        </div>
+        <div class="checks">
+          <label><input type="checkbox" name="printer_cut" value="true" {% if cut %}checked{% endif %}> automatski rez papira</label>
+          <label><input type="checkbox" name="printer_drawer" value="true" {% if drawer %}checked{% endif %}> otvori ladicu uz ispis</label>
+        </div>
+        <p class="muted help help-browser">Bez termalnog pisača: račun se ispisuje iz preglednika (A4 / PDF). Odaberite ovo i kad je pisač privremeno u kvaru — prodaja ne smije stati.</p>
+        <p class="muted help help-network">Poslužitelj šalje ispis izravno na pisač (Epson TM, Star u ESC/POS modu, Citizen, Bixolon, Xprinter, Rongta…). Radi samo kad su poslužitelj i pisač u istoj mreži — uz udaljeni poslužitelj koristite Epson ePOS ili Star CloudPRNT.</p>
+        <p class="muted help help-epos">Epson TM-T20IV, TM-m30, TM-T88… s mrežnim sučeljem. Ispis šalje preglednik blagajne, pa radi i s udaljenim poslužiteljem. Na pisaču isključite „Secure Printing", a na blagajni jednom otvorite https://&lt;IP-pisača&gt; i prihvatite certifikat.</p>
+        <p class="muted help help-cloudprnt">Star TSP100IV / TSP143IV, mC-Print… Pisač sam povlači ispis s poslužitelja — radi iza NAT-a, bez otvaranja portova. Adresu poslužitelja za pisač vidite dolje nakon spremanja. Više blagajni smije dijeliti isti pisač.</p>
+        <p class="muted help help-webusb">USB pisač spojen na ovo računalo; preglednik (Chrome / Edge) šalje ispis bez drivera.</p>
+        <p class="muted help help-rawbt">Android tablet + aplikacija RawBT: Bluetooth ili USB pisač uparen u RawBT-u.</p>
+        <button class="btn" type="submit">Spremi postavke</button>
+      </form>
+      {% else %}
+      <p class="muted" style="margin-bottom:0">Postavke pisača može mijenjati voditelj ili vlasnik. Testni ispis možete pokrenuti i sami.</p>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if mode == "cloudprnt" %}
+  <div class="card">
+    <h2>Star CloudPRNT — pisač {{ cloud_mac }}</h2>
+    <p>
+      {% if cloud_online %}<span class="badge ok">online</span>{% else %}<span class="badge err">offline</span>{% endif %}
+      <span class="muted">zadnje javljanje: {{ cloud_seen }}{% if !cloud_status.is_empty() %} · status <span class="mono">{{ cloud_status }}</span>{% endif %}</span>
+    </p>
+    <p class="muted">U web sučelju pisača (CloudPRNT) upišite adresu poslužitelja <code>{{ cloud_url }}</code>, interval javljanja ~5 s.</p>
+    <h3 style="font-size:.95rem;margin:.8rem 0 .4rem">Red za ispis{% if cloud_queued > 0 %} — {{ cloud_queued }} čeka{% endif %}</h3>
+    <div class="table-wrap">
+      <table class="data">
+        <thead><tr><th>Kada</th><th>Što</th><th>Stanje</th></tr></thead>
+        <tbody>
+          {% for j in cloud_jobs %}
+          <tr><td>{{ j.when }}</td><td>{{ j.label }}</td><td><span class="badge {{ j.badge }}">{{ j.status }}</span>{% if !j.code.is_empty() %} <span class="mono muted">{{ j.code }}</span>{% endif %}</td></tr>
+          {% endfor %}
+          {% if cloud_jobs.is_empty() %}<tr><td colspan="3" class="muted">Još nema poslova za ovaj pisač.</td></tr>{% endif %}
+        </tbody>
+      </table>
+    </div>
+    <button class="btn secondary sm" type="button" style="margin-top:.6rem" hx-get="/printer/panel{{ q }}" hx-target="#printer-panel" hx-swap="outerHTML">↻ Osvježi</button>
+  </div>
+  {% endif %}
+</div>

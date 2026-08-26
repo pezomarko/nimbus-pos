@@ -6,22 +6,40 @@
     <div class="toolbar">
       <input type="search" name="q" placeholder="Traži proizvod ili skeniraj barkod…"
              hx-get="/pos/grid" hx-trigger="input changed delay:250ms, search" hx-target="#pos-grid"
-             hx-include="#pos-filter" autocomplete="off" style="max-width:420px">
-      <button class="btn success" type="button"
-              onclick="document.getElementById('new-item-dialog').showModal()">➕ Nova stavka</button>
-      <div class="grow"></div>
-      <button class="btn secondary sm ctx-toolbar-btn" type="button" title="Promjena poslovnice"
-              hx-get="/context/offices" hx-target="#ctx-modal" hx-swap="innerHTML">📍 <span class="trunc">{{ s.office_name }}</span></button>
-      <button class="btn secondary sm ctx-toolbar-btn" type="button" title="Promjena operatera"
-              hx-get="/pos/operators" hx-target="#ctx-modal" hx-swap="innerHTML">👤 <span class="trunc">{{ s.name }}</span></button>
+             hx-include="#pos-filter" autocomplete="off" style="flex:1;min-width:200px;max-width:420px">
+      <button class="btn secondary sm ctx-toolbar-btn" type="button" title="Operater i poslovnica"
+              hx-get="/context/menu" hx-target="#ctx-modal" hx-swap="innerHTML">👤</button>
+      <div class="pos-filter">
+        <input type="hidden" id="pos-filter" name="f" value="{{ f }}">
+        <button type="button" class="btn sm {% if f == "products" || f == "services" %}secondary{% endif %}"
+                onclick="nimbusPosFilter(this, '')"
+                hx-get="/pos/grid" hx-vals='{"f":""}' hx-include="[name='q']" hx-target="#pos-grid">Sve</button>
+        <button type="button" class="btn sm {% if f != "products" %}secondary{% endif %}"
+                onclick="nimbusPosFilter(this, 'products')"
+                hx-get="/pos/grid" hx-vals='{"f":"products"}' hx-include="[name='q']" hx-target="#pos-grid">📦 Proizvodi</button>
+        <button type="button" class="btn sm {% if f != "services" %}secondary{% endif %}"
+                onclick="nimbusPosFilter(this, 'services')"
+                hx-get="/pos/grid" hx-vals='{"f":"services"}' hx-include="[name='q']" hx-target="#pos-grid">🛠️ Usluge</button>
+      </div>
     </div>
     <div id="pos-grid">
       {% include "partials/pos_grid.html" %}
     </div>
   </section>
   <aside class="pos-cart">
-    <div class="card" id="cart-panel">
-      {{ cart_html|safe }}
+    <div class="card" id="cart-card">
+      <div class="cart-head">
+        <h2>Račun <span id="cart-busy" class="htmx-indicator spinner" aria-hidden="true"></span></h2>
+        <button class="op-current" type="button" title="Promjena operatera — {{ s.name }}"
+                hx-get="/pos/operators" hx-target="#ctx-modal" hx-swap="innerHTML">
+          <span class="avatar av-{{ s.avatar_tone }}">{{ s.initials() }}</span>
+          <span class="op-current-name">{{ s.short_name() }}</span>
+          <span class="op-current-chev" aria-hidden="true">⇄</span>
+        </button>
+      </div>
+      <div id="cart-panel">
+        {{ cart_html|safe }}
+      </div>
     </div>
   </aside>
 </div>

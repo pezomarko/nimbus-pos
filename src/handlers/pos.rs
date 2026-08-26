@@ -72,56 +72,6 @@ struct PosPage {
     items: Vec<GridItem>,
     cart_html: String,
     f: String,
-    /// Operators of this office (plus brand-wide floaters) for the one-tap
-    /// switch strip; empty when the current user is the only one.
-    ops: Vec<StripOp>,
-}
-
-pub struct StripOp {
-    pub id: i64,
-    /// "Ana K." — first name plus last-name initial.
-    pub label: String,
-    /// "AK" — shown inside the avatar circle.
-    pub initials: String,
-    pub current: bool,
-}
-
-/// "Ana Kovačević" → ("Ana K.", "AK"); single-word names pass through.
-fn strip_op_names(full: &str) -> (String, String) {
-    let mut words = full.split_whitespace();
-    let first = words.next().unwrap_or("?");
-    let last_initial = words.next_back().and_then(|w| w.chars().next());
-    let first_initial: String = first.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
-    match last_initial {
-        Some(li) => {
-            let li: String = li.to_uppercase().collect();
-            (format!("{first} {li}."), format!("{first_initial}{li}"))
-        }
-        None => (first.to_string(), first_initial),
-    }
-}
-
-/// Operators sharing this office's register, for the POS switch strip.
-async fn load_strip_ops(state: &AppState, s: &Session) -> AppResult<Vec<StripOp>> {
-    let rows: Vec<(i64, String)> = sqlx::query_as(
-        "SELECT u.id, u.display_name FROM users u
-         WHERE (u.brand_id = $1 OR u.role = 'admin') AND u.active
-           AND (u.office_id IS NULL OR u.office_id = $2 OR u.id = $3)
-           AND u.role IN ('admin', 'owner', 'manager', 'cashier')
-         ORDER BY u.display_name",
-    )
-    .bind(s.brand_id)
-    .bind(s.office_id)
-    .bind(s.sub)
-    .fetch_all(&state.pool)
-    .await?;
-    Ok(rows
-        .into_iter()
-        .map(|(id, name)| {
-            let (label, initials) = strip_op_names(&name);
-            StripOp { id, label, initials, current: id == s.sub }
-        })
-        .collect())
 }
 
 #[derive(Template)]
@@ -241,8 +191,7 @@ pub async fn screen(State(state): State<AppState>, s: Session) -> AppResult<Html
     }
     let cart = build_cart_view(&state, &s, &CartForm::default(), vec![]).await?;
     let cart_html = cart.render().map_err(|e| AppError::Bad(e.to_string()))?;
-    let ops = load_strip_ops(&state, &s).await?;
-    super::html(PosPage { s, active: "pos", items, cart_html, f: f.to_string(), ops })
+    super::html(PosPage { s, active: "pos", items, cart_html, f: f.to_string() })
 }
 
 pub async fn grid(
@@ -991,6 +940,8 @@ pub struct OperatorRow {
     pub id: i64,
     pub name: String,
     pub hint: String,
+    pub initials: String,
+    pub tone: u8,
 }
 
 #[derive(Template)]
@@ -1008,8 +959,8 @@ struct OperatorsPartial {
 /// Fragment: operators of this brand available for switching, closest first.
 pub async fn operators(State(state): State<AppState>, s: Session) -> AppResult<Html<String>> {
     s.require(s.role.can_sell())?;
-    let rows: Vec<(i64, String, String, String, i16)> = sqlx::query_as(
-        "SELECT u.id, u.display_name,
+    let rows: Vec<(i64, String, i16, String, String, i16)> = sqlx::query_as(
+        "SELECT u.id, u.display_name, u.avatar_tone,
                 COALESCE(o.name, ''), COALESCE(c.name, ''),
                 CASE WHEN u.office_id IS NULL OR u.office_id = $3 THEN 0
                      WHEN c.id = $4 THEN 1 ELSE 2 END::int2 AS grp
@@ -1028,7 +979,7 @@ pub async fn operators(State(state): State<AppState>, s: Session) -> AppResult<H
     .await?;
 
     let (mut same_office, mut same_company, mut others) = (vec![], vec![], vec![]);
-    for (id, name, office, company, grp) in rows {
+    for (id, name, tone, office, company, grp) in rows {
         let (hint, bucket) = match grp {
             0 => (
                 if office.is_empty() { "sve poslovnice".to_string() } else { String::new() },
@@ -1037,7 +988,13 @@ pub async fn operators(State(state): State<AppState>, s: Session) -> AppResult<H
             1 => (office, &mut same_company),
             _ => (format!("{company} · {office}"), &mut others),
         };
-        bucket.push(OperatorRow { id, name, hint });
+        bucket.push(OperatorRow {
+            initials: crate::avatar::initials(&name),
+            tone: crate::avatar::tone(tone),
+            id,
+            name,
+            hint,
+        });
     }
     super::html(OperatorsPartial { same_office, same_company, others })
 }
@@ -1058,8 +1015,8 @@ pub async fn switch_operator(
 ) -> AppResult<axum::response::Response> {
     use axum::response::IntoResponse;
     s.require(s.role.can_sell())?;
-    let row: Option<(String, crate::auth::Role, Option<String>)> = sqlx::query_as(
-        "SELECT display_name, role, oib FROM users
+    let row: Option<(String, crate::auth::Role, Option<String>, i16)> = sqlx::query_as(
+        "SELECT display_name, role, oib, avatar_tone FROM users
          WHERE id = $1 AND (brand_id = $2 OR role = 'admin') AND active
            AND role IN ('admin', 'owner', 'manager', 'cashier')",
     )
@@ -1067,7 +1024,7 @@ pub async fn switch_operator(
     .bind(s.brand_id)
     .fetch_optional(&state.pool)
     .await?;
-    let Some((name, role, oib)) = row else {
+    let Some((name, role, oib, tone)) = row else {
         return Err(AppError::Bad("Operater nije dostupan.".into()));
     };
 
@@ -1076,6 +1033,7 @@ pub async fn switch_operator(
         name,
         role,
         oib: oib.map(|v| v.trim().to_string()),
+        avatar_tone: crate::avatar::tone(tone),
         ..s
     };
     let cookie = crate::auth::issue_cookie(&state, session)?;

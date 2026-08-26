@@ -1,0 +1,24 @@
+<div class="card" id="email-panel">
+  <h2>Slanje e-mailom</h2>
+  {% if !configured %}
+  <p class="muted">Slanje e-maila nije konfigurirano (SMTP_* varijable na poslužitelju).</p>
+  {% else %}
+  {% if !flash_ok.is_empty() %}
+  <div class="alert ok" style="margin-bottom:.6rem">{{ flash_ok }}</div>
+  {% endif %}
+  {% if !sent_at.is_empty() %}
+  <p><span class="badge ok">poslano</span> {{ sent_at }} · <span class="mono">{{ sent_to }}</span></p>
+  {% endif %}
+  {% if !error.is_empty() %}
+  <div class="alert err" style="margin-bottom:.6rem">Zadnje slanje nije uspjelo: {{ error }}</div>
+  {% endif %}
+  <form hx-post="/invoices/{{ invoice_id }}/email" hx-target="#email-panel" hx-swap="outerHTML"
+        hx-disabled-elt="find button" class="form-row">
+    <label class="field" style="margin:0;flex:1;min-width:220px"><span>E-mail primatelja</span>
+      <input type="email" name="to" value="{{ to }}" required placeholder="kupac@example.com"></label>
+    <button class="btn sm" style="align-self:end" type="submit">📧 Pošalji PDF računa</button>
+  </form>
+  <p class="muted" style="margin-top:.5rem">Šalje A4 PDF računa u privitku i čeka odgovor poslužitelja —
+    odbijanje (npr. pun sandučić) prikazuje se odmah ovdje.</p>
+  {% endif %}
+</div>

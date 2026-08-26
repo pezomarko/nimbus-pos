@@ -19,6 +19,9 @@
       {{ print_html|safe }}
       <a class="btn secondary" href="/invoices/{{ id }}/receipt" target="_blank">Pregled za ispis</a>
       <a class="btn secondary" href="/invoices/{{ id }}/pdf" target="_blank">📄 PDF A4</a>
+      {% if is_transfer %}
+      <a class="btn secondary" href="/invoices/{{ id }}/hub3" target="_blank">🏦 Uplatnica</a>
+      {% endif %}
       {% if fiscal == "pending" %}
       <button class="btn" hx-post="/invoices/{{ id }}/fiscalize" hx-target="#invoice-actions" hx-swap="beforebegin">Fiskaliziraj sada</button>
       {% endif %}
@@ -39,6 +42,7 @@
   </div>
   <div>
     <div hx-get="/invoices/{{ id }}/einvoice" hx-trigger="load" hx-swap="outerHTML"></div>
+    <div hx-get="/invoices/{{ id }}/email" hx-trigger="load" hx-swap="outerHTML"></div>
     <div class="card">
       {{ receipt_html|safe }}
     </div>

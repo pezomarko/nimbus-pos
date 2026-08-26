@@ -119,6 +119,7 @@ struct DetailPage {
     fiscal: &'static str,
     fiscal_error: String,
     is_storno: bool,
+    is_transfer: bool,
     items: Vec<(String, String, String, String)>, // name, qty, price, total
     receipt_html: String,
     print_html: String,
@@ -172,6 +173,7 @@ pub async fn detail(
         jir: jir.unwrap_or_default(),
         fiscal_error: ferr.unwrap_or_default(),
         is_storno: rev.is_some(),
+        is_transfer: pay == PaymentMethod::Transfer,
         items: items
             .into_iter()
             .map(|(n, q, p, t)| (n, q.normalize().to_string(), eur(p), eur(t)))
@@ -188,6 +190,8 @@ pub struct Receipt {
     pub company_addr: String,
     pub company_oib: String,
     pub office: String,
+    /// Adresa poslovnog prostora u kojem je račun izdan (obavezan podatak).
+    pub office_addr: String,
     pub display_number: String,
     pub issued: String,
     pub operator: String,
@@ -214,9 +218,10 @@ pub struct Receipt {
 
 /// Load receipt data for an invoice (shared by the HTML and ESC/POS renderers).
 pub async fn load_receipt(state: &AppState, invoice_id: i64) -> AppResult<Receipt> {
-    let row: Option<(String, String, String, String, String, DateTime<Utc>, PaymentMethod, Decimal, Decimal, Option<String>, Option<String>, String, bool, Decimal, Option<Decimal>)> =
+    let row: Option<(String, String, String, String, String, String, DateTime<Utc>, PaymentMethod, Decimal, Decimal, Option<String>, Option<String>, String, bool, Decimal, Option<Decimal>)> =
         sqlx::query_as(
-            "SELECT co.name, co.address || ', ' || co.city, co.oib, o.name, i.display_number,
+            "SELECT co.name, co.address || ', ' || co.city, co.oib, o.name,
+                    trim(both ', ' FROM o.address || ', ' || o.city), i.display_number,
                     i.issued_at, i.payment_method, i.total, i.discount_total, i.zki, i.jir,
                     u.display_name, co.vat_liable, i.tip_amount, i.tendered
              FROM invoices i
@@ -228,7 +233,7 @@ pub async fn load_receipt(state: &AppState, invoice_id: i64) -> AppResult<Receip
         .bind(invoice_id)
         .fetch_optional(&state.pool)
         .await?;
-    let Some((cname, caddr, coib, oname, num, at, pay, total, disc, zki, jir, oper, vat_liable, tip, tendered)) = row
+    let Some((cname, caddr, coib, oname, oaddr, num, at, pay, total, disc, zki, jir, oper, vat_liable, tip, tendered)) = row
     else {
         return Err(AppError::NotFound);
     };
@@ -255,7 +260,7 @@ pub async fn load_receipt(state: &AppState, invoice_id: i64) -> AppResult<Receip
         .map(|(rate, gross)| {
             let charged = round2(gross * factor);
             let (base, vat) = vat_split(charged, rate);
-            (format!("{rate}%"), eur(base), eur(vat))
+            (format!("{}%", rate.normalize()), eur(base), eur(vat))
         })
         .collect();
 
@@ -280,6 +285,7 @@ pub async fn load_receipt(state: &AppState, invoice_id: i64) -> AppResult<Receip
         company_addr: caddr,
         company_oib: coib.trim().to_string(),
         office: oname,
+        office_addr: oaddr,
         display_number: num,
         issued: at.with_timezone(&Zagreb).format("%d.%m.%Y %H:%M:%S").to_string(),
         operator: oper,
@@ -524,10 +530,18 @@ pub async fn pdf(
     s: Session,
     Path(id): Path<i64>,
 ) -> AppResult<axum::response::Response> {
+    let (name, bytes) = invoice_pdf(&state, s.brand_id, id).await?;
+    Ok(crate::pdf::response(&name, bytes))
+}
+
+/// Build the A4 invoice PDF (filename, bytes) — shared by the download route
+/// and the email attachment.
+pub async fn invoice_pdf(state: &AppState, brand_id: i64, id: i64) -> AppResult<(String, Vec<u8>)> {
     #[derive(sqlx::FromRow)]
     struct Head {
         co_name: String,
-        co_addr: String,
+        co_street: String,
+        co_city: String,
         co_oib: String,
         co_iban: Option<String>,
         num: String,
@@ -544,10 +558,18 @@ pub async fn pdf(
         cust_oib: Option<String>,
         cust_addr: Option<String>,
         buyer_ref: Option<String>,
+        court: String,
+        mbs: String,
+        capital: String,
+        board: String,
+        bank: String,
+        slip_flag: bool,
     }
     let head: Option<Head> = sqlx::query_as(
-        "SELECT co.name AS co_name, co.address || ', ' || co.city AS co_addr, co.oib AS co_oib,
-                co.iban AS co_iban, i.display_number AS num,
+        "SELECT co.name AS co_name, co.address AS co_street, co.city AS co_city, co.oib AS co_oib,
+                co.iban AS co_iban, co.court, co.mbs, co.capital, co.board, co.bank,
+                co.pdf_payment_slip AS slip_flag,
+                i.display_number AS num,
                 i.issued_at AS at, i.payment_method AS pay, i.total, i.discount_total AS disc,
                 i.zki, i.jir, u.display_name AS oper, co.vat_liable, i.is_b2b,
                 c.name AS cust, c.oib AS cust_oib, c.address AS cust_addr, i.buyer_ref
@@ -558,13 +580,14 @@ pub async fn pdf(
          WHERE i.id = $1 AND co.brand_id = $2",
     )
     .bind(id)
-    .bind(s.brand_id)
+    .bind(brand_id)
     .fetch_optional(&state.pool)
     .await?;
-    let Some(Head { co_name, co_addr, co_oib, co_iban, num, at, pay, total, disc, zki, jir, oper, vat_liable, is_b2b, cust, cust_oib, cust_addr, buyer_ref }) = head
+    let Some(Head { co_name, co_street, co_city, co_oib, co_iban, num, at, pay, total, disc, zki, jir, oper, vat_liable, is_b2b, cust, cust_oib, cust_addr, buyer_ref, court, mbs, capital, board, bank, slip_flag }) = head
     else {
         return Err(AppError::NotFound);
     };
+    let co_addr = format!("{co_street}, {co_city}");
 
     let items: Vec<(String, String, Decimal, Decimal, Decimal, Decimal)> = sqlx::query_as(
         "SELECT ii.name, COALESCE(p.unit, 'kom'), ii.quantity, ii.unit_price, ii.vat_rate, ii.line_total
@@ -576,19 +599,10 @@ pub async fn pdf(
     .await?;
 
     let mut meta = vec![
-        ("Datum".to_string(), at.with_timezone(&Zagreb).format("%d.%m.%Y %H:%M:%S").to_string()),
+        ("Datum izdavanja".to_string(), at.with_timezone(&Zagreb).format("%d.%m.%Y %H:%M:%S").to_string()),
         ("Operater".to_string(), oper),
         ("Način plaćanja".to_string(), pay.label().to_string()),
     ];
-    if let Some(c) = &cust {
-        meta.push(("Kupac".to_string(), c.clone()));
-    }
-    if let Some(o) = cust_oib.as_deref().map(str::trim).filter(|o| !o.is_empty()) {
-        meta.push(("OIB kupca".to_string(), o.to_string()));
-    }
-    if let Some(a) = cust_addr.as_deref().filter(|a| !a.trim().is_empty()) {
-        meta.push(("Adresa kupca".to_string(), a.trim().to_string()));
-    }
     if let Some(r) = buyer_ref.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
         meta.push(("Narudžba kupca".to_string(), r.to_string()));
     }
@@ -597,6 +611,44 @@ pub async fn pdf(
             meta.push(("IBAN za uplatu".to_string(), iban.trim().to_string()));
         }
     }
+
+    // Bill-to block, top right (name, address, OIB).
+    let mut party = vec![];
+    if let Some(c) = &cust {
+        party.push(c.clone());
+        if let Some(a) = cust_addr.as_deref().filter(|a| !a.trim().is_empty()) {
+            party.push(a.trim().to_string());
+        }
+        if let Some(o) = cust_oib.as_deref().map(str::trim).filter(|o| !o.is_empty()) {
+            party.push(format!("OIB: {o}"));
+        }
+    }
+
+    // ZTD čl. 21 small print — same data as the e-mail footer; empty fields
+    // are skipped (obrt nema MBS ni kapital).
+    let mut l1 = vec![];
+    if !court.is_empty() {
+        l1.push(court);
+    }
+    if !mbs.is_empty() {
+        l1.push(format!("MBS: {mbs}"));
+    }
+    if !board.is_empty() {
+        l1.push(format!("Uprava: {board}"));
+    }
+    let mut l2 = vec![];
+    if !capital.is_empty() {
+        l2.push(format!("Temeljni kapital: {capital}"));
+    }
+    if let Some(iban) = co_iban.as_deref().map(str::trim).filter(|i| !i.is_empty()) {
+        if bank.is_empty() {
+            l2.push(format!("IBAN: {iban}"));
+        } else {
+            l2.push(format!("IBAN: {iban} ({bank})"));
+        }
+    }
+    let legal: Vec<String> =
+        [l1, l2].into_iter().filter(|l| !l.is_empty()).map(|l| l.join(" · ")).collect();
 
     let rows = items
         .iter()
@@ -645,18 +697,37 @@ pub async fn pdf(
     if is_b2b {
         note.push_str("Račun se fiskalizira kao eRačun (Fiskalizacija 2.0). ");
     }
-    if let Some(z) = zki.as_deref() {
-        note.push_str(&format!("ZKI: {z}  "));
-    }
-    if let Some(j) = jir.as_deref() {
-        note.push_str(&format!("JIR: {j}"));
-    }
+
+    let fiscal = zki
+        .as_deref()
+        .map(str::trim)
+        .filter(|z| !z.is_empty())
+        .map(|z| crate::pdf::FiscalBlock {
+            jir: jir.clone().unwrap_or_default(),
+            zki: z.to_string(),
+            qr_url: crate::fiscal::qr_url(jir.as_deref(), z, at, total),
+        });
+
+    // HUB3A payment slip at the bottom of the invoice — opt-in per company
+    // (the slip is always available as a standalone 1/3-A4 print).
+    let payment = if pay == PaymentMethod::Transfer && slip_flag {
+        co_iban
+            .as_deref()
+            .map(str::trim)
+            .filter(|i| !i.is_empty())
+            .map(|iban| hub3_slip(total, &num, cust.as_deref(), cust_addr.as_deref(), &co_name, &co_street, &co_city, iban))
+    } else {
+        None
+    };
 
     use crate::pdf::{Col, PdfDoc};
     let bytes = crate::pdf::render(&PdfDoc {
         title: format!("Račun {num}"),
         issuer: vec![co_name, co_addr, format!("OIB: {}", co_oib.trim())],
+        legal,
         meta,
+        party_label: "Kupac".to_string(),
+        party,
         columns: vec![
             Col { header: "R.br.", weight: 2, right: false },
             Col { header: "Naziv", weight: 11, right: false },
@@ -669,9 +740,220 @@ pub async fn pdf(
         rows,
         totals,
         note,
+        fiscal,
         signatures: vec![],
+        payment,
     })?;
-    Ok(crate::pdf::response(&format!("racun-{}.pdf", num.replace('/', "-")), bytes))
+    Ok((format!("racun-{}.pdf", num.replace('/', "-")), bytes))
+}
+
+/// HUB3A payment order (nalog za plaćanje) for an invoice: model HR00 with
+/// the invoice number as poziv na broj, PDF417 the banking app can scan.
+fn hub3_slip(
+    total: Decimal,
+    num: &str,
+    cust: Option<&str>,
+    cust_addr: Option<&str>,
+    co_name: &str,
+    co_street: &str,
+    co_city: &str,
+    iban: &str,
+) -> crate::pdf::PaymentSlip {
+    use rust_decimal::prelude::ToPrimitive;
+    crate::pdf::PaymentSlip {
+        hub3: crate::hub3::Hub3 {
+            amount_cents: (round2(total) * Decimal::from(100)).trunc().to_i64().unwrap_or(0),
+            payer: [
+                cust.unwrap_or("").to_string(),
+                cust_addr.unwrap_or("").trim().to_string(),
+                String::new(),
+            ],
+            receiver: [co_name.to_string(), co_street.to_string(), co_city.to_string()],
+            iban: iban.to_string(),
+            model: "00".into(),
+            reference: num.to_string(),
+            purpose: String::new(),
+            description: format!("Račun {num}"),
+        },
+        amount: format!("={}", eur(total)),
+    }
+}
+
+/// Standalone HUB3A uplatnica PDF: the slip alone in the bottom third of an
+/// A4 page, cut line at 99 mm so the strip is exactly 1/3 of A4.
+pub async fn hub3_pdf(
+    State(state): State<AppState>,
+    s: Session,
+    Path(id): Path<i64>,
+) -> AppResult<axum::response::Response> {
+    let head: Option<(String, String, String, Option<String>, String, Decimal, Option<String>, Option<String>)> =
+        sqlx::query_as(
+            "SELECT co.name, co.address, co.city, co.iban, i.display_number, i.total, c.name, c.address
+             FROM invoices i
+             JOIN companies co ON co.id = i.company_id
+             LEFT JOIN customers c ON c.id = i.customer_id
+             WHERE i.id = $1 AND co.brand_id = $2",
+        )
+        .bind(id)
+        .bind(s.brand_id)
+        .fetch_optional(&state.pool)
+        .await?;
+    let Some((co_name, co_street, co_city, co_iban, num, total, cust, cust_addr)) = head else {
+        return Err(AppError::NotFound);
+    };
+    let Some(iban) = co_iban.as_deref().map(str::trim).filter(|i| !i.is_empty()) else {
+        return Err(AppError::Bad("Tvrtka nema IBAN — unesite ga u Administraciji.".into()));
+    };
+    let slip = hub3_slip(total, &num, cust.as_deref(), cust_addr.as_deref(), &co_name, &co_street, &co_city, iban);
+    let bytes = crate::pdf::render_slip(&format!("Uplatnica {num}"), &slip)?;
+    Ok(crate::pdf::response(&format!("uplatnica-{}.pdf", num.replace('/', "-")), bytes))
+}
+
+// ---------- Slanje e-mailom ----------
+
+#[derive(Template)]
+#[template(path = "partials/invoice_email.html")]
+struct EmailPanel {
+    invoice_id: i64,
+    configured: bool,
+    to: String,
+    sent_at: String,
+    sent_to: String,
+    error: String,
+    /// Set only right after a successful send in this request.
+    flash_ok: String,
+}
+
+async fn email_panel_data(state: &AppState, s: &Session, id: i64) -> AppResult<EmailPanel> {
+    let row: Option<(Option<String>, Option<DateTime<Utc>>, Option<String>, Option<String>)> =
+        sqlx::query_as(
+            "SELECT i.email_to, i.email_sent_at, i.email_error, c.email
+             FROM invoices i
+             JOIN companies cx ON cx.id = i.company_id
+             LEFT JOIN customers c ON c.id = i.customer_id
+             WHERE i.id = $1 AND cx.brand_id = $2",
+        )
+        .bind(id)
+        .bind(s.brand_id)
+        .fetch_optional(&state.pool)
+        .await?;
+    let Some((email_to, sent_at, error, cust_email)) = row else {
+        return Err(AppError::NotFound);
+    };
+    Ok(EmailPanel {
+        invoice_id: id,
+        configured: state.mailer.is_some(),
+        to: email_to.clone().or(cust_email).unwrap_or_default(),
+        sent_at: sent_at
+            .map(|t| t.with_timezone(&Zagreb).format("%d.%m.%Y %H:%M").to_string())
+            .unwrap_or_default(),
+        sent_to: email_to.unwrap_or_default(),
+        error: error.unwrap_or_default(),
+        flash_ok: String::new(),
+    })
+}
+
+pub async fn email_panel(
+    State(state): State<AppState>,
+    s: Session,
+    Path(id): Path<i64>,
+) -> AppResult<Html<String>> {
+    super::html(email_panel_data(&state, &s, id).await?)
+}
+
+#[derive(Deserialize)]
+pub struct EmailForm {
+    pub to: String,
+}
+
+/// Awaited send: the operator immediately sees the relay accept or reject
+/// (pun sandučić je najčešći slučaj) instead of a silent background failure.
+pub async fn email_send(
+    State(state): State<AppState>,
+    s: Session,
+    Path(id): Path<i64>,
+    axum::Form(f): axum::Form<EmailForm>,
+) -> AppResult<Html<String>> {
+    s.require(s.role.can_sell() || s.role.can_view_reports())?;
+    let to = f.to.trim().to_string();
+    let Some(mailer) = state.mailer.as_ref() else {
+        return Err(AppError::Bad("Slanje e-maila nije konfigurirano na poslužitelju.".into()));
+    };
+    let head: Option<(String, String, String, String, String, String, String, String, Option<String>, String, String, Decimal)> = sqlx::query_as(
+        "SELECT co.name, co.address, co.city, co.oib, co.court, co.mbs, co.capital, co.board,
+                co.iban, co.bank, i.display_number, i.total FROM invoices i
+         JOIN companies co ON co.id = i.company_id
+         WHERE i.id = $1 AND co.brand_id = $2",
+    )
+    .bind(id)
+    .bind(s.brand_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some((company, co_addr, co_city, co_oib, court, mbs, capital, board, iban, bank, number, total)) = head
+    else {
+        return Err(AppError::NotFound);
+    };
+    // ZTD čl. 21: tvrtka, sjedište, sud registra + MBS, banka i račun,
+    // temeljni kapital, uprava — prazna polja se preskaču (obrt).
+    let mut footer = format!("{company} · {co_addr}, {co_city} · OIB: {}", co_oib.trim());
+    if !mbs.is_empty() && !court.is_empty() {
+        footer.push_str(&format!(" · MBS: {mbs} ({court})"));
+    }
+    if let Some(iban) = iban.as_deref().map(str::trim).filter(|i| !i.is_empty()) {
+        footer.push_str(&format!(" · IBAN: {iban}"));
+        if !bank.is_empty() {
+            footer.push_str(&format!(" ({bank})"));
+        }
+    }
+    if !capital.is_empty() {
+        footer.push_str(&format!(" · Temeljni kapital: {capital}"));
+    }
+    if !board.is_empty() {
+        footer.push_str(&format!(" · Uprava: {board}"));
+    }
+    let (pdf_name, pdf) = invoice_pdf(&state, s.brand_id, id).await?;
+
+    let result = crate::mailer::send_invoice(
+        mailer,
+        &state.config.smtp_from,
+        crate::mailer::InvoiceEmail {
+            to: to.clone(),
+            company,
+            footer,
+            number,
+            total: eur(total),
+            pdf_name,
+            pdf,
+        },
+    )
+    .await;
+
+    match result {
+        Ok(resp) => {
+            sqlx::query(
+                "UPDATE invoices SET email_to = $2, email_sent_at = now(), email_error = NULL WHERE id = $1",
+            )
+            .bind(id)
+            .bind(&to)
+            .execute(&state.pool)
+            .await?;
+            tracing::info!(invoice = id, to, "invoice email accepted: {resp}");
+            let mut panel = email_panel_data(&state, &s, id).await?;
+            panel.flash_ok = format!("Poslužitelj je prihvatio poruku ({resp}).");
+            super::html(panel)
+        }
+        Err(e) => {
+            sqlx::query("UPDATE invoices SET email_error = $2 WHERE id = $1")
+                .bind(id)
+                .bind(&e)
+                .execute(&state.pool)
+                .await?;
+            tracing::warn!(invoice = id, to, error = %e, "invoice email failed");
+            let mut panel = email_panel_data(&state, &s, id).await?;
+            panel.to = to; // keep what the operator typed
+            super::html(panel)
+        }
+    }
 }
 
 // ---------- eRačun (Fiskalizacija 2.0, ePoslovanje.hr) ----------
@@ -748,7 +1030,23 @@ pub async fn einvoice_panel(
 
 /// Build and send the eRačun for a stored invoice. Reusable by the manual
 /// button and the automatic B2B path (inter-company deliveries, D-001).
+/// Any failure — including our own preflight validation — is stored on the
+/// invoice so the panel tells the user what to fix before the next attempt.
 pub async fn send_einvoice_core(state: &AppState, id: i64) -> AppResult<()> {
+    let res = send_einvoice_inner(state, id).await;
+    if let Err(e) = &res {
+        let _ = sqlx::query(
+            "UPDATE invoices SET einvoice_error = $2 WHERE id = $1 AND einvoice_id IS NULL",
+        )
+        .bind(id)
+        .bind(e.to_string())
+        .execute(&state.pool)
+        .await;
+    }
+    res
+}
+
+async fn send_einvoice_inner(state: &AppState, id: i64) -> AppResult<()> {
     let head: Option<(String, DateTime<Utc>, Decimal, PaymentMethod, Option<i64>, i64, Option<i64>, Option<String>)> =
         sqlx::query_as(
             "SELECT i.display_number, i.issued_at, i.total, i.payment_method, i.reversal_of,
@@ -796,9 +1094,10 @@ pub async fn send_einvoice_core(state: &AppState, id: i64) -> AppResult<()> {
     // Line amounts: gross scaled by the invoice-level discount so document
     // totals match the charged amount; storno sends positive amounts as a
     // CreditNote referencing the original. KPD/unit ride along from the
-    // product master (blank for ad-hoc lines).
-    let items: Vec<(String, Decimal, Decimal, Decimal, String, String)> = sqlx::query_as(
-        "SELECT ii.name, ii.quantity, ii.line_total, ii.vat_rate,
+    // product master; ad-hoc lines get a keyword suggestion or the generic
+    // services code (HR-BR-25 rejects lines without one).
+    let items: Vec<(Option<i64>, String, Decimal, Decimal, Decimal, String, String)> = sqlx::query_as(
+        "SELECT ii.product_id, ii.name, ii.quantity, ii.line_total, ii.vat_rate,
                 COALESCE(p.kpd, ''), COALESCE(p.unit, 'kom')
          FROM invoice_items ii LEFT JOIN products p ON p.id = ii.product_id
          WHERE ii.invoice_id = $1 ORDER BY ii.id",
@@ -806,18 +1105,58 @@ pub async fn send_einvoice_core(state: &AppState, id: i64) -> AppResult<()> {
     .bind(id)
     .fetch_all(&state.pool)
     .await?;
-    let items_sum: Decimal = items.iter().map(|i| i.2).sum();
+
+    // Preflight: catch everything ePoslovanje would reject while the user
+    // can still fix it here (product editor / admin), instead of a cryptic
+    // CIUS validator message after the fact. Product-backed lines must carry
+    // a KPD code that exists in the KPD 2025 list — no silent fallback, the
+    // data should be fixed at the source.
+    let mut problems: Vec<String> = Vec::new();
+    if co_addr.trim().is_empty() || co_city.trim().is_empty() {
+        problems.push("tvrtki nedostaje adresa ili grad (Postavke → Tvrtke)".into());
+    }
+    for (product_id, name, _, _, _, kpd, _) in &items {
+        if product_id.is_none() {
+            continue; // ad-hoc line: no product to fix, suggestion/fallback below
+        }
+        let k = kpd.trim();
+        let problem = if k.is_empty() {
+            format!("proizvod „{name}” nema KPD šifru")
+        } else if crate::kpd::name_of(k).is_none() {
+            format!("proizvod „{name}” ima nepoznatu KPD šifru „{k}” (nije u KPD 2025 popisu)")
+        } else {
+            continue;
+        };
+        if !problems.contains(&problem) {
+            problems.push(problem);
+        }
+    }
+    if !problems.is_empty() {
+        return Err(AppError::Bad(format!(
+            "Provjera prije slanja nije prošla: {}. Ispravite pa pošaljite ponovno.",
+            problems.join("; ")
+        )));
+    }
+
+    let items_sum: Decimal = items.iter().map(|i| i.3).sum();
     let factor = if items_sum.is_zero() { Decimal::ONE } else { total / items_sum };
     let is_credit_note = reversal_of.is_some();
     let lines = items
         .into_iter()
-        .map(|(name, qty, line_total, vat, kpd, unit)| crate::einvoice::DocLine {
-            name,
-            quantity: qty.abs(),
-            gross_total: crate::domain::round2((line_total * factor).abs()),
-            vat_rate: vat,
-            kpd,
-            unit,
+        .map(|(product_id, name, qty, line_total, vat, kpd, unit)| {
+            let kpd = if product_id.is_none() && kpd.trim().is_empty() {
+                crate::kpd::suggest(&name, true).unwrap_or(crate::kpd::FALLBACK_SERVICE).to_string()
+            } else {
+                kpd
+            };
+            crate::einvoice::DocLine {
+                name,
+                quantity: qty.abs(),
+                gross_total: crate::domain::round2((line_total * factor).abs()),
+                vat_rate: vat,
+                kpd,
+                unit,
+            }
         })
         .collect();
 

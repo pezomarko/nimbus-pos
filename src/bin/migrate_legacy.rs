@@ -355,16 +355,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("customers: {} | users: {n_users} ({n_active_users} with working passwords)", customer_map.len());
     let fallback_user: i64 = *user_map.values().min().expect("at least one user must exist");
 
-    // ---- 5. Categories & products ------------------------------------------
-    let cats: Vec<(i64, Option<String>)> =
-        sqlx::query_as("SELECT id, name FROM productcategory").fetch_all(&legacy).await?;
-    let cat_names: HashMap<i64, String> =
-        cats.into_iter().map(|(id, n)| (id, n.unwrap_or_else(|| format!("Kategorija {id}")))).collect();
-    let mut category_map: HashMap<(i64, i64), i64> = HashMap::new(); // (new company, legacy cat) -> new cat
-
-    let products: Vec<(i64, Option<String>, Option<Decimal>, Option<String>, Option<bool>, Option<bool>, Option<i64>)> =
+    // ---- 5. Products -------------------------------------------------------
+    let products: Vec<(i64, Option<String>, Option<Decimal>, Option<String>, Option<bool>, Option<bool>)> =
         sqlx::query_as(
-            "SELECT id, name, price, barcode, service, disabled, productcategory_id FROM product ORDER BY id",
+            "SELECT id, name, price, barcode, service, disabled FROM product ORDER BY id",
         )
         .fetch_all(&legacy)
         .await?;
@@ -384,43 +378,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut product_by_name: HashMap<(i64, String), i64> = HashMap::new(); // (new company, name) -> new product
     let mut barcode_seen: HashSet<(i64, String)> = HashSet::new();
     let mut base_price: HashMap<i64, Decimal> = HashMap::new();
-    for (lid, name, price, barcode, service, disabled, cat) in &products {
+    for (lid, name, price, barcode, service, disabled) in &products {
         let name = name.clone().unwrap_or_else(|| format!("Proizvod {lid}"));
         let companies = product_companies.get(lid).cloned().unwrap_or_else(|| vec![default_company_legacy]);
         base_price.insert(*lid, price.unwrap_or_default());
         for lcomp in companies {
             let ncomp = brand_map[&lcomp];  // catalog is brand-scoped
-            let ncat = match cat {
-                Some(c) if cat_names.contains_key(c) => {
-                    match category_map.get(&(ncomp, *c)) {
-                        Some(&id) => Some(id),
-                        None => {
-                            let (id,): (i64,) = sqlx::query_as(
-                                "INSERT INTO categories (brand_id, name) VALUES ($1,$2)
-                                 ON CONFLICT (brand_id, name) DO UPDATE SET name = EXCLUDED.name RETURNING id",
-                            )
-                            .bind(ncomp)
-                            .bind(&cat_names[c])
-                            .fetch_one(&mut *tx)
-                            .await?;
-                            category_map.insert((ncomp, *c), id);
-                            Some(id)
-                        }
-                    }
-                }
-                _ => None,
-            };
             let bc = barcode
                 .as_deref()
                 .map(str::trim)
                 .filter(|b| !b.is_empty())
                 .filter(|b| barcode_seen.insert((ncomp, b.to_string())));
             let (npid,): (i64,) = sqlx::query_as(
-                "INSERT INTO products (brand_id, category_id, name, barcode, price, vat_rate, is_service, active)
-                 VALUES ($1,$2,$3,$4,$5,25.00,$6,$7) RETURNING id",
+                "INSERT INTO products (brand_id, name, barcode, price, vat_rate, is_service, active)
+                 VALUES ($1,$2,$3,$4,25.00,$5,$6) RETURNING id",
             )
             .bind(ncomp)
-            .bind(ncat)
             .bind(&name)
             .bind(bc)
             .bind(round2(price.unwrap_or_default()))

@@ -73,12 +73,25 @@ pub struct Session {
     pub office_name: String,
     pub register_id: i64,
     pub oib: Option<String>, // operator OIB for fiscalization
+    /// Avatar palette index (`.av-N`); `default` keeps pre-avatar cookies valid.
+    #[serde(default)]
+    pub avatar_tone: u8,
     pub exp: i64,
 }
 
 impl Session {
     pub fn require(&self, ok: bool) -> Result<(), AppError> {
         if ok { Ok(()) } else { Err(AppError::Forbidden) }
+    }
+
+    /// Avatar initials of the signed-in operator (templates: `s.initials()`).
+    pub fn initials(&self) -> String {
+        crate::avatar::initials(&self.name)
+    }
+
+    /// "Ana K." — for tight spots like the POS cart header.
+    pub fn short_name(&self) -> String {
+        crate::avatar::short_name(&self.name)
     }
 }
 

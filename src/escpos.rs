@@ -293,9 +293,11 @@ pub fn receipt_bytes(r: &crate::handlers::invoices::Receipt, cfg: &PrinterCfg) -
         .bold(false)
         .line(&r.company_addr)
         .line(&format!("OIB: {}", r.company_oib))
-        .line(&r.office)
-        .align(Align::Left)
-        .rule();
+        .line(&r.office);
+    if !r.office_addr.is_empty() {
+        d.line(&r.office_addr);
+    }
+    d.align(Align::Left).rule();
     d.bold(true).line(&format!("Racun br: {}", r.display_number)).bold(false);
     d.line(&r.issued);
     d.line(&format!("Operater: {} - {}", r.operator, r.payment));
@@ -320,7 +322,8 @@ pub fn receipt_bytes(r: &crate::handlers::invoices::Receipt, cfg: &PrinterCfg) -
     }
     if r.vat_liable {
         for (rate, base, amount) in &r.vat_lines {
-            d.kv(&format!("PDV {rate} (osn. {base})"), amount);
+            d.kv(&format!("Osnovica {rate}"), base);
+            d.kv(&format!("PDV {rate}"), amount);
         }
     } else {
         d.line("Porezni obveznik nije u sustavu PDV-a.");
@@ -329,14 +332,22 @@ pub fn receipt_bytes(r: &crate::handlers::invoices::Receipt, cfg: &PrinterCfg) -
     if !r.zki.is_empty() {
         d.line(&format!("ZKI: {}", r.zki));
     }
-    if !r.jir.is_empty() {
+    // The JIR label prints even while the value is pending (offline
+    // fiscalization): the customer sees the slot the JIR belongs into.
+    if !r.zki.is_empty() || !r.jir.is_empty() {
         d.line(&format!("JIR: {}", r.jir));
     }
     if !r.qr_data.is_empty() {
         d.align(Align::Center).qr(&r.qr_data, 5).align(Align::Left);
     }
     d.align(Align::Center).line("Hvala na kupnji!").align(Align::Left);
-    let mut bytes = d.finish(cfg);
+    with_drawer_kick(d.finish(cfg), cfg)
+}
+
+/// Prefix the job with the drawer-kick sequence when the register is
+/// configured to open the drawer on print (the kick goes first so the drawer
+/// pops while the paper is still coming out).
+fn with_drawer_kick(mut bytes: Vec<u8>, cfg: &PrinterCfg) -> Vec<u8> {
     if cfg.drawer {
         let seq = drawer_kick(cfg.dialect);
         let mut kick = Vec::with_capacity(bytes.len() + seq.len());
@@ -345,6 +356,14 @@ pub fn receipt_bytes(r: &crate::handlers::invoices::Receipt, cfg: &PrinterCfg) -
         bytes = kick;
     }
     bytes
+}
+
+/// A job that only kicks the drawer — for testing the drawer cable from the
+/// printer page, independent of the "open drawer on print" setting.
+pub fn drawer_only_bytes(cfg: &PrinterCfg) -> Vec<u8> {
+    let mut v = vec![ESC, b'@'];
+    v.extend(drawer_kick(cfg.dialect));
+    v
 }
 
 impl Doc {
@@ -356,6 +375,69 @@ impl Doc {
         self.width = full;
         self
     }
+}
+
+// ---------- printer test slip ----------
+
+/// The "Testni ispis" slip: exercises everything a real receipt uses —
+/// Croatian characters, line width, bold / double size, QR, cut and drawer —
+/// and prints the settings it was produced with, so a wrong width or
+/// codepage is diagnosable from the paper alone.
+pub struct TestSlip {
+    pub company: String,
+    pub office: String,
+    pub register: String,
+    pub date: String,
+    pub operator: String,
+    /// Delivery path as printed, ASCII-safe ("mrezni 192.168.1.50:9100").
+    pub mode_label: String,
+    pub qr_data: String,
+}
+
+pub fn test_slip_bytes(t: &TestSlip, cfg: &PrinterCfg) -> Vec<u8> {
+    let mut d = Doc::new(cfg);
+    // Labels stay ASCII so the slip is readable even when the codepage is
+    // wrong; the dedicated lines below are the diacritics test.
+    d.align(Align::Center).size(0x11).bold(true).line("TEST PISACA").bold(false).size(0);
+    d.line(&t.company)
+        .line(&format!("{} - {}", t.office, t.register))
+        .line(&t.date)
+        .align(Align::Left)
+        .rule();
+    d.kv("Nacin ispisa", &t.mode_label);
+    d.kv(
+        "Sirina",
+        &format!("{} zn. ({} mm)", cfg.width, if cfg.width >= 42 { 80 } else { 58 }),
+    );
+    d.kv("Znakovi", if cfg.ascii_only { "ASCII (c s z)" } else { "CP852 (c c z s dj)" });
+    d.kv("Rez papira", if cfg.cut { "da" } else { "ne" });
+    d.kv("Ladica uz ispis", if cfg.drawer { "da" } else { "ne" });
+    d.rule();
+    d.line("Hrvatski znakovi:");
+    d.line("  čćžšđ ČĆŽŠĐ");
+    d.line("  Šišanje, četka, đon, žlica");
+    d.rule();
+    // Column ruler: a wrong printer_width shows up as a wrapped or clipped
+    // line, and the count printed under it says what the app assumes.
+    let ruler: String = (1..=cfg.width)
+        .map(|i| char::from_digit((i % 10) as u32, 10).unwrap_or('?'))
+        .collect();
+    d.line(&ruler);
+    d.line(&format!("^ {} znakova u retku", cfg.width));
+    d.rule();
+    d.bold(true).line("Podebljano").bold(false);
+    d.size(0x01).line("Dvostruka visina").size(0);
+    d.size(0x11).kv_big("UKUPNO", "12,34 EUR").size(0);
+    d.rule();
+    if !t.qr_data.is_empty() {
+        d.align(Align::Center).qr(&t.qr_data, 5).align(Align::Left);
+    }
+    d.line(&format!("Ispisao: {}", t.operator));
+    d.align(Align::Center)
+        .line("Ako je ovo citljivo,")
+        .line("pisac je ispravno postavljen.")
+        .align(Align::Left);
+    with_drawer_kick(d.finish(cfg), cfg)
 }
 
 // ---------- generic business document (otpremnica, primka, …) ----------

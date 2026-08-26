@@ -1,0 +1,73 @@
+<div class="card" id="companies-card">
+  <h2>Tvrtke (pravne osobe)</h2>
+  <div class="table-wrap">
+    <table class="data">
+      <thead><tr><th>Naziv</th><th>Brend</th><th>OIB</th><th>PDV</th><th>Fiskalizacija</th><th>Certifikat</th><th></th></tr></thead>
+      <tbody>
+        {% for c in companies %}
+        <tr>
+          <td><strong>{{ c.name }}</strong></td>
+          <td class="muted">{{ c.brand }}</td>
+          <td class="mono">{{ c.oib }}</td>
+          <td>{% if c.vat %}<span class="badge ok">u sustavu PDV-a</span>{% else %}<span class="badge info">nije</span>{% endif %}</td>
+          <td>
+            <select name="fiscal_env" hx-post="/admin/companies/{{ c.id }}/fiscal-env"
+                    hx-target="#companies-card" hx-swap="outerHTML"
+                    style="width:auto;padding:.25rem .4rem;font-size:.8rem">
+              <option value="disabled" {% if c.fiscal_env == "disabled" %}selected{% endif %}>isključena</option>
+              <option value="test" {% if c.fiscal_env == "test" %}selected{% endif %}>test (cistest)</option>
+              <option value="production" {% if c.fiscal_env == "production" %}selected{% endif %}>produkcija</option>
+            </select>
+          </td>
+          <td>
+            {% if c.has_cert %}<span class="badge ok">učitan</span>
+              {% if !c.cert_expiry.is_empty() %}
+                {% if c.cert_expiring %}<span class="badge err">⚠ istječe {{ c.cert_expiry }}</span>
+                {% else %}<span class="muted">do {{ c.cert_expiry }}</span>{% endif %}
+              {% endif %}
+            {% else %}<span class="badge err">nema</span>{% endif %}
+            <form hx-post="/admin/companies/{{ c.id }}/cert" hx-encoding="multipart/form-data"
+                  hx-target="#companies-card" hx-swap="outerHTML" class="form-row" style="margin-top:.3rem">
+              <input type="file" name="cert" accept=".p12,.pfx" required style="max-width:220px">
+              <input type="password" name="password" placeholder="lozinka certifikata" required style="max-width:170px">
+              <button class="btn secondary sm" type="submit">Učitaj .p12</button>
+            </form>
+          </td>
+          <td style="white-space:nowrap;text-align:right">
+            <button class="btn secondary sm" type="button" onclick="nimbusEditCompany(this)"
+                    data-id="{{ c.id }}" data-name="{{ c.name }}" data-oib="{{ c.oib }}"
+                    data-address="{{ c.address }}" data-city="{{ c.city }}" data-iban="{{ c.iban }}"
+                    data-vat="{{ c.vat }}" data-cashmax="{{ c.cash_max }}"
+                    data-einvoice="{{ c.einvoice_auto }}" data-slip="{{ c.pdf_payment_slip }}">Uredi</button>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="muted">Fiskalizacija se uključuje po tvrtki: najprije učitajte FINA certifikat (.p12), zatim odaberite okruženje.</p>
+  <details id="company-details" style="margin-top:.7rem">
+    <summary class="btn secondary sm" style="list-style:none;cursor:pointer;display:inline-block">Nova tvrtka / uredi</summary>
+    <form id="company-form" hx-post="/admin/companies" hx-target="#companies-card" hx-swap="outerHTML" style="margin-top:.6rem">
+      <p class="muted" id="company-form-label" style="margin:0 0 .4rem"></p>
+      <input type="hidden" name="id">
+      <div class="form-row">
+        <label class="field"><span>Naziv</span><input name="name" required></label>
+        <label class="field"><span>OIB</span><input name="oib" maxlength="11" required></label>
+        <label class="field"><span>IBAN</span><input name="iban"></label>
+      </div>
+      <div class="form-row">
+        <label class="field"><span>Adresa</span><input name="address"></label>
+        <label class="field"><span>Grad</span><input name="city"></label>
+        <label class="field" style="max-width:200px"><span>Blagajnički maksimum € (0 = bez upozorenja)</span><input name="cash_max" inputmode="decimal" placeholder="0,00"></label>
+      </div>
+      <label style="display:flex;gap:.4rem;align-items:center;margin-bottom:.4rem"><input style="width:auto" type="checkbox" name="vat_liable" value="true" checked> u sustavu PDV-a</label>
+      <label style="display:flex;gap:.4rem;align-items:center;margin-bottom:.4rem"><input style="width:auto" type="checkbox" name="einvoice_auto" value="true" checked> automatski šalji eRačun za B2B (veleprodajne) račune</label>
+      <label style="display:flex;gap:.4rem;align-items:center;margin-bottom:.7rem"><input style="width:auto" type="checkbox" name="pdf_payment_slip" value="true"> uplatnica (HUB3A) na dnu PDF računa za transakcijske račune</label>
+      <div style="display:flex;gap:.5rem">
+        <button class="btn" type="submit">Spremi tvrtku</button>
+        <button class="btn secondary" type="button" onclick="nimbusNewCompany()">Nova (očisti)</button>
+      </div>
+    </form>
+  </details>
+</div>

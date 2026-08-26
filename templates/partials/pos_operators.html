@@ -1,17 +1,15 @@
 {% macro ops(list) %}
 {% for o in list %}
-<button class="op-row" type="button" hx-post="/pos/switch"
-        hx-vals='{"user_id": {{ o.id }}}' hx-target="#switch-error">
-  <span class="op-text">
-    <span class="op-name">{{ o.name }}</span>
-    {% if !o.hint.is_empty() %}<span class="muted op-hint">{{ o.hint }}</span>{% endif %}
-  </span>
-  <span class="op-go">›</span>
+<button class="op-tile card-tile" type="button" hx-post="/pos/switch"
+        hx-vals='{"user_id": {{ o.id }}}' hx-target="#switch-error" title="Nastavi kao {{ o.name }}">
+  <span class="avatar-wrap"><span class="avatar xl av-{{ o.tone }}">{{ o.initials }}</span></span>
+  <span class="op-name">{{ o.name }}</span>
+  {% if !o.hint.is_empty() %}<span class="op-hint">{{ o.hint }}</span>{% endif %}
 </button>
 {% endfor %}
 {% endmacro %}
-<dialog id="op-dialog" class="dlg-dismiss ctx-dlg">
-  <div class="dlg-head"><h3>Promjena operatera</h3></div>
+<dialog id="op-dialog" class="dlg-dismiss ctx-dlg dlg-ops">
+  <div class="dlg-head"><h3>Tko prodaje?</h3></div>
   <button class="dlg-close" type="button" onclick="this.closest('dialog').close()" aria-label="Zatvori">×</button>
   <div class="dlg-body" tabindex="-1" autofocus>
     {% if same_office.is_empty() && same_company.is_empty() && others.is_empty() %}
@@ -19,15 +17,15 @@
     {% else %}
     {% if !same_office.is_empty() %}
     <div class="op-group">Ova poslovnica</div>
-    <div class="op-list">{% call ops(same_office) %}</div>
+    <div class="op-grid">{% call ops(same_office) %}</div>
     {% endif %}
     {% if !same_company.is_empty() %}
     <div class="op-group">Druge poslovnice</div>
-    <div class="op-list">{% call ops(same_company) %}</div>
+    <div class="op-grid">{% call ops(same_company) %}</div>
     {% endif %}
     {% if !others.is_empty() %}
     <div class="op-group">Druge tvrtke u brendu</div>
-    <div class="op-list">{% call ops(others) %}</div>
+    <div class="op-grid">{% call ops(others) %}</div>
     {% endif %}
     <div id="switch-error"></div>
     {% endif %}

@@ -1,14 +1,14 @@
 <span class="print-buttons">
   {% if mode == "network" || mode == "cloudprnt" %}
   {% if auto %}<span hx-post="{{ print_path }}" hx-trigger="load delay:400ms" hx-swap="none"></span>{% endif %}
-  <button class="btn secondary" type="button" hx-post="{{ print_path }}" hx-swap="none">🖨️ Ispis</button>
+  <button class="btn secondary" type="button" hx-post="{{ print_path }}" hx-swap="none">{{ label }}</button>
   {% else if mode == "epos" %}
   {% if auto %}<script>nimbusPrintEpos('{{ escpos_path }}', '{{ epos_addr }}');</script>{% endif %}
-  <button class="btn secondary" type="button" onclick="nimbusPrintEpos('{{ escpos_path }}', '{{ epos_addr }}')">🖨️ Ispis</button>
+  <button class="btn secondary" type="button" onclick="nimbusPrintEpos('{{ escpos_path }}', '{{ epos_addr }}')">{{ label }}</button>
   {% else if mode == "webusb" %}
-  <button class="btn secondary" type="button" onclick="nimbusPrintUsb('{{ escpos_path }}')">🖨️ Ispis (USB)</button>
+  <button class="btn secondary" type="button" onclick="nimbusPrintUsb('{{ escpos_path }}')">{{ label }} (USB)</button>
   {% else if mode == "rawbt" %}
-  <a class="btn secondary" href="{{ rawbt_href }}">🖨️ Ispis (Bluetooth)</a>
+  <a class="btn secondary" href="{{ rawbt_href }}">{{ label }} (Bluetooth)</a>
   {% endif %}
   {% if browser_fallback %}
   <button class="btn secondary" type="button" onclick="window.print()">🖨️ Ispis (preglednik)</button>

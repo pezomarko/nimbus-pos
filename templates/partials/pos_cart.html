@@ -3,11 +3,11 @@
   <input type="hidden" name="cart" value="{{ cart_json }}">
   <input type="hidden" name="op" value="recalc">
   <input type="hidden" name="token" value="{{ token }}">
+  <input type="hidden" name="payment" id="pay-method" value="">
+  <input type="hidden" name="partner_id" id="pay-partner" value="">
   {% if let Some(cid) = customer_id %}
   <input type="hidden" name="customer_id" value="{{ cid }}">
   {% endif %}
-
-  <h2 style="display:flex;align-items:center;gap:.5rem">Račun <span id="cart-busy" class="htmx-indicator spinner" aria-hidden="true"></span></h2>
 
   {% if let Some(cname) = customer_name %}
   <p>
@@ -72,26 +72,14 @@
 
   <div class="pay-buttons" id="pay-buttons">
     <button class="btn success lg" type="button" {% if empty %}disabled{% endif %}
-            hx-post="/pos/checkout" hx-vals='{"payment":"cash"}' hx-include="closest form"
-            hx-target="#cart-panel" hx-sync="#cart-panel:queue all" hx-indicator="#cart-busy"
-            hx-disabled-elt="#pay-buttons button, #more-pay button">💶 Gotovina</button>
+            onclick="nimbusConfirmPay('cash')">💶 Gotovina</button>
     <button class="btn lg" type="button" {% if empty %}disabled{% endif %}
-            hx-post="/pos/checkout" hx-vals='{"payment":"card"}' hx-include="closest form"
-            hx-target="#cart-panel" hx-sync="#cart-panel:queue all" hx-indicator="#cart-busy"
-            hx-disabled-elt="#pay-buttons button, #more-pay button">💳 Kartica</button>
+            onclick="nimbusConfirmPay('card')">💳 Kartica</button>
   </div>
   {% if !empty %}
   <div style="margin-top:.6rem;display:flex;gap:.5rem;flex-wrap:wrap;justify-content:space-between" id="more-pay">
-    <button class="btn secondary" type="button" title="Izračun povrata za gotovinu"
-            onclick="nimbusCashDialog()">🪙 Uplaćeno / povrat</button>
-    <button class="btn secondary" type="button"
-            hx-post="/pos/checkout" hx-vals='{"payment":"transfer"}' hx-include="closest form"
-            hx-target="#cart-panel" hx-sync="#cart-panel:queue all" hx-indicator="#cart-busy"
-            hx-disabled-elt="#pay-buttons button, #more-pay button">🏦 Transakcijski</button>
-    {% for p in partners %}
-    <button class="btn secondary" type="button" title="Naplata preko partnera — odmah se izdaje eRačun"
-            onclick="document.getElementById('partner-dialog-{{ p.0 }}').showModal()">🤝 {{ p.1 }}</button>
-    {% endfor %}
+    <button class="btn secondary" type="button" title="Ostali načini naplate"
+            onclick="document.getElementById('other-pay-dialog').showModal()">⋯ Ostalo</button>
     <button class="btn danger" type="button"
             hx-post="/pos/cart" hx-vals='{"op":"clear"}' hx-include="closest form"
             hx-target="#cart-panel" hx-sync="#cart-panel:queue all" hx-indicator="#cart-busy">Očisti</button>
@@ -100,50 +88,75 @@
 </form>
 
 {% if !empty %}
-{% for p in partners %}
-<dialog id="partner-dialog-{{ p.0 }}">
-  <h3 style="margin-top:0">🤝 {{ p.1 }}</h3>
-  <p style="font-size:1.15rem">Za naplatu: <strong>{{ total }} €</strong></p>
-  <label class="field"><span>Broj narudžbe</span>
-    <input id="partner-ref-{{ p.0 }}" name="buyer_ref" autocomplete="off" placeholder="npr. 12345"
-           onkeydown="if(event.key==='Enter'){event.preventDefault();this.closest('dialog').querySelector('.btn.success').click()}">
-  </label>
-  <p class="muted" style="max-width:36ch">Kupcu se ne izdaje račun — račun kupcu šalje {{ p.1 }}.
-    Odmah se izdaje fiskalizirani eRačun prema {{ p.1 }}.</p>
-  <div style="display:flex;gap:.5rem;justify-content:flex-end">
+<dialog id="other-pay-dialog" class="dlg-dismiss">
+  <h3 style="margin-top:0">Ostali načini naplate</h3>
+  <div style="display:flex;flex-direction:column;gap:.5rem;min-width:min(260px, 80vw)">
+    <button class="btn secondary" type="button"
+            onclick="this.closest('dialog').close();nimbusConfirmPay('transfer')">🏦 Transakcijski račun</button>
+    {% for p in partners %}
+    <button class="btn secondary" type="button" title="Naplata preko partnera — izdaje se eRačun"
+            data-partner-id="{{ p.0 }}" data-partner-name="{{ p.1 }}"
+            onclick="this.closest('dialog').close();nimbusConfirmPay('partner', this.dataset.partnerId, this.dataset.partnerName)">🤝 {{ p.1 }}</button>
+    {% endfor %}
     <button class="btn secondary" type="button" onclick="this.closest('dialog').close()">Odustani</button>
-    <button class="btn success lg" type="button"
-            hx-post="/pos/checkout" hx-vals='{"payment":"transfer","partner_id":"{{ p.0 }}"}'
-            hx-include="#cart-form, #partner-ref-{{ p.0 }}"
-            hx-target="#cart-panel" hx-sync="#cart-panel:queue all" hx-indicator="#cart-busy"
-            hx-disabled-elt="this"
-            onclick="this.closest('dialog').close()">📨 Izdaj eRačun</button>
   </div>
 </dialog>
-{% endfor %}
-<dialog id="cash-dialog">
-  <h3 style="margin-top:0">Gotovina — uplaćeno i povrat</h3>
-  <p style="font-size:1.15rem">Za naplatu: <strong>{{ total }} €</strong></p>
-  <label class="field"><span>Uplaćeno €</span>
-    <input id="cash-tendered" name="tendered" form="cart-form" inputmode="decimal" placeholder="0,00"
-           oninput="nimbusCashChange()">
-  </label>
-  <div class="quick-cash">
-    <button type="button" class="btn secondary" onclick="nimbusCashSet(10)">10</button>
-    <button type="button" class="btn secondary" onclick="nimbusCashSet(20)">20</button>
-    <button type="button" class="btn secondary" onclick="nimbusCashSet(50)">50</button>
-    <button type="button" class="btn secondary" onclick="nimbusCashSet(100)">100</button>
-  </div>
-  <p id="cash-change" style="font-size:1.3rem;font-weight:700;min-height:1.6rem"></p>
-  <div style="display:flex;gap:.5rem;justify-content:flex-end">
-    <button class="btn secondary" type="button" onclick="document.getElementById('cash-dialog').close()">Odustani</button>
-    <button class="btn success lg" type="button"
-            hx-post="/pos/checkout" hx-vals='{"payment":"cash"}' hx-include="#cart-form"
-            hx-target="#cart-panel" hx-sync="#cart-panel:queue all" hx-indicator="#cart-busy"
-            hx-disabled-elt="this"
-            onclick="document.getElementById('cash-dialog').close()">💶 Naplati</button>
+<dialog id="checkout-confirm" class="dlg-dismiss">
+  <div tabindex="-1" autofocus style="outline:none;width:min(340px,100%)">
+    <h3 style="margin-top:0;display:flex;align-items:center;gap:.5rem;flex-wrap:wrap">Pregled računa
+      <span id="confirm-method" class="badge info"></span></h3>
+    {% if let Some(cname) = customer_name %}
+    <p id="confirm-customer"><span class="badge info">👤 {{ cname }}</span></p>
+    {% endif %}
+    <div class="confirm-lines">
+      {% for l in lines %}
+      <div class="confirm-line"><span>{{ l.name }} <span class="muted">× {{ l.qty }}</span></span><span>{{ l.amount }}</span></div>
+      {% endfor %}
+      {% for d in discount_desc %}
+      <div class="confirm-line muted"><span>− {{ d }}</span><span></span></div>
+      {% endfor %}
+      <div class="confirm-line" id="confirm-tip" hidden><span>Napojnica (posebno)</span><span id="confirm-tip-amt"></span></div>
+    </div>
+    <div class="pos-total" style="border-top:1px solid var(--border);margin-top:.4rem">
+      <span>Ukupno</span>
+      <span class="sum">{{ total }} €</span>
+    </div>
+
+    <div id="confirm-cash" hidden>
+      <label class="field"><span>Uplaćeno €</span>
+        <input id="cash-tendered" name="tendered" form="cart-form" inputmode="decimal" placeholder="0,00"
+               oninput="nimbusCashChange()"
+               onkeydown="if(event.key==='Enter'){event.preventDefault();document.getElementById('confirm-issue').click()}">
+      </label>
+      <div class="quick-cash">
+        <button type="button" class="btn secondary" onclick="nimbusCashSet(10)">10</button>
+        <button type="button" class="btn secondary" onclick="nimbusCashSet(20)">20</button>
+        <button type="button" class="btn secondary" onclick="nimbusCashSet(50)">50</button>
+        <button type="button" class="btn secondary" onclick="nimbusCashSet(100)">100</button>
+      </div>
+      <p id="cash-change" style="font-size:1.3rem;font-weight:700;min-height:1.6rem"></p>
+    </div>
+
+    <div id="confirm-partner" hidden>
+      <label class="field"><span>Broj narudžbe</span>
+        <input id="confirm-buyer-ref" name="buyer_ref" form="cart-form" autocomplete="off" placeholder="npr. 12345"
+               onkeydown="if(event.key==='Enter'){event.preventDefault();document.getElementById('confirm-issue').click()}">
+      </label>
+      <p class="muted" style="max-width:36ch">Kupcu se ne izdaje račun — račun kupcu šalje
+        <span id="confirm-partner-name"></span>. Odmah se izdaje fiskalizirani eRačun.</p>
+    </div>
+
+    <p class="muted" id="confirm-note">Provjerite stavke — račun se odmah fiskalizira.</p>
+    <div style="display:flex;gap:.5rem;justify-content:flex-end">
+      <button class="btn secondary" type="button" onclick="this.closest('dialog').close()">Odustani</button>
+      <button id="confirm-issue" class="btn success lg" type="button"
+              hx-post="/pos/checkout" hx-include="#cart-form"
+              hx-target="#cart-panel" hx-sync="#cart-panel:queue all" hx-indicator="#cart-busy"
+              hx-disabled-elt="this"
+              onclick="this.closest('dialog').close()">🧾 Izdaj račun</button>
+    </div>
   </div>
 </dialog>
 {% endif %}
 
-<a class="cart-jump" href="#cart-panel" aria-label="Na košaricu">🛒 {{ total }} €</a>
+<a class="cart-jump" href="#cart-card" aria-label="Na košaricu">🛒 {{ total }} €</a>

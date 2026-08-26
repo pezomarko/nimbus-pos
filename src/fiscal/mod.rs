@@ -24,7 +24,7 @@ use crate::domain::{round2, PaymentMethod};
 use crate::error::{AppError, AppResult};
 
 const URL_PROD: &str = "https://cis.porezna-uprava.hr:8449/FiskalizacijaService";
-const URL_TEST: &str = "https://cistest.apis-it.hr:8449/FiskalizacijaService";
+const URL_TEST: &str = "https://cistest.apis-it.hr:8449/FiskalizacijaServiceTest";
 pub const NS_F73: &str = "http://www.apis-it.hr/fin/2012/types/f73";
 
 pub struct FiscalContext {
@@ -91,7 +91,9 @@ pub fn fmt_datetime(t: DateTime<Utc>) -> String {
     t.with_timezone(&Zagreb).format("%d.%m.%YT%H:%M:%S").to_string()
 }
 
-/// ZKI = md5_hex( rsa_sha1_sign( oib + "dd.MM.yyyy HH:mm:ss" + number + premises + device + total ) )
+/// ZKI = md5_hex( rsa_sha256_sign( oib + "dd.MM.yyyy HH:mm:ss" + number + premises + device + total ) )
+/// RSA-SHA256 per spec v2.7; RSA-SHA1 is rejected in TEST since 1.7.2026 and
+/// in production from 1.1.2027.
 pub fn compute_zki(ctx: &FiscalContext, inv: &FiscalInvoice) -> AppResult<String> {
     let input = format!(
         "{}{}{}{}{}{}",
@@ -102,7 +104,7 @@ pub fn compute_zki(ctx: &FiscalContext, inv: &FiscalInvoice) -> AppResult<String
         inv.device_code,
         fmt_amount(inv.total),
     );
-    let mut signer = Signer::new(MessageDigest::sha1(), &ctx.key)
+    let mut signer = Signer::new(MessageDigest::sha256(), &ctx.key)
         .map_err(|e| AppError::Fiscal(e.to_string()))?;
     signer.update(input.as_bytes()).map_err(|e| AppError::Fiscal(e.to_string()))?;
     let sig = signer.sign_to_vec().map_err(|e| AppError::Fiscal(e.to_string()))?;
@@ -199,10 +201,12 @@ pub async fn send_to_cis(
     let signed = xmldsig::sign_enveloped(&unsigned, "RacunZahtjev", &ctx.key, &ctx.cert)
         .map_err(|e| AppError::Fiscal(format!("XML potpis: {e}")))?;
     let envelope = format!(
-        "<soapenv:Envelope xmlns:soapenv=\"http://schemas.xmlsoap.org/soap/envelope/\">\
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+<soapenv:Envelope xmlns:soapenv=\"http://schemas.xmlsoap.org/soap/envelope/\">\
 <soapenv:Body>{signed}</soapenv:Body></soapenv:Envelope>"
     );
 
+    tracing::debug!(request = %envelope, "CIS request");
     let resp = client
         .post(ctx.endpoint())
         .header("Content-Type", "text/xml; charset=UTF-8")
@@ -214,9 +218,16 @@ pub async fn send_to_cis(
 
     let body = resp.text().await.map_err(|e| AppError::Fiscal(e.to_string()))?;
     let jir = between(&body, "<tns:Jir>", "</tns:Jir>").map(str::to_string);
+    let code = between(&body, "<tns:SifraGreske>", "</tns:SifraGreske>");
     let error = between(&body, "<tns:PorukaGreske>", "</tns:PorukaGreske>")
         .or_else(|| between(&body, "faultstring>", "</"))
-        .map(str::to_string);
+        .map(|msg| match code {
+            Some(c) => format!("{c}: {msg}"),
+            None => msg.to_string(),
+        });
+    if error.is_some() {
+        tracing::debug!(response = %body, "CIS error response");
+    }
     Ok(CisResponse { jir, error })
 }
 

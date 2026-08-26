@@ -1,4 +1,5 @@
 mod auth;
+mod avatar;
 mod config;
 mod domain;
 mod einvoice;
@@ -6,7 +7,12 @@ mod error;
 mod escpos;
 mod fiscal;
 mod handlers;
+mod kpd;
+mod mailer;
+mod hub3;
 mod pdf;
+mod pdf417;
+mod pdf417_tables;
 
 use axum::routing::{get, post};
 use axum::Router;
@@ -21,6 +27,8 @@ pub struct AppState {
     pub pool: PgPool,
     pub config: std::sync::Arc<config::Config>,
     pub http: reqwest::Client,
+    /// Pooled SMTP transport for invoice email; None while unconfigured.
+    pub mailer: Option<lettre::AsyncSmtpTransport<lettre::Tokio1Executor>>,
 }
 
 #[tokio::main]
@@ -42,6 +50,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     sqlx::migrate!("./migrations").run(&pool).await?;
     handlers::admin::ensure_bootstrap_admin(&pool).await?;
     handlers::admin::backfill_cert_expiry(&pool).await;
+    kpd::backfill(&pool).await;
 
     let http = build_http_client(&config)?;
     let config = std::sync::Arc::new(config);
@@ -51,7 +60,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // eRačun delivery-status refresher (Fiskalizacija 2.0).
     tokio::spawn(einvoice::status_sweeper(pool.clone(), http.clone(), config.clone()));
 
-    let state = AppState { pool, config, http };
+    let mailer = mailer::transport(&config);
+    if mailer.is_none() {
+        tracing::info!("SMTP not configured (SMTP_HOST/SMTP_FROM) — invoice email disabled");
+    }
+    let state = AppState { pool, config, http, mailer };
 
     let app = Router::new()
         .route("/login", get(handlers::auth::login_page).post(handlers::auth::login))
@@ -67,6 +80,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/pos/switch", post(handlers::pos::switch_operator))
         // Working context (available from any page)
         .route("/context/offices", get(handlers::auth::offices_dialog))
+        .route("/context/menu", get(handlers::auth::context_menu))
         .route("/context/office", post(handlers::auth::switch_office))
         .route("/pos/checkout", post(handlers::pos::checkout))
         // Invoices & reports
@@ -78,7 +92,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/invoices/{id}/storno", post(handlers::invoices::storno))
         .route("/invoices/{id}/fiscalize", post(handlers::invoices::refiscalize))
         .route("/invoices/{id}/pdf", get(handlers::invoices::pdf))
+        .route("/invoices/{id}/hub3", get(handlers::invoices::hub3_pdf))
         .route("/invoices/{id}/paid", post(handlers::invoices::mark_paid))
+        .route("/invoices/{id}/email", get(handlers::invoices::email_panel).post(handlers::invoices::email_send))
         .route("/invoices/{id}/einvoice", get(handlers::invoices::einvoice_panel).post(handlers::invoices::einvoice_send))
         .route("/invoices/{id}/einvoice/refresh", post(handlers::invoices::einvoice_refresh))
         // Ulazni eRačuni (obveza zaprimanja od 1.1.2026.)
@@ -90,8 +106,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Cash register
         .route("/register", get(handlers::register::state))
         .route("/register/movement", post(handlers::register::add_movement))
+        .route("/register/float", post(handlers::register::set_float))
         .route("/register/escpos", get(handlers::print::register_escpos))
         .route("/register/print", post(handlers::print::register_print))
+        // Printer: this device's thermal printer — settings, test slip, drawer, CloudPRNT status
+        .route("/printer", get(handlers::printer::page))
+        .route("/printer/panel", get(handlers::printer::panel_fragment))
+        .route("/printer/settings", post(handlers::printer::save_settings))
+        .route("/printer/test", post(handlers::printer::test_print))
+        .route("/printer/test.escpos", get(handlers::printer::test_escpos))
+        .route("/printer/drawer", post(handlers::printer::drawer_kick))
+        .route("/printer/drawer.escpos", get(handlers::printer::drawer_escpos))
+        .route("/printer/ping", post(handlers::printer::ping))
         // Catalog
         .route("/products", get(handlers::products::list).post(handlers::products::create))
         .route("/products/{id}", post(handlers::products::update))
@@ -103,7 +129,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/products/{id}/stock", post(handlers::products::set_stock))
         .route("/products/{id}/image", get(handlers::products::image).post(handlers::products::upload_image))
         .route("/products/{id}/image/delete", post(handlers::products::delete_image))
-        .route("/categories", post(handlers::products::create_category))
+        .route("/kpd/search", get(handlers::products::kpd_search))
         // Inventory
         .route("/inventory", get(handlers::inventory::overview))
         .route("/inventory/adjust", get(handlers::inventory::adjust_dialog).post(handlers::inventory::adjust))
@@ -146,8 +172,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/admin/brands/merge", post(handlers::admin::merge_brand))
         .route("/admin/companies", post(handlers::admin::save_company))
         .route("/admin/companies/{id}/cert", post(handlers::admin::upload_cert))
+        .route("/admin/companies/{id}/fiscal-env", post(handlers::admin::set_company_fiscal_env))
         .route("/admin/offices", post(handlers::admin::save_office))
         .route("/admin/offices/{id}/pos-sort", post(handlers::admin::set_office_pos_sort))
+        .route("/admin/offices/{id}/register-mode", post(handlers::admin::set_office_register_mode))
         .route("/admin/registers", post(handlers::admin::save_register))
         .route("/admin/users", post(handlers::admin::save_user))
         .route("/admin/users/{id}/toggle", post(handlers::admin::toggle_user))

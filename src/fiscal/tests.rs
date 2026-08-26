@@ -67,7 +67,7 @@ fn zki_input_uses_spec_formats() {
     let inv = test_invoice();
     let expected_input = "1234567890115.07.2026 12:30:0517POSL12125.50";
     // Reproduce the pipeline manually and compare against compute_zki.
-    let mut signer = openssl::sign::Signer::new(MessageDigest::sha1(), &ctx.key).unwrap();
+    let mut signer = openssl::sign::Signer::new(MessageDigest::sha256(), &ctx.key).unwrap();
     signer.update(expected_input.as_bytes()).unwrap();
     let sig = signer.sign_to_vec().unwrap();
     let md5 = openssl::hash::hash(MessageDigest::md5(), &sig).unwrap();
@@ -103,9 +103,9 @@ fn signed_xml_verifies_and_has_expected_shape() {
     assert!(signed.contains("<Signature xmlns=\"http://www.w3.org/2000/09/xmldsig#\">"));
     assert!(signed.ends_with("</Signature></tns:RacunZahtjev>"));
 
-    // 1. DigestValue must be SHA1 of the unsigned element (enveloped transform
+    // 1. DigestValue must be SHA-256 of the unsigned element (enveloped transform
     //    removes Signature, restoring exactly the unsigned octets).
-    let digest = openssl::hash::hash(MessageDigest::sha1(), unsigned.as_bytes()).unwrap();
+    let digest = openssl::hash::hash(MessageDigest::sha256(), unsigned.as_bytes()).unwrap();
     use base64::Engine;
     let expected_digest = base64::engine::general_purpose::STANDARD.encode(&digest);
     assert!(signed.contains(&format!("<DigestValue>{expected_digest}</DigestValue>")));
@@ -119,7 +119,7 @@ fn signed_xml_verifies_and_has_expected_shape() {
     let sig_bytes = base64::engine::general_purpose::STANDARD
         .decode(&signed[sv_start..sv_end])
         .unwrap();
-    let mut verifier = Verifier::new(MessageDigest::sha1(), &ctx.key).unwrap();
+    let mut verifier = Verifier::new(MessageDigest::sha256(), &ctx.key).unwrap();
     verifier.update(signed_info.as_bytes()).unwrap();
     assert!(verifier.verify(&sig_bytes).unwrap(), "SignedInfo signature must verify");
 }

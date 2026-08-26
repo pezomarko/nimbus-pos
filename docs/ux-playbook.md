@@ -58,15 +58,39 @@ the toolchain below to *see* every change before shipping it.
    status badges that tell the user what needs attention (e.g. `⚠ istječe …`
    on an expiring fiscal cert).
 
-9. **Bump the service-worker cache on every static-asset change**
+9. **No `viewport-fit=cover`, no `env(safe-area-inset-bottom)` in fixed
+   bottom UI.** Android browsers flip that inset between 0 and the system
+   nav-bar height as their toolbar hides on scroll — Firefox does it even
+   without `cover` — so any env()-based padding inflates the bottom bar with
+   a blank strip mid-swipe and shifts tap targets. Chrome could pin it with
+   `safe-area-max-inset-bottom`; Firefox cannot, and a JS probe that latches
+   the max gets poisoned by transient values (tried, reverted). Fixed bottom
+   bars use constant padding, full stop. Dialog bottom sheets may keep env()
+   (insets can't change while a modal blocks scrolling).
+
+10. **Bump the service-worker cache on every static-asset change**
    (`const CACHE = 'nimbus-vN'` in `static/sw.js`). Cache-first means stale
    CSS/JS otherwise — this *will* eat a debugging hour (it did: "the CSS rule
    is served but the page ignores it" = old SW).
 
-10. **Feedback on success:** htmx actions that stay on the page should toast
+11. **Feedback on success:** htmx actions that stay on the page should toast
     (`super::toast("Spremljeno.")` header + fragment). Full refresh
     (`HX-Refresh: true`) only when the entire page context changes
     (office/operator switch).
+
+12. **People are avatars, not text rows.** Anywhere an operator is picked or
+    shown (POS cart header pill, "Tko prodaje?" dialog, sidebar context, admin
+    roster) use the `.avatar` circle: initials + a per-user color tone
+    (`users.avatar_tone` → `.av-N`, palette in `app.css`, helpers in
+    `src/avatar.rs`). The tone is *stored* and assigned least-used-first among
+    the coworkers the user will be listed with (`save_user`) — deriving it
+    from the id collides constantly with a 10-color palette. Pickers are
+    profile-style tiles (`.op-tile`: avatar + name, ≥ 88×104 px tap target,
+    whole tile is the button). On the POS the current operator is a single
+    avatar pill in the cart header (`.op-current`) that opens the dialog — a
+    strip of all operators was tried and dropped: it ate space and duplicated
+    the dialog. Grid columns need `min-width: 0` or wide content widens the
+    page instead of scrolling.
 
 ## Verification toolchain (how to *see* the UI)
 
@@ -109,7 +133,13 @@ chromium --headless=new … --screenshot=$S/dlg.png file://$S/dlg.html
 ```
 
 Gotchas:
-- **Phone layout:** `--window-size=390,844`.
+- **Phone layout:** `--window-size=390,844` — but headless Chromium's layout
+  viewport never goes below ~500 px (`innerWidth` stays 500), so a 390-wide
+  screenshot is a *crop* of a 500-px layout: things look "clipped at the
+  edge" and horizontal scrollers don't overflow. For a faithful phone render
+  wrap the page in a stub (`<base href="http://127.0.0.1:8080/">` + the
+  curl'ed HTML) with `<style>.shell{max-width:390px}</style>`, or measure
+  with `--dump-dom` and a script that prints `getBoundingClientRect()`s.
 - **Stale UI in screenshots:** the PWA service worker serves cached CSS/JS —
   use a **fresh `--user-data-dir`** after changing static assets.
 - Headless has no emoji font (□ boxes) — ignore, real devices render them.
@@ -136,15 +166,20 @@ curl -s -b jar http://127.0.0.1:8080/pos | grep -o 'ctx-label">[^<]*'   # contex
 
 Done: POS context switching (operator/office dialogs), admin **Korisnici** card,
 **Proizvodi** (row partial `prow-<id>` + modal editor `/products/{id}/edit`,
-delete/restore via `HX-Retarget` onto the row), **Narudžbe** (suppliers card
+delete/restore via `HX-Retarget` onto the row; KPD field is a live combobox —
+`hx-get /kpd/search` over the embedded KPD 2025 list, suggestion rows on
+focus, `.kpd-picker`/`.kpd-results` CSS), **Narudžbe** (suppliers card
 fragment + row edit, single optgroup source select, status filter),
 **Cjenici** overview (assign toast, row actions, name length guard),
 **Izvještaji** (preset chips, stat tiles, in-table bars, amount-ranked
 breakdowns, `hx-boost="false"` on CSV downloads — boosted download links swap
-CSV text into the page!).
+CSV text into the page!), admin **Tvrtke** (card fragment
+`partials/admin_companies.html`, per-row fiscal-env select with a
+no-cert-no-enable server guard, row "Uredi" prefill via `nimbusEditCompany`;
+`save_company` no longer touches `fiscal_env` — only the row toggle does).
 
 Still full-page-reload forms (scroll loss beyond the anchor fallback), worth
-converting card-by-card when touched: admin **Brendovi / Tvrtke / Poslovnice /
+converting card-by-card when touched: admin **Brendovi / Poslovnice /
 Blagajne**; review `register`, `customers`, `inventory`, `docs`, `einbox`
 pages and the `pricelist_detail` / `order_detail` action forms against rules
-1, 4, 8, 10.
+1, 4, 8, 11.

@@ -62,9 +62,22 @@ sized to serve thousands of clients from a single small server.
 - **Operator switching** — the device stays logged in; cashiers switch with
   a single tap on their name, so each receipt carries the right operator
   and OIB. Any active user of the brand is available.
+- **Printer page** (`/printer`, 🖨️ Pisač in the nav) — everything for the
+  register this device is logged into: prefilled settings (mode, IP/MAC,
+  width, charset, cut, drawer), **Testni ispis** (slip with Croatian chars,
+  width ruler, bold/double, QR, cut — sent over the exact path receipts
+  use), **Otvori ladicu**, **Provjeri vezu** (TCP probe, network mode) and
+  the Star CloudPRNT status (online/offline from the printer's polls, server
+  URL to type into the printer, job queue). Anyone can test; manager+ edits;
+  owners/admins reach any register via `?register=` from Postavke →
+  Blagajne. Modes: browser / network (server → host:9100) / Epson ePOS
+  (browser → printer on the salon LAN) / Star CloudPRNT (printer polls us) /
+  WebUSB / RawBT (Android Bluetooth). Delivery code: `handlers/print.rs`,
+  bytes: `escpos.rs`.
 - **Administration** — brands, companies (OIB, VAT status, fiscal env,
-  certificate upload), offices (premises code), registers (device code),
-  users (5 roles: admin / owner / manager / cashier / accountant).
+  certificate upload), offices (premises code), registers (device code —
+  printer config lives on the Printer page), users (5 roles: admin / owner
+  / manager / cashier / accountant).
 
 ## Fiscalization (Fiskalizacija, CIS f73)
 
@@ -166,20 +179,73 @@ cargo run --release
 First start creates `admin` / `admin` and a starter company/office/register —
 **change the password immediately** (Postavke → Korisnici).
 
-For production put nginx/caddy with TLS in front (the PWA service worker
-requires HTTPS) and run the binary as a systemd service:
+## Deployment
 
-```ini
-[Service]
-WorkingDirectory=/opt/nimbus-pos
-ExecStart=/opt/nimbus-pos/nimbus-pos
-EnvironmentFile=/opt/nimbus-pos/.env
-Restart=always
+The app is a single binary plus the `static/` directory (`migrations/` and the
+KPD dataset are compiled in; SQLx speaks the Postgres wire protocol directly,
+so no libpq). Put nginx with TLS in front — the PWA service worker requires
+HTTPS.
+
+### Build for Debian servers
+
+Rolling-release glibc is newer than the servers', so always build in Docker
+(bookworm's glibc 2.36 runs on Debian 12 and 13):
+
+```sh
+docker run --rm -v "$PWD":/src \
+  -v nimbus-cargo-cache:/usr/local/cargo/registry \
+  -w /src -e CARGO_TARGET_DIR=/src/target-deploy \
+  rust:1-bookworm cargo build --release --bin nimbus-pos --bin migrate_legacy
 ```
 
-The only runtime dependencies are the binary, the `static/` + `migrations/`
-directories, and libpq-free access to PostgreSQL (SQLx speaks the wire
-protocol directly).
+The cargo cache volume makes incremental rebuilds take ~2 min.
+
+### Servers
+
+| | production (parallel with legacy) | test |
+|---|---|---|
+| URL | https://pos2.silkycolorshop.click | https://pos.test.nimbus-development.hr |
+| SSH | `debian@silkycolorshop.click` | `root@silky.testapp.nimbus-development.hr` (pezo key not accepted) |
+| Dir | `/home/debian/nimbus-pos` | `/opt/nimbus-pos` |
+| Bind | 127.0.0.1:8081 (Payara owns 8080) | 127.0.0.1:8084 |
+| DB | `nimbus_pos`, owner `app`, PG 15 | `nimbus_pos`, role `nimbus`, PG 17 |
+| DNS | Route 53 (A + AAAA) | Hetzner Cloud API, token in `~/nimbus-dns-token` |
+
+**Redeploy** (either server — substitute SSH host and dir):
+
+```sh
+rsync -az target-deploy/release/nimbus-pos target-deploy/release/migrate_legacy \
+      debian@silkycolorshop.click:nimbus-pos/
+rsync -az --delete static debian@silkycolorshop.click:nimbus-pos/
+ssh debian@silkycolorshop.click sudo systemctl restart nimbus-pos
+```
+
+On the production box the `debian` user has passwordless sudo for
+`systemctl start/stop/restart nimbus-pos` only; everything else needs root.
+Helper scripts live in the deploy dir: `start.sh` / `stop.sh` (pre-systemd
+fallbacks) and `reset-remigrate.sh` (see below).
+
+### First-time server setup
+
+1. `createdb`-equivalent as the postgres superuser: database `nimbus_pos`
+   owned by the app role.
+2. Deploy dir with the two binaries, `static/`, and a `.env` (chmod 600):
+   `DATABASE_URL`, `BIND_ADDR=127.0.0.1:<port>`,
+   `JWT_SECRET=$(openssl rand -hex 32)`. Leave `EPOSLOVANJE_API_KEY` and
+   `SMTP_*` unset until go-live — with them unset, eRačun and invoice email
+   are inert, and fiscalization is additionally off while companies have
+   `fiscal_env='disabled'` / no certificate.
+3. systemd unit (`nimbus-pos.service`: `User=`, `WorkingDirectory=` and
+   `ExecStart=` pointing at the deploy dir, `Restart=on-failure`), enable +
+   start.
+4. nginx vhost proxying to the bind port (`proxy_set_header Host $host;` +
+   `X-Forwarded-For`/`-Proto`, `client_max_body_size 20m`), then
+   `certbot --nginx -d <domain> --redirect -n` — DNS must resolve first;
+   renewal rides the existing certbot timer.
+
+On the production box all of this is captured as a re-runnable script:
+`/home/debian/nimbus-pos/root-install.sh` (systemd unit + sudoers rule +
+nginx vhost + certbot).
 
 ## Tests
 
@@ -189,18 +255,57 @@ cargo test   # ZKI known-answer, XML-DSig verification, VAT split, formats, QR
 
 ## Migrating data from the legacy system
 
-Legacy (wshp-web) → Nimbus mapping, if you want to carry data over:
+`migrate_legacy` (in `src/bin/`) imports a complete wshp-web (`silky`)
+database into an **empty, freshly-migrated** `nimbus_pos` — it applies the
+schema migrations itself, runs everything in one transaction, and refuses to
+run if the target already contains invoices:
+
+```sh
+./migrate_legacy --legacy postgres://…/silky --target postgres://…/nimbus_pos \
+                 [--hrk-rate 7.5345]
+```
+
+What it does:
 
 | Legacy | Nimbus |
 |---|---|
-| `company` | `companies` (set `fiscal_env`, upload cert) |
-| `office` (`invoicesignature`) | `offices.premises_code` + one `registers` row per device |
-| `product` / `office_product` | `products` / `office_products` (stock is numeric now) |
-| `customer` (role ≤ 3, has password) | `users` (issue new passwords — legacy stored plaintext) |
-| `customer` (buyers/loyalty) | `customers` |
-| `customerdiscount` | `customer_discounts` (BIRTHDAY rows are obsolete — computed now) |
-| `invoice`/`invoiceitem` (RACUN) | `invoices`/`invoice_items` |
+| `company` | `companies` — always `fiscal_env='disabled'`, no cert (re-arm per company at go-live) |
+| `office` | `offices.premises_code` + one `registers` row per fiscal device seen in invoice numbers (`652/PRE/4` → device 4; dash-format legacy docs land on a per-office "Arhiva" register, device 99) |
+| `customer` (staff role + password) | `users` — plaintext legacy passwords are Argon2-hashed, logins keep working |
+| `customer` (everyone) | `customers` (staff can also be buyers) |
+| `customerdiscount` | `customer_discounts` (BIRTHDAY rows dropped — computed now) |
+| `product` / `office_product` | `products` / `office_products`; per-office prices become overrides only where they differ from base |
+| `invoice`/`invoiceitem` (RACUN) | `invoices`/`invoice_items` — pre-2023 HRK amounts converted to EUR at `--hrk-rate`; ZKI/JIR copied verbatim |
 | `invoice` (NARUDZBA) | `orders`/`order_items` |
 
-Not carried over by design: webshop, contracts, warehouse documents,
-declarations, scanning, document generation — out of scope per the rewrite.
+Skipped by design: PONUDA/OTPREMNICA documents, webshop, contracts,
+categories, recipes/calculations.
+
+### Parallel rollout (office-by-office cutover)
+
+Both schemas are table-disjoint, so legacy and Nimbus coexist in one Postgres
+cluster (separate databases) — that is exactly the production setup: Payara
+(legacy) and nimbus-pos run side by side on the same box.
+
+**Testing phase.** Fiscalization, eRačun and email stay disabled (see
+first-time setup). Iterate freely and reset at will —
+`reset-remigrate.sh` on the server stops the app, drops the `public`
+schema, re-runs `migrate_legacy` from live `silky`, and restarts. Takes
+seconds. **Never run it again once any office is live** — it destroys
+everything created in Nimbus.
+
+**Go-live per office.** Fiscal numbering is per *naplatni uređaj* and a new
+device legally starts a fresh sequence at 1. So instead of continuing the
+legacy sequences, give the office a **new register** with the next free
+`device_code` (Postavke → Registri; legacy used 1–4, so e.g. device 5 →
+invoices `1/PRE/5`). Then, per company: upload the FINA .p12, set
+`fiscal_env` to `test`, confirm a JIR arrives, switch to `production` —
+and stop issuing from the legacy app in that office. The old and new app can
+fiscalize in parallel during a short transition (different devices, no
+number collisions), but keep the window short: stock and daily reports are
+split across two systems while both write.
+
+Offices cut over later than the first go-live can't use the reset script;
+carrying their fresh legacy data across needs an incremental sync mode in
+`migrate_legacy` (upsert products/customers, append new invoices) — not
+built yet.

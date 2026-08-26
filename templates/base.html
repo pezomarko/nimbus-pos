@@ -2,7 +2,11 @@
 <html lang="hr">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <!-- No viewport-fit=cover, and no env(safe-area-inset-bottom) in fixed
+       bottom UI: Android browsers (Firefox even without cover) flip that inset
+       mid-scroll as their toolbar hides, inflating the bar under the user's
+       finger. See ux-playbook rule 9. -->
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Nimbus POS{% endblock %}</title>
   <script>try{if(localStorage.getItem('nimbus-nav')==='min')document.documentElement.classList.add('nav-collapsed')}catch(e){}</script>
   <link rel="stylesheet" href="/static/css/app.css">

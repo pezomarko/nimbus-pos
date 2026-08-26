@@ -30,16 +30,16 @@ pub async fn login(
     jar: CookieJar,
     Form(form): Form<LoginForm>,
 ) -> AppResult<impl IntoResponse> {
-    let row: Option<(i64, String, String, Role, Option<i64>, Option<i64>, Option<String>)> =
+    let row: Option<(i64, String, String, Role, Option<i64>, Option<i64>, Option<String>, i16)> =
         sqlx::query_as(
-            "SELECT id, password_hash, display_name, role, brand_id, office_id, oib
+            "SELECT id, password_hash, display_name, role, brand_id, office_id, oib, avatar_tone
              FROM users WHERE username = $1 AND active",
         )
         .bind(form.username.trim())
         .fetch_optional(&state.pool)
         .await?;
 
-    let Some((id, hash, name, role, brand_id, office_id, oib)) = row else {
+    let Some((id, hash, name, role, brand_id, office_id, oib, tone)) = row else {
         return fail().await;
     };
     if !verify_password(&form.password, &hash) {
@@ -87,6 +87,7 @@ pub async fn login(
         office_name: oname,
         register_id: rid,
         oib: oib.map(|v| v.trim().to_string()),
+        avatar_tone: crate::avatar::tone(tone),
         exp: 0,
     };
     let cookie = issue_cookie(&state, session)?;
@@ -204,6 +205,33 @@ pub async fn offices_dialog(State(state): State<AppState>, s: Session) -> AppRes
         total = 1;
     }
     super::html(OfficesDialog { groups, allowed, single: total <= 1 })
+}
+
+#[derive(Template)]
+#[template(path = "partials/ctx_menu.html")]
+struct CtxMenuDialog {
+    name: String,
+    initials: String,
+    tone: u8,
+    office_name: String,
+    company_name: String,
+    role_label: &'static str,
+    can_sell: bool,
+}
+
+/// Fragment: compact operator/office menu — the mobile bottom bar and the POS
+/// toolbar have no room for the sidebar's full context block, so one 👤 entry
+/// opens this dialog and forwards to the two choosers.
+pub async fn context_menu(s: Session) -> AppResult<Html<String>> {
+    super::html(CtxMenuDialog {
+        can_sell: s.role.can_sell(),
+        role_label: s.role.label(),
+        initials: s.initials(),
+        tone: s.avatar_tone,
+        name: s.name,
+        office_name: s.office_name,
+        company_name: s.company_name,
+    })
 }
 
 #[derive(Deserialize)]

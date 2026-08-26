@@ -422,6 +422,7 @@ pub fn build_pdf(d: &DocData) -> AppResult<Vec<u8>> {
         totals,
         note: d.note.clone(),
         signatures: vec!["Izdao", "Primio"],
+        ..Default::default()
     })
 }
 

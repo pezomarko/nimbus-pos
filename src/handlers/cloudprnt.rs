@@ -36,7 +36,7 @@ pub async fn enqueue(pool: &sqlx::PgPool, mac: &str, label: &str, bytes: Vec<u8>
     let mac = normalize_mac(mac);
     if mac.len() != 12 {
         return Err(AppError::Bad(
-            "MAC adresa cloud pisača nije ispravna — upišite 12 hex znamenki (Postavke → Blagajne).".into(),
+            "MAC adresa cloud pisača nije ispravna — upišite 12 hex znamenki (stranica Pisač).".into(),
         ));
     }
     let token = {

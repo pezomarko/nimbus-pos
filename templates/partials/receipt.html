@@ -1,5 +1,5 @@
 <div class="receipt">
-  <div class="c"><strong>{{ company }}</strong><br>{{ company_addr }}<br>OIB: {{ company_oib }}<br>{{ office }}</div>
+  <div class="c"><strong>{{ company }}</strong><br>{{ company_addr }}<br>OIB: {{ company_oib }}<br>{{ office }}{% if !office_addr.is_empty() %}<br>{{ office_addr }}{% endif %}</div>
   <hr>
   <div>Račun br: <strong>{{ display_number }}</strong><br>{{ issued }}<br>Operater: {{ operator }} · {{ payment }}</div>
   <hr>
@@ -29,7 +29,8 @@
   {% if vat_liable %}
   <table>
     {% for v in vat_lines %}
-    <tr><td>PDV {{ v.0 }} (osnovica {{ v.1 }})</td><td class="r">{{ v.2 }}</td></tr>
+    <tr><td>Osnovica {{ v.0 }}</td><td class="r">{{ v.1 }}</td></tr>
+    <tr><td>PDV {{ v.0 }}</td><td class="r">{{ v.2 }}</td></tr>
     {% endfor %}
   </table>
   {% else %}
@@ -37,7 +38,7 @@
   {% endif %}
   <hr>
   {% if !zki.is_empty() %}<div>ZKI: <span style="font-size:.7rem">{{ zki }}</span></div>{% endif %}
-  {% if !jir.is_empty() %}<div>JIR: <span style="font-size:.7rem">{{ jir }}</span></div>{% endif %}
+  {% if !zki.is_empty() || !jir.is_empty() %}<div>JIR: <span style="font-size:.7rem">{{ jir }}</span></div>{% endif %}
   {% if !qr_svg.is_empty() %}<div class="qr">{{ qr_svg|safe }}</div>{% endif %}
   <div class="c">Hvala na kupnji!</div>
 </div>

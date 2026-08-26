@@ -1,0 +1,31 @@
+<dialog id="ctx-menu" class="dlg-dismiss ctx-dlg">
+  <div class="dlg-head"><h3>Operater i poslovnica</h3></div>
+  <button class="dlg-close" type="button" onclick="this.closest('dialog').close()" aria-label="Zatvori">×</button>
+  <div class="dlg-body" tabindex="-1" autofocus>
+    <div class="op-list">
+      {% if can_sell %}
+      <button class="op-row" type="button"
+              hx-get="/pos/operators" hx-target="#ctx-modal" hx-swap="innerHTML">
+        <span class="avatar av-{{ tone }}">{{ initials }}</span>
+        <span class="op-text"><span class="op-name">{{ name }}</span>
+          <span class="muted op-hint">Promjena operatera</span></span>
+        <span class="op-go">›</span>
+      </button>
+      {% else %}
+      <div class="op-row is-current">
+        <span class="avatar av-{{ tone }}">{{ initials }}</span>
+        <span class="op-text"><span class="op-name">{{ name }}</span></span>
+      </div>
+      {% endif %}
+      <button class="op-row" type="button"
+              hx-get="/context/offices" hx-target="#ctx-modal" hx-swap="innerHTML">
+        <span class="op-glyph">📍</span>
+        <span class="op-text"><span class="op-name">{{ office_name }}</span>
+          <span class="muted op-hint">Promjena poslovnice</span></span>
+        <span class="op-go">›</span>
+      </button>
+    </div>
+    <p class="muted" style="margin:.6rem 0 0">{{ role_label }} · {{ company_name }}</p>
+  </div>
+</dialog>
+<script>document.getElementById('ctx-menu').showModal()</script>

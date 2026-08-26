@@ -61,6 +61,13 @@ pub struct CompanyRow {
     pub cert_expiry: String,
     /// Cert expires within 30 days (or already has).
     pub cert_expiring: bool,
+    pub address: String,
+    pub city: String,
+    pub iban: String,
+    /// Form prefill: "" when zero, otherwise "5.000,00"-free plain "5000,00".
+    pub cash_max: String,
+    pub einvoice_auto: bool,
+    pub pdf_payment_slip: bool,
 }
 
 pub struct UserRow {
@@ -74,6 +81,8 @@ pub struct UserRow {
     pub office_id: String,
     pub office: String,
     pub active: bool,
+    pub initials: String,
+    pub tone: u8,
 }
 
 #[derive(Template)]
@@ -83,7 +92,7 @@ struct AdminPage {
     active: &'static str,
     brands: Vec<(i64, String, i64)>, // id, name, companies
     companies: Vec<CompanyRow>,
-    offices: Vec<(i64, String, String, i64, bool, bool)>, // .., pos_sort_alpha, is_warehouse
+    offices: Vec<(i64, String, String, i64, bool, bool, bool)>, // .., pos_sort_alpha, is_warehouse, register_manual
     registers: Vec<(i64, String, i32, String, String, String)>, // .., printer_mode, printer_addr
     users: Vec<UserRow>,
     is_global_admin: bool,
@@ -103,16 +112,7 @@ pub async fn overview(State(state): State<AppState>, s: Session) -> AppResult<Ht
     .fetch_all(&state.pool)
     .await?;
 
-    let companies: Vec<(i64, String, String, String, bool, String, bool, Option<chrono::DateTime<chrono::Utc>>)> = sqlx::query_as(
-        "SELECT c.id, c.name, c.oib, b.name, c.vat_liable, c.fiscal_env, (c.fiscal_cert_p12 IS NOT NULL),
-                c.fiscal_cert_not_after
-         FROM companies c JOIN brands b ON b.id = c.brand_id
-         WHERE $1 OR c.brand_id = $2 ORDER BY c.id",
-    )
-    .bind(global)
-    .bind(s.brand_id)
-    .fetch_all(&state.pool)
-    .await?;
+    let companies = fetch_company_rows(&state, global, s.brand_id).await?;
 
     let offices = fetch_offices_admin(&state, global, s.brand_id).await?;
 
@@ -134,24 +134,7 @@ pub async fn overview(State(state): State<AppState>, s: Session) -> AppResult<Ht
         s,
         active: "admin",
         brands,
-        companies: companies
-            .into_iter()
-            .map(|(id, name, oib, brand, vat, env, cert, not_after)| CompanyRow {
-                id,
-                name,
-                oib: oib.trim().to_string(),
-                brand,
-                vat,
-                fiscal_env: env,
-                has_cert: cert,
-                cert_expiry: not_after
-                    .map(|t| t.with_timezone(&chrono_tz::Europe::Zagreb).format("%d.%m.%Y.").to_string())
-                    .unwrap_or_default(),
-                cert_expiring: not_after
-                    .map(|t| t < chrono::Utc::now() + chrono::Duration::days(30))
-                    .unwrap_or(false),
-            })
-            .collect(),
+        companies,
         offices,
         registers,
         users,
@@ -159,13 +142,77 @@ pub async fn overview(State(state): State<AppState>, s: Session) -> AppResult<Ht
     })
 }
 
+type CompanyTuple = (
+    i64, String, String, String, bool, String, bool,
+    Option<chrono::DateTime<chrono::Utc>>,
+    String, String, String, rust_decimal::Decimal, bool, bool,
+);
+
+async fn fetch_company_rows(state: &AppState, global: bool, brand_id: i64) -> AppResult<Vec<CompanyRow>> {
+    let rows: Vec<CompanyTuple> = sqlx::query_as(
+        "SELECT c.id, c.name, c.oib, b.name, c.vat_liable, c.fiscal_env, (c.fiscal_cert_p12 IS NOT NULL),
+                c.fiscal_cert_not_after, c.address, c.city, COALESCE(c.iban, ''), c.cash_max, c.einvoice_auto,
+                c.pdf_payment_slip
+         FROM companies c JOIN brands b ON b.id = c.brand_id
+         WHERE $1 OR c.brand_id = $2 ORDER BY c.id",
+    )
+    .bind(global)
+    .bind(brand_id)
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, name, oib, brand, vat, env, cert, not_after, address, city, iban, cash_max, einvoice_auto, pdf_payment_slip)| CompanyRow {
+            id,
+            name,
+            oib: oib.trim().to_string(),
+            brand,
+            vat,
+            fiscal_env: env,
+            has_cert: cert,
+            cert_expiry: not_after
+                .map(|t| t.with_timezone(&chrono_tz::Europe::Zagreb).format("%d.%m.%Y.").to_string())
+                .unwrap_or_default(),
+            cert_expiring: not_after
+                .map(|t| t < chrono::Utc::now() + chrono::Duration::days(30))
+                .unwrap_or(false),
+            address,
+            city,
+            iban,
+            cash_max: if cash_max.is_zero() {
+                String::new()
+            } else {
+                cash_max.normalize().to_string().replace('.', ",")
+            },
+            einvoice_auto,
+            pdf_payment_slip,
+        })
+        .collect())
+}
+
+#[derive(Template)]
+#[template(path = "partials/admin_companies.html")]
+struct CompaniesCard {
+    companies: Vec<CompanyRow>,
+}
+
+/// The companies card fragment — swapped in place by htmx so the (long) admin
+/// page keeps its scroll position on cert upload / fiscal toggles / edits.
+async fn companies_card_html(state: &AppState, s: &Session) -> AppResult<Html<String>> {
+    let global = s.role == Role::Admin;
+    super::html(CompaniesCard {
+        companies: fetch_company_rows(state, global, s.brand_id).await?,
+    })
+}
+
 async fn fetch_offices_admin(
     state: &AppState,
     global: bool,
     brand_id: i64,
-) -> AppResult<Vec<(i64, String, String, i64, bool, bool)>> {
+) -> AppResult<Vec<(i64, String, String, i64, bool, bool, bool)>> {
     Ok(sqlx::query_as(
-        "SELECT o.id, o.name, o.premises_code, o.company_id, o.pos_sort_alpha, o.is_warehouse FROM offices o
+        "SELECT o.id, o.name, o.premises_code, o.company_id, o.pos_sort_alpha, o.is_warehouse,
+                o.register_manual FROM offices o
          JOIN companies c ON c.id = o.company_id
          WHERE $1 OR c.brand_id = $2 ORDER BY o.company_id, o.id",
     )
@@ -176,10 +223,10 @@ async fn fetch_offices_admin(
 }
 
 async fn fetch_user_rows(state: &AppState, global: bool, brand_id: i64) -> AppResult<Vec<UserRow>> {
-    let rows: Vec<(i64, String, String, Role, String, Option<i64>, Option<String>, bool)> =
+    let rows: Vec<(i64, String, String, Role, String, Option<i64>, Option<String>, bool, i16)> =
         sqlx::query_as(
             "SELECT u.id, u.username, u.display_name, u.role, COALESCE(u.oib, ''), u.office_id,
-                    o.name, u.active
+                    o.name, u.active, u.avatar_tone
              FROM users u LEFT JOIN offices o ON o.id = u.office_id
              WHERE $1 OR u.brand_id = $2
              ORDER BY u.active DESC, u.display_name",
@@ -190,7 +237,9 @@ async fn fetch_user_rows(state: &AppState, global: bool, brand_id: i64) -> AppRe
         .await?;
     Ok(rows
         .into_iter()
-        .map(|(id, un, dn, role, oib, office_id, office, active)| UserRow {
+        .map(|(id, un, dn, role, oib, office_id, office, active, tone)| UserRow {
+            initials: crate::avatar::initials(&dn),
+            tone: crate::avatar::tone(tone),
             id,
             username: un,
             name: dn,
@@ -208,7 +257,7 @@ async fn fetch_user_rows(state: &AppState, global: bool, brand_id: i64) -> AppRe
 #[template(path = "partials/admin_users.html")]
 struct UsersCard {
     users: Vec<UserRow>,
-    offices: Vec<(i64, String, String, i64, bool, bool)>,
+    offices: Vec<(i64, String, String, i64, bool, bool, bool)>,
     is_global_admin: bool,
 }
 
@@ -258,8 +307,8 @@ pub struct MergeForm {
 }
 
 /// Merge brand `source` into brand `target`: companies, users, customers and
-/// pricelists move over; products and categories move and are deduplicated by
-/// name (references re-pointed). Admin-only, one transaction.
+/// pricelists move over; products move and are deduplicated by name
+/// (references re-pointed). Admin-only, one transaction.
 pub async fn merge_brand(
     State(state): State<AppState>,
     s: Session,
@@ -324,22 +373,6 @@ pub async fn merge_brand(
     sqlx::query("UPDATE customers SET brand_id = $2 WHERE brand_id = $1")
         .bind(f.source_id).bind(f.target_id).execute(&mut *tx).await?;
     sqlx::query("UPDATE price_lists SET brand_id = $2 WHERE brand_id = $1")
-        .bind(f.source_id).bind(f.target_id).execute(&mut *tx).await?;
-
-    // Categories: same-name categories collapse into the target's row.
-    sqlx::query(
-        "UPDATE products p SET category_id = t.id
-         FROM categories src JOIN categories t
-              ON t.brand_id = $2 AND lower(t.name) = lower(src.name)
-         WHERE src.brand_id = $1 AND p.category_id = src.id",
-    )
-    .bind(f.source_id).bind(f.target_id).execute(&mut *tx).await?;
-    sqlx::query(
-        "DELETE FROM categories src USING categories t
-         WHERE src.brand_id = $1 AND t.brand_id = $2 AND lower(t.name) = lower(src.name)",
-    )
-    .bind(f.source_id).bind(f.target_id).execute(&mut *tx).await?;
-    sqlx::query("UPDATE categories SET brand_id = $2 WHERE brand_id = $1")
         .bind(f.source_id).bind(f.target_id).execute(&mut *tx).await?;
 
     // Products: clear barcodes that would collide, move, then dedupe by name.
@@ -423,13 +456,15 @@ pub struct CompanyForm {
     pub iban: String,
     #[serde(default)]
     pub vat_liable: bool,
-    pub fiscal_env: String,
     /// Blagajnički maksimum (0 = bez upozorenja).
     #[serde(default)]
     pub cash_max: String,
     /// Automatski šalji eRačun pri izdavanju B2B računa.
     #[serde(default)]
     pub einvoice_auto: bool,
+    /// Uplatnica (HUB3A) na dnu PDF računa za transakcijske račune.
+    #[serde(default)]
+    pub pdf_payment_slip: bool,
 }
 
 pub async fn save_company(
@@ -442,9 +477,6 @@ pub async fn save_company(
     if oib.len() != 11 || !oib.chars().all(|c| c.is_ascii_digit()) {
         return Err(AppError::Bad("OIB mora imati 11 znamenki.".into()));
     }
-    if !matches!(f.fiscal_env.as_str(), "test" | "production" | "disabled") {
-        return Err(AppError::Bad("Nepoznato fiskalno okruženje.".into()));
-    }
     let cash_max: rust_decimal::Decimal = match f.cash_max.trim() {
         "" => rust_decimal::Decimal::ZERO,
         v => v
@@ -454,9 +486,11 @@ pub async fn save_company(
     };
     match f.id {
         Some(id) => {
+            // fiscal_env deliberately untouched: it changes only via the
+            // per-row toggle (set_company_fiscal_env) with its cert guard.
             let updated = sqlx::query(
                 "UPDATE companies SET name=$3, oib=$4, address=$5, city=$6, iban=$7, vat_liable=$8,
-                        fiscal_env=$9, cash_max=$10, einvoice_auto=$11
+                        cash_max=$9, einvoice_auto=$10, pdf_payment_slip=$11
                  WHERE id=$1 AND ($2 OR brand_id = $12)",
             )
             .bind(id)
@@ -467,9 +501,9 @@ pub async fn save_company(
             .bind(f.city.trim())
             .bind(f.iban.trim())
             .bind(f.vat_liable)
-            .bind(&f.fiscal_env)
             .bind(cash_max)
             .bind(f.einvoice_auto)
+            .bind(f.pdf_payment_slip)
             .bind(s.brand_id)
             .execute(&state.pool)
             .await?;
@@ -489,9 +523,11 @@ pub async fn save_company(
             } else {
                 s.brand_id
             };
+            // New companies start with fiscalization off (the DB default is
+            // 'test' for legacy reasons); it's enabled per-row after the cert.
             sqlx::query(
-                "INSERT INTO companies (brand_id, name, oib, address, city, iban, vat_liable, fiscal_env, cash_max, einvoice_auto)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+                "INSERT INTO companies (brand_id, name, oib, address, city, iban, vat_liable, fiscal_env, cash_max, einvoice_auto, pdf_payment_slip)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,'disabled',$8,$9,$10)",
             )
             .bind(brand_id)
             .bind(f.name.trim())
@@ -500,14 +536,59 @@ pub async fn save_company(
             .bind(f.city.trim())
             .bind(f.iban.trim())
             .bind(f.vat_liable)
-            .bind(&f.fiscal_env)
             .bind(cash_max)
             .bind(f.einvoice_auto)
+            .bind(f.pdf_payment_slip)
             .execute(&state.pool)
             .await?;
         }
     }
-    Ok(Redirect::to("/admin#companies"))
+    Ok((super::toast("Spremljeno."), companies_card_html(&state, &s).await?))
+}
+
+#[derive(Deserialize)]
+pub struct FiscalEnvForm {
+    pub fiscal_env: String,
+}
+
+/// One-tap per-row fiscalization toggle. Refuses to enable without an
+/// uploaded certificate — otherwise receipts would silently go out
+/// without ZKI/JIR (sale-time cert errors are tolerated by design).
+pub async fn set_company_fiscal_env(
+    State(state): State<AppState>,
+    s: Session,
+    Path(id): Path<i64>,
+    Form(f): Form<FiscalEnvForm>,
+) -> AppResult<impl IntoResponse> {
+    s.require(s.role.can_admin_company())?;
+    if !matches!(f.fiscal_env.as_str(), "test" | "production" | "disabled") {
+        return Err(AppError::Bad("Nepoznato fiskalno okruženje.".into()));
+    }
+    let row: Option<(bool,)> = sqlx::query_as(
+        "SELECT (fiscal_cert_p12 IS NOT NULL) FROM companies WHERE id = $1 AND ($2 OR brand_id = $3)",
+    )
+    .bind(id)
+    .bind(s.role == Role::Admin)
+    .bind(s.brand_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some((has_cert,)) = row else { return Err(AppError::Forbidden) };
+    if f.fiscal_env != "disabled" && !has_cert {
+        return Err(AppError::Bad(
+            "Najprije učitajte FINA certifikat (.p12), zatim uključite fiskalizaciju.".into(),
+        ));
+    }
+    sqlx::query("UPDATE companies SET fiscal_env = $2 WHERE id = $1")
+        .bind(id)
+        .bind(&f.fiscal_env)
+        .execute(&state.pool)
+        .await?;
+    let msg = match f.fiscal_env.as_str() {
+        "disabled" => "Fiskalizacija isključena.",
+        "test" => "Fiskalizacija uključena — testno okruženje (cistest).",
+        _ => "Fiskalizacija uključena — produkcija.",
+    };
+    Ok((super::toast(msg), companies_card_html(&state, &s).await?))
 }
 
 /// PKCS#12 (FINA) fiscal certificate upload for a company.
@@ -564,7 +645,7 @@ pub async fn upload_cert(
     .bind(not_after)
     .execute(&state.pool)
     .await?;
-    Ok(Redirect::to("/admin#companies"))
+    Ok((super::toast("Certifikat učitan."), companies_card_html(&state, &s).await?))
 }
 
 /// Certificate expiry as chrono, via the diff-from-now trick (Asn1Time has no
@@ -697,6 +778,38 @@ pub struct PosSortForm {
     pub pos_sort_alpha: bool,
 }
 
+#[derive(Deserialize)]
+pub struct RegisterModeForm {
+    #[serde(default)]
+    pub register_manual: bool,
+}
+
+/// Per-office register mode: automatic daily cycle with a standing polog
+/// (default) or the manual knjiženje journal.
+pub async fn set_office_register_mode(
+    State(state): State<AppState>,
+    s: Session,
+    Path(id): Path<i64>,
+    Form(f): Form<RegisterModeForm>,
+) -> AppResult<impl IntoResponse> {
+    s.require(s.role.can_admin_company())?;
+    let updated = sqlx::query(
+        "UPDATE offices o SET register_manual = $3
+         FROM companies c WHERE c.id = o.company_id AND o.id = $1
+           AND ($4 OR c.brand_id = $2)",
+    )
+    .bind(id)
+    .bind(s.brand_id)
+    .bind(f.register_manual)
+    .bind(s.role == Role::Admin)
+    .execute(&state.pool)
+    .await?;
+    if updated.rows_affected() == 0 {
+        return Err(AppError::NotFound);
+    }
+    Ok(Redirect::to("/admin#offices-card"))
+}
+
 /// Per-office POS grid ordering: most-used first (default) or alphabetical.
 pub async fn set_office_pos_sort(
     State(state): State<AppState>,
@@ -722,27 +835,14 @@ pub async fn set_office_pos_sort(
     Ok(Redirect::to("/admin#offices-card"))
 }
 
+/// Register identity only — printer settings live on the Pisač page
+/// (`handlers::printer`), so re-saving a register never resets them.
 #[derive(Deserialize)]
 pub struct RegisterForm {
     pub office_id: i64,
     pub name: String,
     pub device_code: i32,
-    #[serde(default = "default_printer_mode")]
-    pub printer_mode: String,
-    #[serde(default)]
-    pub printer_addr: String,
-    #[serde(default = "default_printer_width")]
-    pub printer_width: i32,
-    #[serde(default = "default_printer_charset")]
-    pub printer_charset: String,
-    #[serde(default)]
-    pub printer_cut: bool,
-    #[serde(default)]
-    pub printer_drawer: bool,
 }
-fn default_printer_mode() -> String { "browser".into() }
-fn default_printer_width() -> i32 { 48 }
-fn default_printer_charset() -> String { "cp852".into() }
 
 pub async fn save_register(
     State(state): State<AppState>,
@@ -762,40 +862,16 @@ pub async fn save_register(
     if ok.is_none() {
         return Err(AppError::NotFound);
     }
-    if !matches!(f.printer_mode.as_str(), "browser" | "network" | "webusb" | "rawbt" | "cloudprnt" | "epos") {
-        return Err(AppError::Bad("Nepoznat način ispisa.".into()));
+    if f.name.trim().is_empty() {
+        return Err(AppError::Bad("Upišite naziv blagajne.".into()));
     }
-    if !matches!(f.printer_charset.as_str(), "cp852" | "ascii") {
-        return Err(AppError::Bad("Nepoznata kodna stranica pisača.".into()));
-    }
-    if matches!(f.printer_mode.as_str(), "network" | "epos") && f.printer_addr.trim().is_empty() {
-        return Err(AppError::Bad("Za mrežni/ePOS pisač upišite IP adresu (npr. 192.168.1.50).".into()));
-    }
-    if f.printer_mode == "cloudprnt"
-        && super::cloudprnt::normalize_mac(&f.printer_addr).len() != 12
-    {
-        return Err(AppError::Bad(
-            "Za CloudPRNT pisač upišite njegovu MAC adresu (npr. 00:11:62:aa:bb:cc — piše na samotestu pisača).".into(),
-        ));
-    }
-    let addr = f.printer_addr.trim();
     sqlx::query(
-        "INSERT INTO registers (office_id, name, device_code, printer_mode, printer_addr,
-                                printer_width, printer_charset, printer_cut, printer_drawer)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-         ON CONFLICT (office_id, device_code)
-         DO UPDATE SET name = $2, printer_mode = $4, printer_addr = $5,
-                       printer_width = $6, printer_charset = $7, printer_cut = $8, printer_drawer = $9",
+        "INSERT INTO registers (office_id, name, device_code) VALUES ($1,$2,$3)
+         ON CONFLICT (office_id, device_code) DO UPDATE SET name = $2",
     )
     .bind(f.office_id)
     .bind(f.name.trim())
     .bind(f.device_code)
-    .bind(&f.printer_mode)
-    .bind(if addr.is_empty() { None } else { Some(addr) })
-    .bind(f.printer_width.clamp(24, 64))
-    .bind(&f.printer_charset)
-    .bind(f.printer_cut)
-    .bind(f.printer_drawer)
     .execute(&state.pool)
     .await?;
     Ok(Redirect::to("/admin#registers-card"))
@@ -874,9 +950,19 @@ pub async fn save_user(
                 return Err(AppError::Bad("Korisničko ime i lozinka (min. 8 znakova) su obavezni.".into()));
             }
             let hash = hash_password(f.password.trim())?;
+            // Avatar tone: least used among the active operators this user
+            // will be listed next to (own office + floaters + admins, or the
+            // whole brand for a floater); ties break toward the lowest index.
             sqlx::query(
-                "INSERT INTO users (brand_id, username, password_hash, display_name, oib, role, office_id)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7)",
+                "INSERT INTO users (brand_id, username, password_hash, display_name, oib, role, office_id, avatar_tone)
+                 SELECT $1, $2, $3, $4, $5, $6::user_role, $7, t.tone::smallint
+                 FROM generate_series(0, $8 - 1) AS t(tone)
+                 LEFT JOIN users u ON u.avatar_tone = t.tone AND u.active
+                      AND (u.brand_id = $1 OR u.role = 'admin')
+                      AND ($7::bigint IS NULL OR u.office_id IS NULL OR u.office_id = $7)
+                 GROUP BY t.tone
+                 ORDER BY COUNT(u.id), t.tone
+                 LIMIT 1",
             )
             .bind(brand_id)
             .bind(f.username.trim())
@@ -885,6 +971,7 @@ pub async fn save_user(
             .bind(oib_opt)
             .bind(role)
             .bind(f.office_id)
+            .bind(i32::from(crate::avatar::TONES))
             .execute(&state.pool)
             .await?;
         }

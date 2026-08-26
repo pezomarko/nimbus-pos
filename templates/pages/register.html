@@ -6,8 +6,13 @@
 <div class="grid cols-2">
   <div>
     <div class="card stat">
-      <div class="label">Gotovina u blagajni</div>
+      <div class="label">Gotovina u blagajni danas</div>
       <div class="value">{{ cash }} €</div>
+      {% if manual %}
+      <div class="sub muted">polog + današnji utržak u gotovini</div>
+      {% else %}
+      <div class="sub muted">polog {{ float_amount }} € + današnji utržak u gotovini</div>
+      {% endif %}
       {% if over_max %}
       <div class="sub"><span class="badge err">⚠ iznad blagajničkog maksimuma ({{ cash_max }} €) — položite utržak</span></div>
       {% endif %}
@@ -28,6 +33,7 @@
       </table>
     </div>
     {% if can_payout %}
+    {% if manual %}
     <div class="card">
       <h2>Knjiženje</h2>
       <form method="post" action="/register/movement">
@@ -46,21 +52,51 @@
         <button class="btn" type="submit">Proknjiži</button>
       </form>
     </div>
+    {% else %}
+    <div class="card">
+      <h2>Polog</h2>
+      <form method="post" action="/register/float" class="form-row">
+        <label class="field" style="max-width:160px"><span>Stalni polog €</span>
+          <input name="amount" inputmode="decimal" value="{{ float_input }}" required></label>
+        <button class="btn sm secondary" style="align-self:end" type="submit">Spremi</button>
+      </form>
+      <p class="muted" style="margin-bottom:0">Polog ostaje u blagajni svaki dan — blagajna se na kraju dana
+      prazni do pologa, bez ručnog knjiženja. Ručni dnevnik može se uključiti po poslovnici u Postavkama.</p>
+    </div>
+    {% endif %}
     {% endif %}
   </div>
-  <div class="card">
-    <h2>Zadnja knjiženja</h2>
-    <div class="table-wrap">
-      <table class="data">
-        <thead><tr><th>Kada</th><th>Vrsta</th><th class="num">Iznos</th><th>Napomena</th><th>Tko</th></tr></thead>
-        <tbody>
-          {% for m in movements %}
-          <tr><td>{{ m.0 }}</td><td>{{ m.1 }}</td><td class="num">{{ m.2 }} €</td><td>{{ m.3 }}</td><td>{{ m.4 }}</td></tr>
-          {% endfor %}
-          {% if movements.is_empty() %}<tr><td colspan="5" class="muted">Nema knjiženja.</td></tr>{% endif %}
-        </tbody>
-      </table>
+  <div>
+    <div class="card">
+      <h2>Dnevnik blagajne</h2>
+      <div class="table-wrap">
+        <table class="data">
+          <thead><tr><th>Dan</th><th class="num">Polog</th><th class="num">Utržak u gotovini</th><th class="num">Ukupno</th></tr></thead>
+          <tbody>
+            {% for d in days %}
+            <tr><td>{{ d.0 }}</td><td class="num">{{ d.1 }} €</td><td class="num">{{ d.2 }} €</td><td class="num"><strong>{{ d.3 }} €</strong></td></tr>
+            {% endfor %}
+            {% if days.is_empty() %}<tr><td colspan="4" class="muted">Nema prometa.</td></tr>{% endif %}
+          </tbody>
+        </table>
+      </div>
     </div>
+    {% if manual %}
+    <div class="card">
+      <h2>Zadnja knjiženja</h2>
+      <div class="table-wrap">
+        <table class="data">
+          <thead><tr><th>Kada</th><th>Vrsta</th><th class="num">Iznos</th><th>Napomena</th><th>Tko</th></tr></thead>
+          <tbody>
+            {% for m in movements %}
+            <tr><td>{{ m.0 }}</td><td>{{ m.1 }}</td><td class="num">{{ m.2 }} €</td><td>{{ m.3 }}</td><td>{{ m.4 }}</td></tr>
+            {% endfor %}
+            {% if movements.is_empty() %}<tr><td colspan="5" class="muted">Nema knjiženja.</td></tr>{% endif %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {% endif %}
   </div>
 </div>
 {% endblock %}

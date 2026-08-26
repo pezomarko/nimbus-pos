@@ -198,13 +198,21 @@ fn party_xml(p: &DocParty, is_supplier: bool, vat_liable: bool) -> String {
     let city = if p.city.is_empty() { String::new() } else {
         format!("<cbc:CityName>{}</cbc:CityName>", esc(&p.city))
     };
+    // BT-30 legal registration identifier (the OIB). Mandatory in effect for
+    // suppliers: BR-CO-26 wants BT-29/30/31, and a non-VAT supplier's tax id
+    // rides under TaxScheme FRE (BT-32), which doesn't count — without this
+    // the validator rejects every eRačun from a paušal/non-VAT company.
+    let legal_id = match &p.oib {
+        Some(oib) => format!("<cbc:CompanyID>{}</cbc:CompanyID>", esc(oib)),
+        None => String::new(),
+    };
     format!(
         "<cac:Party>{endpoint}\
          <cac:PostalAddress>{street}{city}\
          <cac:Country><cbc:IdentificationCode>HR</cbc:IdentificationCode></cac:Country>\
          </cac:PostalAddress>\
          {tax_scheme}\
-         <cac:PartyLegalEntity><cbc:RegistrationName>{}</cbc:RegistrationName></cac:PartyLegalEntity>\
+         <cac:PartyLegalEntity><cbc:RegistrationName>{}</cbc:RegistrationName>{legal_id}</cac:PartyLegalEntity>\
          </cac:Party>",
         esc(&p.name)
     )
@@ -682,7 +690,7 @@ pub(crate) mod tests {
             },
             payment: PaymentMethod::Transfer,
             lines: vec![
-                DocLine { name: "Šišanje".into(), quantity: dec!(2), gross_total: dec!(50.00), vat_rate: dec!(25), kpd: "96.02.11".into(), unit: "kom".into() },
+                DocLine { name: "Šišanje".into(), quantity: dec!(2), gross_total: dec!(50.00), vat_rate: dec!(25), kpd: "96.21.11".into(), unit: "kom".into() },
                 DocLine { name: "Kava".into(), quantity: dec!(1), gross_total: dec!(2.50), vat_rate: dec!(25), kpd: String::new(), unit: "kom".into() },
             ],
         }
@@ -706,7 +714,7 @@ pub(crate) mod tests {
         let xml = build_ubl(&sample_doc());
         assert!(xml.contains(
             "<cac:CommodityClassification>\
-             <cbc:ItemClassificationCode listID=\"CG\" listVersionID=\"KPD 2025\">96.02.11</cbc:ItemClassificationCode>\
+             <cbc:ItemClassificationCode listID=\"CG\" listVersionID=\"KPD 2025\">96.21.11</cbc:ItemClassificationCode>\
              </cac:CommodityClassification>"
         ));
         // The line without a KPD code omits the element entirely.

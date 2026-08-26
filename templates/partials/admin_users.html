@@ -7,7 +7,12 @@
       <tbody>
         {% for u in users %}
         <tr>
-          <td><strong>{{ u.name }}</strong><br><span class="muted mono" style="font-size:.75rem">{{ u.username }}</span></td>
+          <td>
+            <div class="user-cell">
+              <span class="avatar av-{{ u.tone }}{% if !u.active %} is-off{% endif %}">{{ u.initials }}</span>
+              <div><strong>{{ u.name }}</strong><br><span class="muted mono" style="font-size:.75rem">{{ u.username }}</span></div>
+            </div>
+          </td>
           <td>{{ u.role_label }}</td>
           <td>{{ u.office }}</td>
           <td>
