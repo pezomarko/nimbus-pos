@@ -1,0 +1,15 @@
+# Hourly wshp → Nimbus incremental sync during the office-by-office cutover.
+# Install: sudo cp deploy/nimbus-legacy-sync.{service,timer} /etc/systemd/system/
+#          sudo systemctl daemon-reload && sudo systemctl enable --now nimbus-legacy-sync.timer
+# Stop after the last office is live: sudo systemctl disable --now nimbus-legacy-sync.timer
+[Unit]
+Description=Nimbus POS — incremental sync from legacy wshp (silky)
+After=postgresql.service
+
+[Service]
+Type=oneshot
+User=debian
+WorkingDirectory=/home/debian/nimbus-pos
+# .env provides DATABASE_URL and LEGACY_DATABASE_URL (postgres://app:app@localhost/silky)
+EnvironmentFile=/home/debian/nimbus-pos/.env
+ExecStart=/home/debian/nimbus-pos/migrate_legacy --incremental

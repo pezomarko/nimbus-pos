@@ -1,0 +1,70 @@
+{% extends "shell.html" %}
+{% block title %}Promet bonova među firmama — Nimbus POS{% endblock %}
+{% block content %}
+<h1>🔁 Poklon bonovi — promet i dugovi među firmama</h1>
+
+<div class="grid cols-2">
+  <div class="card">
+    <h2>Tko kome duguje (otvoreno + zaključano, neplaćeno)</h2>
+    <table class="data">
+      <thead><tr><th>Par</th><th class="num">A duguje B</th><th class="num">B duguje A</th><th class="num">Neto</th><th>Smjer plaćanja</th></tr></thead>
+      <tbody>
+        {% for n in nets %}
+        <tr><td>{{ n.a }} ↔ {{ n.b }}</td><td class="num">{{ n.a_owes }} €</td><td class="num">{{ n.b_owes }} €</td><td class="num"><strong>{{ n.net }} €</strong></td><td>{{ n.direction }}</td></tr>
+        {% endfor %}
+        {% if nets.is_empty() %}<tr><td colspan="5" class="muted">Nema međufirminih iskorištenja.</td></tr>{% endif %}
+      </tbody>
+    </table>
+    <p class="muted" style="margin-bottom:0">Dug nastaje kad se bon jedne firme iskoristi u salonu druge: izdavatelj (koji je primio novac) duguje izvođaču (koji je odradio uslugu). Zatvara se mjesečnim obračunom i uplatom (<a href="/bonovi/namire">Namire</a>); suprotni smjerovi se prebijaju.</p>
+  </div>
+  <div class="card">
+    <h2>Po smjeru (izdavatelj → izvođač)</h2>
+    <table class="data">
+      <thead><tr><th>Izdavatelj → izvođač</th><th class="num">Otvoreno (bez obračuna)</th><th class="num">Zaključano, neplaćeno</th><th class="num">Plaćeno ove godine</th><th></th></tr></thead>
+      <tbody>
+        {% for p in pairs %}
+        <tr><td>{{ p.issuer }} → {{ p.redeemer }}</td>
+          <td class="num">{{ p.open }} € <span class="muted">({{ p.open_n }})</span></td>
+          <td class="num">{{ p.locked }} € <span class="muted">({{ p.locked_n }})</span></td>
+          <td class="num">{{ p.paid_ytd }} €</td>
+          <td><a class="btn secondary sm" href="/bonovi/promet?issuer={{ p.issuer_id }}&redeemer={{ p.redeemer_id }}">stavke</a> <a class="btn secondary sm" href="/bonovi/namire">obračun</a></td></tr>
+        {% endfor %}
+        {% if pairs.is_empty() %}<tr><td colspan="5" class="muted">—</td></tr>{% endif %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <form class="toolbar" method="get" action="/bonovi/promet" style="margin-bottom:0">
+    <input type="month" name="month" value="{{ month }}" style="width:auto" title="Mjesec (prazno = sve)">
+    <select name="issuer" style="width:auto"><option value="">svi izdavatelji</option>{% for c in companies %}<option value="{{ c.0 }}" {% if issuer == c.0 %}selected{% endif %}>izdao: {{ c.1 }}</option>{% endfor %}</select>
+    <select name="redeemer" style="width:auto"><option value="">svi izvođači</option>{% for c in companies %}<option value="{{ c.0 }}" {% if redeemer == c.0 %}selected{% endif %}>iskoristio: {{ c.1 }}</option>{% endfor %}</select>
+    <select name="all" style="width:auto"><option value="1" {% if !all %}selected{% endif %}>samo međufirmino</option><option value="0" {% if all %}selected{% endif %}>sva iskorištenja</option></select>
+    <input type="search" name="q" value="{{ q }}" placeholder="bon, kartica, kupac, račun…" style="max-width:260px" autocomplete="off">
+    <button class="btn secondary" type="submit">Prikaži</button>
+    <a class="btn secondary" hx-boost="false" href="/bonovi/promet.csv?month={{ month }}&issuer={{ issuer }}&redeemer={{ redeemer }}&all={% if all %}0{% else %}1{% endif %}&q={{ q }}">⬇ CSV</a>
+  </form>
+</div>
+
+<div class="card">
+  <div class="table-wrap">
+    <table class="data">
+      <thead><tr><th>Kada</th><th>Vrsta</th><th>Bon</th><th>Kupac / kartica</th><th>Izdao</th><th>Iskorišteno kod</th><th>Račun</th><th class="num">Iznos</th><th>Obračun</th></tr></thead>
+      <tbody>
+        {% for r in rows %}
+        <tr{% if !r.cross %} class="muted"{% endif %}>
+          <td style="white-space:nowrap">{{ r.when }}</td><td>{{ r.kind }}</td>
+          <td><a href="/bonovi/{{ r.voucher_id }}">{{ r.voucher }}</a></td>
+          <td>{{ r.holder }}</td><td>{{ r.issuer }}</td><td>{{ r.redeemer }}{% if !r.office.is_empty() %} · {{ r.office }}{% endif %}</td>
+          <td>{% if let Some(inv) = r.invoice %}<a href="/invoices/{{ inv.0 }}">{{ inv.1 }}</a>{% endif %}</td>
+          <td class="num">{{ r.amount }} €</td>
+          <td>{% if let Some(st) = r.settlement %}<a href="/bonovi/namire/{{ st.0 }}">{{ st.1 }}</a> <span class="muted">{{ st.2 }}</span>{% else if r.cross %}<span class="badge warn">otvoreno</span>{% else %}<span class="muted">interno</span>{% endif %}</td>
+        </tr>
+        {% endfor %}
+        {% if rows.is_empty() %}<tr><td colspan="9" class="muted">Nema iskorištenja za odabrane filtre.</td></tr>{% endif %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

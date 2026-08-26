@@ -50,6 +50,20 @@ pub struct InvoiceEmail {
     pub pdf: Vec<u8>,
 }
 
+/// Any document with a PDF attachment (račun, poklon bon, obračun…).
+pub struct DocumentEmail {
+    pub to: String,
+    pub company: String,
+    pub footer: String,
+    pub subject: String,
+    /// First sentence after "Poštovani," — plain text, HTML-escaped for the HTML part.
+    pub intro: String,
+    /// Small-print line under the intro ("" = none).
+    pub note: String,
+    pub pdf_name: String,
+    pub pdf: Vec<u8>,
+}
+
 /// Awaited send. Ok carries the relay's acceptance line; Err its rejection,
 /// translated where recognizable (full inbox, unknown address, …) with the
 /// raw SMTP text preserved so the operator can act on it.
@@ -57,6 +71,28 @@ pub async fn send_invoice(
     mailer: &AsyncSmtpTransport<Tokio1Executor>,
     from_addr: &str,
     mail: InvoiceEmail,
+) -> Result<String, String> {
+    send_document(
+        mailer,
+        from_addr,
+        DocumentEmail {
+            to: mail.to,
+            subject: format!("Račun {} — {}", mail.number, mail.company),
+            intro: format!("u privitku Vam dostavljamo račun {} na iznos {} €.", mail.number, mail.total),
+            note: "Račun je izdan elektronički i vrijedi bez pečata i potpisa.".into(),
+            company: mail.company,
+            footer: mail.footer,
+            pdf_name: mail.pdf_name,
+            pdf: mail.pdf,
+        },
+    )
+    .await
+}
+
+pub async fn send_document(
+    mailer: &AsyncSmtpTransport<Tokio1Executor>,
+    from_addr: &str,
+    mail: DocumentEmail,
 ) -> Result<String, String> {
     let from = Mailbox::new(
         Some(mail.company.clone()),
@@ -70,12 +106,9 @@ pub async fn send_invoice(
         .map_err(|_| "E-mail adresa primatelja nije ispravna.".to_string())?;
 
     let plain = format!(
-        "Poštovani,\n\n\
-         u privitku Vam dostavljamo račun {num} na iznos {total} €.\n\n\
-         Račun je izdan elektronički i vrijedi bez pečata i potpisa.\n\n\
-         S poštovanjem,\n{company}\n\n--\n{footer}\n",
-        num = mail.number,
-        total = mail.total,
+        "Poštovani,\n\n{intro}\n\n{note}\n\nS poštovanjem,\n{company}\n\n--\n{footer}\n",
+        intro = mail.intro,
+        note = mail.note,
         company = mail.company,
         footer = mail.footer,
     );
@@ -85,14 +118,14 @@ pub async fn send_invoice(
             "<!DOCTYPE html><html><head><meta charset=\"UTF-8\"></head>",
             "<body style=\"margin:0;padding:24px 16px;font-family:'Segoe UI',Arial,sans-serif;font-size:15px;line-height:1.5;color:#333;\">",
             "<p>Poštovani,</p>",
-            "<p>u privitku Vam dostavljamo račun <strong>{num}</strong> na iznos <strong>{total} €</strong>.</p>",
-            "<p style=\"color:#777;font-size:13px;\">Račun je izdan elektronički i vrijedi bez pečata i potpisa.</p>",
+            "<p>{intro}</p>",
+            "<p style=\"color:#777;font-size:13px;\">{note}</p>",
             "<p>S poštovanjem,<br><strong>{company}</strong></p>",
             "<p style=\"color:#999;font-size:12px;border-top:1px solid #ddd;padding-top:8px;margin-top:24px;\">{footer}</p>",
             "</body></html>"
         ),
-        num = e(&mail.number),
-        total = e(&mail.total),
+        intro = e(&mail.intro),
+        note = e(&mail.note),
         company = e(&mail.company),
         footer = e(&mail.footer),
     );
@@ -100,7 +133,7 @@ pub async fn send_invoice(
     let message = Message::builder()
         .from(from)
         .to(to)
-        .subject(format!("Račun {} — {}", mail.number, mail.company))
+        .subject(mail.subject)
         .multipart(
             MultiPart::mixed()
                 .multipart(

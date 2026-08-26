@@ -24,6 +24,8 @@ pub fn kind_prefix(kind: &str) -> &'static str {
         "otpremnica" => "OTP",
         "medjuskladisnica" => "MSK",
         "inventura" => "INV",
+        "poklon_bon" => "PB",
+        "namira" => "NAM",
         _ => "DOK",
     }
 }
@@ -34,6 +36,8 @@ pub fn kind_hr(kind: &str) -> &'static str {
         "otpremnica" => "Otpremnica",
         "medjuskladisnica" => "Međuskladišnica",
         "inventura" => "Inventura",
+        "poklon_bon" => "Poklon bon",
+        "namira" => "Obračun namire",
         _ => "Dokument",
     }
 }

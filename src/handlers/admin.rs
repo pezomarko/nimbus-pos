@@ -96,6 +96,8 @@ struct AdminPage {
     registers: Vec<(i64, String, i32, String, String, String)>, // .., printer_mode, printer_addr
     users: Vec<UserRow>,
     is_global_admin: bool,
+    /// Poklon bon programme settings (partials/admin_vouchers.html).
+    vouchers_html: String,
 }
 
 pub async fn overview(State(state): State<AppState>, s: Session) -> AppResult<Html<String>> {
@@ -130,6 +132,7 @@ pub async fn overview(State(state): State<AppState>, s: Session) -> AppResult<Ht
 
     let users = fetch_user_rows(&state, global, s.brand_id).await?;
 
+    let vouchers_html = super::vouchers::admin_card(&state, s.brand_id).await?;
     super::html(AdminPage {
         s,
         active: "admin",
@@ -139,6 +142,7 @@ pub async fn overview(State(state): State<AppState>, s: Session) -> AppResult<Ht
         registers,
         users,
         is_global_admin: global,
+        vouchers_html,
     })
 }
 

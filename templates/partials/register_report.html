@@ -1,0 +1,24 @@
+<div class="receipt">
+  <div class="c"><strong>PROMET BLAGAJNE</strong><br>{{ r.company }}<br>{{ r.office }} – {{ r.register }}<br>{{ r.date }}{% if !r.operator.is_empty() %}<br>Operater: {{ r.operator }}{% endif %}</div>
+  <hr>
+  <table>
+    {% for p in r.by_payment %}
+    <tr><td>{{ p.0 }} ({{ p.2 }})</td><td class="r">{{ p.1 }} €</td></tr>
+    {% endfor %}
+    <tr><td><strong>UKUPNO ({{ r.invoice_count }} rač.)</strong></td><td class="r"><strong>{{ r.total }} €</strong></td></tr>
+  </table>
+  {% if !r.tips.is_empty() %}
+  <hr>
+  <table>
+    {% for t in r.tips %}<tr><td>Napojnice — {{ t.0 }}</td><td class="r">{{ t.1 }} €</td></tr>{% endfor %}
+  </table>
+  {% endif %}
+  {% if !r.movements.is_empty() %}
+  <hr>
+  <table>
+    {% for m in r.movements %}<tr><td>{{ m.0 }} {{ m.1 }}</td><td class="r">{{ m.2 }} €</td></tr>{% endfor %}
+  </table>
+  {% endif %}
+  <hr>
+  <table><tr><td><strong>Gotovina u blagajni</strong></td><td class="r"><strong>{{ r.cash }} €</strong></td></tr></table>
+</div>

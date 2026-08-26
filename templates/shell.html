@@ -15,6 +15,9 @@
     <a class="nav-item {% if active == "reports" %}active{% endif %}" href="/reports" title="Izvještaji">📊 <span class="nav-label">Izvještaji</span></a>
     {% endif %}
     <a class="nav-item {% if active == "customers" %}active{% endif %}" href="/customers" title="Kupci">👥 <span class="nav-label">Kupci</span></a>
+    {% if s.role.can_sell() || s.role.can_view_reports() %}
+    <a class="nav-item {% if active == "vouchers" %}active{% endif %}" href="/bonovi" title="Poklon bonovi">🎁 <span class="nav-label">Bonovi</span></a>
+    {% endif %}
     {% if s.role.can_manage_catalog() %}
     <a class="nav-item {% if active == "products" %}active{% endif %}" href="/products" title="Proizvodi">📦 <span class="nav-label">Proizvodi</span></a>
     <a class="nav-item {% if active == "pricelists" %}active{% endif %}" href="/pricelists" title="Cjenici">🏷️ <span class="nav-label">Cjenici</span></a>

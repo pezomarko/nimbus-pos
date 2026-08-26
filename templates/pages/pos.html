@@ -1,7 +1,7 @@
 {% extends "shell.html" %}
 {% block title %}Kasa — Nimbus POS{% endblock %}
 {% block content %}
-<div class="pos-layout">
+<div class="pos-layout" id="pos-layout" data-voucher-prefix="{{ voucher_prefix }}">
   <section>
     <div class="toolbar">
       <input type="search" name="q" placeholder="Traži proizvod ili skeniraj barkod…"
@@ -43,6 +43,48 @@
     </div>
   </aside>
 </div>
+
+<dialog id="voucher-sell-dialog" class="dlg-dismiss">
+  <form hx-post="/vouchers/sell" hx-target="#cart-panel" style="width:min(400px,100%)"
+        hx-on::after-request="if(event.detail.successful){this.reset();this.elements['token'].value=crypto.randomUUID();document.getElementById('voucher-sell-dialog').close()}">
+    <input type="hidden" name="token" value="{{ voucher_token }}">
+    <h3 style="margin-top:0">🎁 Prodaja poklon bona</h3>
+    <p class="muted" style="margin-top:0">Izdavatelj: <strong>{{ s.company_name }}</strong> · vrijedi u svim salonima. Nije račun — bez PDV-a i fiskalizacije; račun se izdaje pri korištenju.</p>
+    <div class="quick-cash" style="margin-bottom:.4rem">
+      <button type="button" class="btn secondary" onclick="nimbusVoucherAmount(30)">30</button>
+      <button type="button" class="btn secondary" onclick="nimbusVoucherAmount(50)">50</button>
+      <button type="button" class="btn secondary" onclick="nimbusVoucherAmount(80)">80</button>
+      <button type="button" class="btn secondary" onclick="nimbusVoucherAmount(100)">100</button>
+      <button type="button" class="btn secondary" onclick="nimbusVoucherAmount(150)">150</button>
+    </div>
+    <div class="form-row">
+      <label class="field"><span>Iznos € *</span><input id="voucher-sell-amount" name="amount" inputmode="decimal" required placeholder="50,00" autocomplete="off"></label>
+      <label class="field"><span>Za uslugu (opc.)</span><input name="label" maxlength="60" placeholder="npr. Hair Filler tretman" autocomplete="off"></label>
+    </div>
+    <div class="form-row">
+      <label class="field"><span>Za koga</span><input name="recipient_name" maxlength="80" autocomplete="off"></label>
+      <label class="field"><span>Poruka</span><input name="message" maxlength="120" autocomplete="off"></label>
+    </div>
+    <div class="form-row">
+      <label class="field"><span>Kupac (ime)</span><input name="buyer_name" maxlength="80" autocomplete="off"></label>
+      <label class="field"><span>E-mail kupca (PDF)</span><input name="buyer_email" type="email" maxlength="120" autocomplete="off"></label>
+    </div>
+    <input type="hidden" name="holder_customer_id" id="sell-holder-id" value="">
+    <input type="hidden" name="card_uid" id="sell-card-uid" value="">
+    <label class="field"><span>Na loyalty karticu (osoba koja će bon koristiti — opcionalno)</span>
+      <input id="sell-holder-q" name="holder_q" placeholder="skeniraj karticu ili upiši ime…" autocomplete="off"
+             hx-get="/vouchers/customer" hx-vals='{"target":"sell"}' hx-trigger="input changed delay:300ms, search" hx-target="#sell-holder-results"></label>
+    <div id="sell-holder-results"></div>
+    <p id="sell-holder-name" class="muted" style="margin:.2rem 0 .4rem"></p>
+    <div class="pay-buttons" style="margin-top:.6rem">
+      <button class="btn success lg" type="submit" name="payment" value="cash">💶 Gotovina</button>
+      <button class="btn lg" type="submit" name="payment" value="card">💳 Kartica</button>
+    </div>
+    <div style="display:flex;justify-content:flex-end;margin-top:.6rem">
+      <button class="btn secondary" type="button" onclick="document.getElementById('voucher-sell-dialog').close()">Odustani</button>
+    </div>
+  </form>
+</dialog>
 
 <dialog id="new-item-dialog">
   <form hx-post="/pos/cart" hx-vals='{"op":"add_custom"}'

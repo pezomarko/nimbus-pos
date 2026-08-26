@@ -4,6 +4,11 @@
     <span class="thumb-wrap"><span class="thumb thumb-empty">+</span></span>
     <span class="name">Nova stavka</span>
   </button>
+  <button class="pos-product pos-product-new" type="button" title="Prodaja poklon bona (izdaje tvrtka ove blagajne)"
+          onclick="document.getElementById('voucher-sell-dialog').showModal()">
+    <span class="thumb-wrap"><span class="thumb thumb-empty"><img class="icon-img-lg" src="/static/icons/poklon.svg" alt="" draggable="false"></span></span>
+    <span class="name">Poklon bon</span>
+  </button>
   {% for p in items %}
   <button class="pos-product" type="button"
           hx-post="/pos/cart" hx-vals='{"op":"add","product_id":{{ p.id }}}'

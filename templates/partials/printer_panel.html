@@ -43,6 +43,7 @@
         {% if mode == "epos" %}<p class="muted" style="margin-bottom:0">Ispis šalje ovaj preglednik izravno na pisač u lokalnoj mreži. Ako ne prolazi: u web sučelju pisača isključite „Secure Printing" (ePOS-Print), a u ovom pregledniku jednom otvorite gornju https adresu i prihvatite certifikat — inače preglednik tiho odbija slanje.</p>{% endif %}
         {% if mode == "webusb" %}<p class="muted" style="margin-bottom:0">Radi u Chromeu / Edgeu. Prvi ispis otvara izbornik USB uređaja — odaberite pisač, izbor se pamti.</p>{% endif %}
         {% if mode == "rawbt" %}<p class="muted" style="margin-bottom:0">Android: instalirajte aplikaciju RawBT i u njoj uparite Bluetooth (ili USB) pisač; gumb otvara RawBT s listićem.</p>{% endif %}
+        {% if mode == "escpos_service" %}<p class="muted" style="margin-bottom:0">Isti način kao stari POS: telefon s aplikacijom „ESC/POS Print Service” i uparenim Bluetooth pisačem. Gumb otvara aplikaciju, ona dohvati račun s poslužitelja ({{ public_url }}) i ispiše ga. Ladica se ovim putem ne otvara.</p>{% endif %}
         {% if mode == "cloudprnt" %}<p class="muted" style="margin-bottom:0">Test ulazi u red za ispis; pisač ga preuzima pri sljedećem javljanju (svakih par sekundi dok je online).</p>{% endif %}
         {% if mode == "network" %}<p class="muted" style="margin-bottom:0">„Provjeri vezu" samo otvara spoj na pisač (bez papira) — razdvaja „pisač nedostupan" od „pisač ispisuje krivo".</p>{% endif %}
         {% endif %}
@@ -62,6 +63,7 @@
             <option value="cloudprnt" {% if mode == "cloudprnt" %}selected{% endif %}>Star CloudPRNT — pisač sam dohvaća ispis</option>
             <option value="webusb" {% if mode == "webusb" %}selected{% endif %}>USB pisač (WebUSB — Chrome / Edge)</option>
             <option value="rawbt" {% if mode == "rawbt" %}selected{% endif %}>Bluetooth — Android + RawBT</option>
+            <option value="escpos_service" {% if mode == "escpos_service" %}selected{% endif %}>Bluetooth — Android + ESC/POS Print Service (kao stari POS)</option>
           </select>
         </label>
         <label class="field addr">

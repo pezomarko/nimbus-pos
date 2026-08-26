@@ -72,6 +72,9 @@ struct PosPage {
     items: Vec<GridItem>,
     cart_html: String,
     f: String,
+    /// Poklon bon sale dialog: idempotency token + brand code prefix (scanner detection).
+    voucher_token: String,
+    voucher_prefix: String,
 }
 
 #[derive(Template)]
@@ -101,6 +104,8 @@ pub struct CartView {
     pub partners: Vec<(i64, String)>,
     /// Fresh idempotency token for the next checkout attempt.
     pub token: String,
+    /// Active poklon bon balance on the selected customer's card ("" = none).
+    pub customer_vouchers: String,
 }
 
 pub struct CartLineView {
@@ -169,6 +174,13 @@ pub struct CartForm {
     /// submit re-renders the already-created invoice instead of a new sale.
     #[serde(default)]
     pub token: String,
+    /// Poklon bonovi used as (part of the) payment: comma-separated voucher
+    /// ids (validated by the lookup) + amount to draw ("" = as much as they
+    /// cover). Set by the pay dialog just before checkout.
+    #[serde(default)]
+    pub voucher_ids: String,
+    #[serde(default)]
+    pub voucher_amount: String,
 }
 
 #[derive(Deserialize)]
@@ -191,7 +203,16 @@ pub async fn screen(State(state): State<AppState>, s: Session) -> AppResult<Html
     }
     let cart = build_cart_view(&state, &s, &CartForm::default(), vec![]).await?;
     let cart_html = cart.render().map_err(|e| AppError::Bad(e.to_string()))?;
-    super::html(PosPage { s, active: "pos", items, cart_html, f: f.to_string() })
+    let voucher_prefix = super::vouchers::brand_cfg(&state.pool, s.brand_id).await?.prefix;
+    super::html(PosPage {
+        s,
+        active: "pos",
+        items,
+        cart_html,
+        f: f.to_string(),
+        voucher_token: uuid::Uuid::new_v4().to_string(),
+        voucher_prefix,
+    })
 }
 
 pub async fn grid(
@@ -541,7 +562,15 @@ async fn build_cart_view(
         .map(|(n,)| n),
         None => None,
     };
+    let customer_vouchers = match (form.customer_id, customer_name.is_some()) {
+        (Some(cid), true) => {
+            let (sum, n) = super::vouchers::customer_balance(&state.pool, s.brand_id, cid).await?;
+            if n > 0 { format!("{} € ({n})", eur(sum)) } else { String::new() }
+        }
+        _ => String::new(),
+    };
     Ok(CartView {
+        customer_vouchers,
         cart_json: encode_cart(&lines),
         lines: lines
             .iter()
@@ -592,12 +621,12 @@ async fn render_done(
     invoice_id: i64,
     auto_print: bool,
 ) -> AppResult<Html<String>> {
-    let (display_number, total, tip, tendered, jir, zki, is_b2b, buyer_ref, einvoice_id, einvoice_error, cust_name): (
+    let (display_number, total, tip, tendered, jir, zki, is_b2b, buyer_ref, einvoice_id, einvoice_error, cust_name, voucher_amount): (
         String, Decimal, Decimal, Option<Decimal>, Option<String>, Option<String>,
-        bool, Option<String>, Option<i64>, Option<String>, Option<String>,
+        bool, Option<String>, Option<i64>, Option<String>, Option<String>, Decimal,
     ) = sqlx::query_as(
         "SELECT i.display_number, i.total, i.tip_amount, i.tendered, i.jir, i.zki,
-                i.is_b2b, i.buyer_ref, i.einvoice_id, i.einvoice_error, c.name
+                i.is_b2b, i.buyer_ref, i.einvoice_id, i.einvoice_error, c.name, i.voucher_amount
          FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id
          WHERE i.id = $1",
     )
@@ -626,7 +655,10 @@ async fn render_done(
         display_number,
         total: eur(total),
         tip: if tip.is_zero() { String::new() } else { eur(tip) },
-        change: tendered.filter(|t| *t >= total).map(|t| eur(t - total)).unwrap_or_default(),
+        change: tendered
+            .filter(|t| *t >= total - voucher_amount)
+            .map(|t| eur(t - (total - voucher_amount)))
+            .unwrap_or_default(),
         jir_state: jir_state.to_string(),
         partner_name: if is_b2b { cust_name.unwrap_or_default() } else { String::new() },
         buyer_ref: buyer_ref.unwrap_or_default(),
@@ -705,13 +737,6 @@ pub async fn checkout(
     };
     // No tips on a B2B partner invoice.
     let tip = if partner.is_some() { Decimal::ZERO } else { tip };
-    // Uplaćeno (cash tender): informational, prints Povrat on the receipt.
-    let tendered = match (payment, form.tendered.trim()) {
-        (PaymentMethod::Cash, v) if !v.is_empty() => {
-            v.replace(',', ".").parse::<Decimal>().ok().map(round2)
-        }
-        _ => None,
-    };
 
     // Re-read authoritative prices; the cart JSON is client-round-tripped.
     // Temporary "Nova stavka" lines (negative id) have no product row — the
@@ -755,6 +780,36 @@ pub async fn checkout(
     let (pricing, _) = price_cart(&state, &s, &form, &lines).await?;
     let discount_total = round2(pricing.subtotal - pricing.total);
 
+    // Poklon bon as (part of the) payment: validated here, drawn inside the
+    // transaction below. Fully covered → the fiscal method is "O"; a
+    // remainder keeps the cashier's method for the drawer.
+    let voucher = if form.voucher_ids.trim().is_empty() {
+        None
+    } else {
+        if partner.is_some() {
+            return Err(AppError::Bad("Poklon bon se ne može kombinirati s partnerskom naplatom.".into()));
+        }
+        super::vouchers::resolve_for_checkout(&state.pool, &s, &form.voucher_ids, &form.voucher_amount, pricing.total).await?
+    };
+    if let Some(v) = &voucher {
+        if v.remainder.is_zero() {
+            payment = PaymentMethod::Other;
+        } else if payment == PaymentMethod::Other {
+            return Err(AppError::Bad("Odaberite način plaćanja ostatka (gotovina/kartica).".into()));
+        }
+    }
+    let voucher_amount = voucher.as_ref().map(|v| v.amount).unwrap_or_default();
+    // A tip is never paid by voucher: it follows the remainder's method, cash by default.
+    let tip_method = if payment == PaymentMethod::Other { PaymentMethod::Cash } else { payment };
+    // Uplaćeno (cash tender): informational, prints Povrat on the receipt —
+    // only when cash actually changes hands (a fully voucher-paid sale has no tender).
+    let tendered = match (payment, form.tendered.trim()) {
+        (PaymentMethod::Cash, v) if !v.is_empty() => {
+            v.replace(',', ".").parse::<Decimal>().ok().map(round2)
+        }
+        _ => None,
+    };
+
     let mut tx = state.pool.begin().await?;
 
     // Atomic per-register-per-year sequence.
@@ -787,8 +842,9 @@ pub async fn checkout(
     let (invoice_id,): (i64,) = sqlx::query_as(
         "INSERT INTO invoices (company_id, office_id, register_id, user_id, customer_id,
                                number, year, display_number, payment_method, total, discount_total,
-                               tip_amount, tip_method, tendered, checkout_token, is_b2b, buyer_ref)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id",
+                               tip_amount, tip_method, tendered, checkout_token, is_b2b, buyer_ref,
+                               voucher_amount)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id",
     )
     .bind(s.company_id)
     .bind(s.office_id)
@@ -802,13 +858,19 @@ pub async fn checkout(
     .bind(pricing.total)
     .bind(discount_total)
     .bind(tip)
-    .bind((!tip.is_zero()).then_some(payment))
+    .bind((!tip.is_zero()).then_some(tip_method))
     .bind(tendered)
     .bind(token)
     .bind(partner.is_some())
     .bind((!buyer_ref.is_empty()).then_some(buyer_ref.as_str()))
+    .bind(voucher_amount)
     .fetch_one(&mut *tx)
     .await?;
+
+    // Draw the vouchers atomically with the sale (double-spend guard inside).
+    if let Some(plan) = &voucher {
+        super::vouchers::redeem_in_tx(&mut tx, &s, plan, invoice_id).await?;
+    }
 
     for l in &lines {
         sqlx::query(
@@ -902,7 +964,7 @@ pub async fn checkout(
             payment,
             operator_oib: s.oib.clone().unwrap_or_else(|| ctx.company_oib.clone()),
             late_delivery: false,
-            tip: (!tip.is_zero()).then_some((tip, payment)),
+            tip: (!tip.is_zero()).then_some((tip, tip_method)),
         };
         let zki = crate::fiscal::compute_zki(ctx, &inv)?;
         sqlx::query("UPDATE invoices SET zki = $2 WHERE id = $1")

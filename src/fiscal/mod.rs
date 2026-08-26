@@ -239,11 +239,11 @@ pub async fn fiscalize_stored_invoice(
     invoice_id: i64,
     late: bool,
 ) -> AppResult<Option<String>> {
-    let row: Option<(i64, DateTime<Utc>, i32, String, i32, Decimal, PaymentMethod, Option<String>, String, Decimal, Option<PaymentMethod>)> =
+    let row: Option<(i64, DateTime<Utc>, i32, String, i32, Decimal, PaymentMethod, Option<String>, String, Decimal, Option<PaymentMethod>, Decimal)> =
         sqlx::query_as(
             "SELECT i.company_id, i.issued_at, i.number, o.premises_code, r.device_code,
                     i.total, i.payment_method, u.oib, COALESCE(i.zki, ''),
-                    i.tip_amount, i.tip_method
+                    i.tip_amount, i.tip_method, i.voucher_amount
              FROM invoices i
              JOIN offices o ON o.id = i.office_id
              JOIN registers r ON r.id = i.register_id
@@ -253,10 +253,14 @@ pub async fn fiscalize_stored_invoice(
         .bind(invoice_id)
         .fetch_optional(pool)
         .await?;
-    let Some((company_id, issued_at, number, premises, device, total, payment, oper_oib, zki, tip_amount, tip_method)) = row
+    let Some((company_id, issued_at, number, premises, device, total, payment, oper_oib, zki, tip_amount, tip_method, voucher_amount)) = row
     else {
         return Ok(None);
     };
+    // Poklon bon: any part paid by a voucher reports NacinPlac "O" (ostalo);
+    // the stored payment_method keeps the method of the cash/card remainder
+    // for the drawer and the reports.
+    let payment = if voucher_amount.is_zero() { payment } else { PaymentMethod::Other };
     let Some(ctx) = FiscalContext::load(pool, company_id).await? else { return Ok(None) };
 
     // VAT lines from stored items, grouped by rate.

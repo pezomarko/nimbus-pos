@@ -195,6 +195,28 @@ impl Doc {
         self
     }
 
+    /// Code128 (code set B) with the human-readable text below — ESC/POS only;
+    /// CloudPRNT/StarPRNT printers fall back to the QR alone.
+    pub fn barcode128(&mut self, data: &str) -> &mut Self {
+        if self.dialect != Dialect::EscPos {
+            return self;
+        }
+        let payload: Vec<u8> = b"{B"
+            .iter()
+            .copied()
+            .chain(data.bytes().filter(|b| b.is_ascii_graphic()))
+            .collect();
+        if payload.len() > 2 && payload.len() < 200 {
+            self.buf.extend([GS, b'h', 60]); // height in dots
+            self.buf.extend([GS, b'w', 2]); // module width
+            self.buf.extend([GS, b'H', 2]); // HRI below the bars
+            self.buf.extend([GS, b'k', 73, payload.len() as u8]);
+            self.buf.extend(payload);
+            self.buf.push(b'\n');
+        }
+        self
+    }
+
     pub fn finish(mut self, cfg: &PrinterCfg) -> Vec<u8> {
         self.feed(4);
         if cfg.cut {
@@ -313,6 +335,15 @@ pub fn receipt_bytes(r: &crate::handlers::invoices::Receipt, cfg: &PrinterCfg) -
     }
     d.size(0x11).kv_big("UKUPNO", &format!("{} EUR", r.total));
     d.size(0);
+    if !r.voucher_lines.is_empty() {
+        for (label, amount, rest) in &r.voucher_lines {
+            d.kv(label, &format!("{amount} EUR"));
+            d.kv("  preostalo na bonu", &format!("{rest} EUR"));
+        }
+        if !r.rest_amount.is_empty() {
+            d.kv(&r.rest_label, &format!("{} EUR", r.rest_amount));
+        }
+    }
     if !r.tip.is_empty() {
         d.kv("Napojnica (nije u racunu)", &format!("{} EUR", r.tip));
     }
@@ -544,5 +575,65 @@ pub fn register_report_bytes(r: &RegisterReport, cfg: &PrinterCfg) -> Vec<u8> {
     }
     d.size(0x01).kv("Gotovina u blagajni", &format!("{} EUR", r.cash));
     d.size(0);
+    d.finish(cfg)
+}
+
+// ---------- poklon bon ----------
+
+/// The voucher itself (the bearer document the customer keeps).
+pub struct VoucherSlip {
+    pub issuer: Vec<String>,   // company name, address, OIB
+    pub number: String,        // PB-17/2026
+    pub amount: String,        // "50,00"
+    pub label: String,         // optional ("Hair Filler tretman")
+    pub code_fmt: String,      // SM-A7K3-9Q2X-M
+    pub code_raw: String,      // canonical, for the barcode
+    pub qr_data: String,       // verification URL
+    pub recipient: String,
+    pub message: String,
+    pub valid_until: String,   // "26.08.2027."
+    pub valid_in: String,      // "Vrijedi u svim salonima Studio Marcela"
+    pub terms: Vec<String>,
+}
+
+pub fn voucher_bytes(v: &VoucherSlip, cfg: &PrinterCfg) -> Vec<u8> {
+    let mut d = Doc::new(cfg);
+    d.align(Align::Center);
+    for (i, line) in v.issuer.iter().enumerate() {
+        if i == 0 {
+            d.bold(true).line(line).bold(false);
+        } else {
+            d.line(line);
+        }
+    }
+    d.rule();
+    d.size(0x11).bold(true).line("POKLON BON").bold(false).size(0);
+    if !v.label.is_empty() {
+        d.line(&v.label);
+    }
+    d.feed(1);
+    d.size(0x11).bold(true).line(&format!("{} EUR", v.amount)).bold(false).size(0);
+    d.feed(1);
+    d.align(Align::Left).rule();
+    if !v.recipient.is_empty() {
+        d.kv("Za", &v.recipient);
+    }
+    if !v.message.is_empty() {
+        d.line(&v.message);
+    }
+    d.kv("Broj bona", &v.number);
+    d.kv("Vrijedi do", &v.valid_until);
+    d.rule();
+    d.align(Align::Center);
+    d.size(0x01).bold(true).line(&v.code_fmt).bold(false).size(0);
+    d.barcode128(&v.code_raw);
+    if !v.qr_data.is_empty() {
+        d.qr(&v.qr_data, 6);
+    }
+    d.line(&v.valid_in);
+    d.align(Align::Left).rule();
+    for t in &v.terms {
+        d.line(t);
+    }
     d.finish(cfg)
 }

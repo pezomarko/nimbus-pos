@@ -59,6 +59,28 @@ sized to serve thousands of clients from a single small server.
   Pricelist printouts are stamped with a chosen company's legal data.
   Admin can merge brands (true-duplicate products are consolidated with all
   references re-pointed; effective prices provably unchanged).
+- **Poklon bonovi (gift vouchers)** — višenamjenski vrijednosni kuponi
+  (čl. 7.c ZPDV): every company of the brand issues the vouchers sold at its
+  own registers, every salon of the brand accepts any of them. Selling is
+  not a sale (no invoice, no VAT, no CIS — the customer gets a non-fiscal
+  *Potvrda o kupnji* and the voucher with a bearer code, QR + Code128,
+  thermal / PDF / e-mail); redeeming is the salon's normal fiscal receipt
+  with the voucher as payment (NacinPlac `O`, partial use + cash/card
+  remainder, storno restores the balance). Same-company redemption is
+  internal; cross-company redemption is settled monthly per (issuer,
+  redeemer) pair under **Bonovi → Namire**: draft → lock (numbered
+  `NAM-n/yyyy`, issuer's commission invoice sent as eRačun) → prijeboj →
+  paid to the cent (dashboard alarms otherwise). Expiry (12 + 6 months,
+  reactivation +3) and the income booking run in a daily sweeper. Reports:
+  monthly per-issuer CSV, open vouchers on a date, drawer/report rows net of
+  vouchers. **Loyalty cards are an entity** (`loyalty_cards`: every printed
+  UID, imported in Postavke from the QR batch) and a voucher can be loaded
+  onto a card whether or not it is registered to a person yet (several per
+  card; one sale may draw from several) — the till accepts a voucher code
+  or the card UID, and **Bonovi → Promet** lists every
+  cross-company redemption with card/customer and the per-pair open /
+  locked / paid balances. Plan, bookkeeping and contract:
+  `docs/poklon-bon-plan.md`, `../knowledge-base/poklon-bon/`.
 - **Operator switching** — the device stays logged in; cashiers switch with
   a single tap on their name, so each receipt carries the right operator
   and OIB. Any active user of the brand is available.
@@ -73,11 +95,25 @@ sized to serve thousands of clients from a single small server.
   Blagajne. Modes: browser / network (server → host:9100) / Epson ePOS
   (browser → printer on the salon LAN) / Star CloudPRNT (printer polls us) /
   WebUSB / RawBT (Android Bluetooth). Delivery code: `handlers/print.rs`,
+  `escpos_service` — Android + LoopedLabs *ESC/POS Print Service*, the legacy
+  wshp way: the button opens `print://escpos.org/escpos/bt/print?…&src='<PUBLIC_URL>/print/invoice/{id}/{sig}'`,
+  the app fetches that signed, session-free HTML page and prints it on its
+  paired Bluetooth printer (also `/print/register/…`, `/print/test/…`). Needs
+  `PUBLIC_URL` reachable from the phone. Every office can keep its phone +
+  printer on cutover day.
   bytes: `escpos.rs`.
 - **Administration** — brands, companies (OIB, VAT status, fiscal env,
   certificate upload), offices (premises code), registers (device code —
   printer config lives on the Printer page), users (5 roles: admin / owner
   / manager / cashier / accountant).
+
+- **Loyalty API** (`/rest/api/loyalty/…`, `src/handlers/api.rs`) — the
+  contract the legacy wshp app exposed, on Nimbus: discounts by card /
+  customer id, customer by `userUuid`, `lookup-sync` (uuid → e-mail → phone,
+  writes back non-empty fields, mints a `user_uuid`), card registration.
+  Auth `X-API-Key` (or `?apiKey=`) against `API_KEYS`; no session. Consumers:
+  studiomarcela.hr `/loyalty` (`LOYALTY_API_URL`) and Nimbus Booking
+  (`erp.loyalty.base.url`) — they switch by changing the base URL.
 
 ## Fiscalization (Fiskalizacija, CIS f73)
 
@@ -231,7 +267,9 @@ fallbacks) and `reset-remigrate.sh` (see below).
    owned by the app role.
 2. Deploy dir with the two binaries, `static/`, and a `.env` (chmod 600):
    `DATABASE_URL`, `BIND_ADDR=127.0.0.1:<port>`,
-   `JWT_SECRET=$(openssl rand -hex 32)`. Leave `EPOSLOVANJE_API_KEY` and
+   `JWT_SECRET=$(openssl rand -hex 32)`, `PUBLIC_URL=https://<host>` (QR
+   verification links on vouchers), `API_KEYS=<key>` once the website /
+   Booking are pointed at this instance (see `docs/cutover-runbook.md`). Leave `EPOSLOVANJE_API_KEY` and
    `SMTP_*` unset until go-live — with them unset, eRačun and invoice email
    are inert, and fiscalization is additionally off while companies have
    `fiscal_env='disabled'` / no certificate.
@@ -255,10 +293,12 @@ cargo test   # ZKI known-answer, XML-DSig verification, VAT split, formats, QR
 
 ## Migrating data from the legacy system
 
-`migrate_legacy` (in `src/bin/`) imports a complete wshp-web (`silky`)
-database into an **empty, freshly-migrated** `nimbus_pos` — it applies the
-schema migrations itself, runs everything in one transaction, and refuses to
-run if the target already contains invoices:
+`migrate_legacy` (in `src/bin/`) has two modes.
+
+**Full migration** — imports a complete wshp-web (`silky`) database into an
+**empty, freshly-migrated** `nimbus_pos` (applies the schema migrations
+itself, one transaction, refuses to run if the target already contains
+invoices):
 
 ```sh
 ./migrate_legacy --legacy postgres://…/silky --target postgres://…/nimbus_pos \
@@ -272,14 +312,44 @@ What it does:
 | `company` | `companies` — always `fiscal_env='disabled'`, no cert (re-arm per company at go-live) |
 | `office` | `offices.premises_code` + one `registers` row per fiscal device seen in invoice numbers (`652/PRE/4` → device 4; dash-format legacy docs land on a per-office "Arhiva" register, device 99) |
 | `customer` (staff role + password) | `users` — plaintext legacy passwords are Argon2-hashed, logins keep working |
-| `customer` (everyone) | `customers` (staff can also be buyers) |
+| `customer` (everyone) | `customers` (staff can also be buyers); `user_uuid` copied |
 | `customerdiscount` | `customer_discounts` (BIRTHDAY rows dropped — computed now) |
 | `product` / `office_product` | `products` / `office_products`; per-office prices become overrides only where they differ from base |
 | `invoice`/`invoiceitem` (RACUN) | `invoices`/`invoice_items` — pre-2023 HRK amounts converted to EUR at `--hrk-rate`; ZKI/JIR copied verbatim |
 | `invoice` (NARUDZBA) | `orders`/`order_items` |
 
 Skipped by design: PONUDA/OTPREMNICA documents, webshop, contracts,
-categories, recipes/calculations.
+categories, recipes/calculations. Every created row is remembered in
+`legacy_map` (legacy id → Nimbus id), which the incremental mode builds on.
+
+**Incremental sync** — against a *live* Nimbus database, for the cutover
+window in which legacy tills still write for offices that haven't moved:
+
+```sh
+./migrate_legacy --incremental [--dry-run] [--office PRE]… [--stock]
+# LEGACY_DATABASE_URL / DATABASE_URL from .env, or --legacy / --target
+```
+
+It never deletes and never overwrites a value Nimbus already has:
+
+* links legacy rows to existing Nimbus rows (companies by OIB, offices by
+  premises code, users by username, customers by card → e-mail → phone →
+  name + entry date, products by barcode → name, invoices by company + year +
+  number) and stores the links in `legacy_map` — so every run is idempotent;
+* upserts customers (fills blanks: card, `user_uuid`, e-mail, phone, birthday,
+  address) and loyalty discounts (a discount used at a legacy till becomes
+  `used` here; a Nimbus-used one never reverts);
+* appends legacy invoices issued since the last run (cursor = legacy invoice
+  id, stored in `legacy_sync_runs`); `--office` narrows to those offices;
+* `--stock --office X` copies that office's legacy stock in as adjustment
+  movements — run once at the office's go-live, before its first Nimbus sale;
+* never touches the catalog or prices; legacy products with no Nimbus match
+  are listed at the end (add them by hand first).
+
+`--dry-run` does all of it inside a transaction and rolls back, printing the
+same summary. Each committed run leaves a row in `legacy_sync_runs`
+(counts as JSON, warnings count, cursor). Systemd units for the hourly run are
+in `deploy/`. The step-by-step procedure is in **`docs/cutover-runbook.md`**.
 
 ### Parallel rollout (office-by-office cutover)
 
@@ -291,21 +361,18 @@ cluster (separate databases) — that is exactly the production setup: Payara
 first-time setup). Iterate freely and reset at will —
 `reset-remigrate.sh` on the server stops the app, drops the `public`
 schema, re-runs `migrate_legacy` from live `silky`, and restarts. Takes
-seconds. **Never run it again once any office is live** — it destroys
-everything created in Nimbus.
+seconds. **Never run it again once the catalog has been curated or any
+office is live** — it destroys everything created in Nimbus; from then on
+the incremental sync is the only way to bring legacy data across.
 
 **Go-live per office.** Fiscal numbering is per *naplatni uređaj* and a new
 device legally starts a fresh sequence at 1. So instead of continuing the
 legacy sequences, give the office a **new register** with the next free
 `device_code` (Postavke → Registri; legacy used 1–4, so e.g. device 5 →
-invoices `1/PRE/5`). Then, per company: upload the FINA .p12, set
-`fiscal_env` to `test`, confirm a JIR arrives, switch to `production` —
-and stop issuing from the legacy app in that office. The old and new app can
-fiscalize in parallel during a short transition (different devices, no
-number collisions), but keep the window short: stock and daily reports are
-split across two systems while both write.
-
-Offices cut over later than the first go-live can't use the reset script;
-carrying their fresh legacy data across needs an incremental sync mode in
-`migrate_legacy` (upsert products/customers, append new invoices) — not
-built yet.
+invoices `1/PRE/5`) and deactivate the legacy-device register. Then, per
+company: upload the FINA .p12, set `fiscal_env` to `test`, confirm a JIR
+arrives, switch to `production` — and stop issuing from the legacy app in
+that office. The old and new app can fiscalize in parallel during a short
+transition (different devices, no number collisions — the sync warns if the
+same device code is used on both sides); the hourly sync keeps Nimbus'
+customers, discounts and reports complete while both write.

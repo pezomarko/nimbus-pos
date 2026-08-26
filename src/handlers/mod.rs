@@ -1,4 +1,5 @@
 pub mod admin;
+pub mod api;
 pub mod auth;
 pub mod cloudprnt;
 pub mod customers;
@@ -15,6 +16,7 @@ pub mod printer;
 pub mod products;
 pub mod register;
 pub mod reports;
+pub mod vouchers;
 
 use axum::response::Html;
 

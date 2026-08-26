@@ -7,6 +7,10 @@ blagajnički utržak. Sažetak pravnog okvira + specifikacija featura.
 Nastalo iz analize u srpnju 2026.; referentna (djelomična) implementacija
 postoji u `wshp-web` (vidi §10).
 
+> **26. 8. 2026.:** za poklon bonove postoji razrađen operativni plan —
+> `poklon-bon-plan.md` (nalazi, knjiženja, ugovor, namire, model u Nimbusu).
+> Ovaj dokument ostaje pravna podloga (§3, §7).
+
 ---
 
 ## 1. Pravni okvir — Fiskalizacija 2.0 (od 1.1.2026.)

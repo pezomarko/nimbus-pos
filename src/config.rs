@@ -28,6 +28,12 @@ pub struct Config {
     /// From address — its domain's SPF/DKIM must authorize the relay, so the
     /// POS host name is irrelevant for deliverability.
     pub smtp_from: String,
+    /// Public base URL of this instance (QR verification links on vouchers).
+    pub public_url: String,
+    /// Keys accepted by the loyalty API (`X-API-Key`); empty = API disabled.
+    pub api_keys: Vec<String>,
+    /// Brand that API-created customers join when their card isn't in the registry.
+    pub loyalty_brand_id: i64,
 }
 
 impl Config {
@@ -58,6 +64,21 @@ impl Config {
             smtp_username: env::var("SMTP_USERNAME").unwrap_or_default(),
             smtp_password: env::var("SMTP_PASSWORD").unwrap_or_default(),
             smtp_from: env::var("SMTP_FROM").unwrap_or_default(),
+            public_url: env::var("PUBLIC_URL")
+                .ok()
+                .map(|v| v.trim().trim_end_matches('/').to_string())
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| {
+                    format!("http://{}", env::var("BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:8080".into()))
+                }),
+            api_keys: env::var("API_KEYS")
+                .unwrap_or_default()
+                .split([',', ' ', ';'])
+                .map(str::trim)
+                .filter(|k| !k.is_empty())
+                .map(str::to_string)
+                .collect(),
+            loyalty_brand_id: env::var("LOYALTY_BRAND_ID").ok().and_then(|v| v.parse().ok()).unwrap_or(1),
         }
     }
 }

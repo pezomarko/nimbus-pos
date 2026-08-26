@@ -20,7 +20,7 @@ use crate::AppState;
 /// daily booking is needed. Manual offices: today's booked movements (polog,
 /// in/out, payout) plus today's cash sales, exactly as journalled.
 pub async fn current_cash(pool: &PgPool, register_id: i64) -> AppResult<Decimal> {
-    let (manual, float_amount, net_all, float_booked, cash_sales): (bool, Decimal, Decimal, Decimal, Decimal) =
+    let (manual, float_amount, net_all, float_booked, cash_sales, voucher_cash): (bool, Decimal, Decimal, Decimal, Decimal, Decimal) =
         sqlx::query_as(
             "SELECT o.register_manual, r.float_amount,
                     COALESCE((SELECT SUM(CASE WHEN kind IN ('cash_out','payout') THEN -amount ELSE amount END)
@@ -31,9 +31,14 @@ pub async fn current_cash(pool: &PgPool, register_id: i64) -> AppResult<Decimal>
                               WHERE register_id = r.id AND kind = 'opening_float'
                                 AND (created_at AT TIME ZONE 'Europe/Zagreb')::date
                                   = (now() AT TIME ZONE 'Europe/Zagreb')::date), 0),
-                    COALESCE((SELECT SUM(total) FROM invoices
+                    COALESCE((SELECT SUM(total - voucher_amount) FROM invoices
                               WHERE register_id = r.id AND payment_method = 'cash'
                                 AND (issued_at AT TIME ZONE 'Europe/Zagreb')::date
+                                  = (now() AT TIME ZONE 'Europe/Zagreb')::date), 0),
+                    -- poklon bonovi prodani za gotovinu: novac je u ladici, nije promet
+                    COALESCE((SELECT SUM(face_value) FROM vouchers
+                              WHERE sold_register_id = r.id AND payment_method = 'cash' AND status <> 'void'
+                                AND (sold_at AT TIME ZONE 'Europe/Zagreb')::date
                                   = (now() AT TIME ZONE 'Europe/Zagreb')::date), 0)
              FROM registers r JOIN offices o ON o.id = r.office_id
              WHERE r.id = $1",
@@ -41,6 +46,7 @@ pub async fn current_cash(pool: &PgPool, register_id: i64) -> AppResult<Decimal>
         .bind(register_id)
         .fetch_one(pool)
         .await?;
+    let cash_sales = cash_sales + voucher_cash;
     Ok(if manual {
         net_all + cash_sales
     } else {
@@ -67,6 +73,8 @@ struct RegisterPage {
     float_input: String,
     today_by_payment: Vec<(String, String, i64)>,
     today_total: String,
+    /// Poklon bonovi danas: iskorišteni (u računima) i prodani (izvan prometa).
+    vouchers_today: Vec<(String, String, i64)>,
     /// Napojnice danas (izvan utrška): (način, iznos).
     tips_today: Vec<(String, String)>,
     /// Dan po dan: (datum, polog, utržak u gotovini, ukupno u blagajni).
@@ -105,20 +113,7 @@ pub async fn state(State(state): State<AppState>, s: Session) -> AppResult<Html<
         .map(|(p, sum)| (p.label().to_string(), eur(sum.unwrap_or_default())))
         .collect();
 
-    let rows: Vec<(crate::domain::PaymentMethod, Option<Decimal>, i64)> = sqlx::query_as(
-        "SELECT payment_method, SUM(total), COUNT(*) FROM invoices
-         WHERE register_id = $1
-           AND (issued_at AT TIME ZONE 'Europe/Zagreb')::date = (now() AT TIME ZONE 'Europe/Zagreb')::date
-         GROUP BY payment_method ORDER BY payment_method",
-    )
-    .bind(s.register_id)
-    .fetch_all(&state.pool)
-    .await?;
-    let today_total: Decimal = rows.iter().filter_map(|r| r.1).sum();
-    let today_by_payment = rows
-        .into_iter()
-        .map(|(p, sum, n)| (p.label().to_string(), eur(sum.unwrap_or_default()), n))
-        .collect();
+    let (today_by_payment, today_total, vouchers_today) = today_breakdown(&state.pool, s.register_id).await?;
 
     // Dnevnik blagajne po (zagrebačkom) danu. Booked polog and the other
     // movements come decomposed so both modes can price the day: manual days
@@ -131,9 +126,13 @@ pub async fn state(State(state): State<AppState>, s: Session) -> AppResult<Html<
                       COALESCE(SUM(CASE WHEN kind IN ('cash_out','payout') THEN -amount
                                         WHEN kind = 'cash_in' THEN amount ELSE 0 END), 0) AS net_other
                FROM register_movements WHERE register_id = $1 GROUP BY 1) m
-         FULL JOIN (SELECT (issued_at AT TIME ZONE 'Europe/Zagreb')::date AS d, SUM(total) AS cash
-                    FROM invoices WHERE register_id = $1 AND payment_method = 'cash'
-                    GROUP BY 1) i USING (d)
+         FULL JOIN (SELECT d, SUM(cash) AS cash FROM (
+                        SELECT (issued_at AT TIME ZONE 'Europe/Zagreb')::date AS d, SUM(total - voucher_amount) AS cash
+                        FROM invoices WHERE register_id = $1 AND payment_method = 'cash' GROUP BY 1
+                      UNION ALL
+                        SELECT (sold_at AT TIME ZONE 'Europe/Zagreb')::date AS d, SUM(face_value) AS cash
+                        FROM vouchers WHERE sold_register_id = $1 AND payment_method = 'cash' AND status <> 'void' GROUP BY 1
+                    ) x GROUP BY d) i USING (d)
          ORDER BY d DESC LIMIT 31",
     )
     .bind(s.register_id)
@@ -194,12 +193,62 @@ pub async fn state(State(state): State<AppState>, s: Session) -> AppResult<Html<
         float_amount: eur(float_amount),
         today_by_payment,
         today_total: eur(today_total),
+        vouchers_today,
         tips_today,
         days,
         movements,
         can_payout,
         print_html,
     })
+}
+
+/// Today's takings by payment method (voucher part excluded — it is not
+/// money in this drawer), the invoice total (promet, voucher part included),
+/// and the voucher rows: redeemed on invoices, sold for cash/card.
+pub async fn today_breakdown(
+    pool: &PgPool,
+    register_id: i64,
+) -> AppResult<(Vec<(String, String, i64)>, Decimal, Vec<(String, String, i64)>)> {
+    let rows: Vec<(crate::domain::PaymentMethod, Option<Decimal>, Option<Decimal>, i64)> = sqlx::query_as(
+        "SELECT payment_method, SUM(total - voucher_amount), SUM(total), COUNT(*) FROM invoices
+         WHERE register_id = $1
+           AND (issued_at AT TIME ZONE 'Europe/Zagreb')::date = (now() AT TIME ZONE 'Europe/Zagreb')::date
+         GROUP BY payment_method ORDER BY payment_method",
+    )
+    .bind(register_id)
+    .fetch_all(pool)
+    .await?;
+    let today_total: Decimal = rows.iter().filter_map(|r| r.2).sum();
+    let by_payment = rows
+        .into_iter()
+        .map(|(p, net, _, n)| (p.label().to_string(), eur(net.unwrap_or_default()), n))
+        .collect();
+    let (redeemed, redeemed_n): (Option<Decimal>, i64) = sqlx::query_as(
+        "SELECT SUM(voucher_amount), COUNT(*) FROM invoices
+         WHERE register_id = $1 AND voucher_amount <> 0
+           AND (issued_at AT TIME ZONE 'Europe/Zagreb')::date = (now() AT TIME ZONE 'Europe/Zagreb')::date",
+    )
+    .bind(register_id)
+    .fetch_one(pool)
+    .await?;
+    let sold: Vec<(Option<crate::domain::PaymentMethod>, Option<Decimal>, i64)> = sqlx::query_as(
+        "SELECT payment_method, SUM(face_value), COUNT(*) FROM vouchers
+         WHERE sold_register_id = $1 AND status <> 'void'
+           AND (sold_at AT TIME ZONE 'Europe/Zagreb')::date = (now() AT TIME ZONE 'Europe/Zagreb')::date
+         GROUP BY 1 ORDER BY 1",
+    )
+    .bind(register_id)
+    .fetch_all(pool)
+    .await?;
+    let mut vouchers = vec![];
+    if redeemed_n > 0 {
+        vouchers.push(("Poklon bon (plaćeno bonom, u prometu)".to_string(), eur(redeemed.unwrap_or_default()), redeemed_n));
+    }
+    for (p, sum, n) in sold {
+        let label = p.map(|p| p.label()).unwrap_or("—");
+        vouchers.push((format!("Prodani poklon bonovi — {label} (nije promet)"), eur(sum.unwrap_or_default()), n));
+    }
+    Ok((by_payment, today_total, vouchers))
 }
 
 #[derive(Deserialize)]

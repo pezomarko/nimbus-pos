@@ -5,6 +5,8 @@
   <input type="hidden" name="token" value="{{ token }}">
   <input type="hidden" name="payment" id="pay-method" value="">
   <input type="hidden" name="partner_id" id="pay-partner" value="">
+  <input type="hidden" name="voucher_ids" id="pay-voucher-ids" value="">
+  <input type="hidden" name="voucher_amount" id="pay-voucher-amount" value="">
   {% if let Some(cid) = customer_id %}
   <input type="hidden" name="customer_id" value="{{ cid }}">
   {% endif %}
@@ -12,6 +14,7 @@
   {% if let Some(cname) = customer_name %}
   <p>
     <span class="badge info">👤 {{ cname }}</span>
+    {% if !customer_vouchers.is_empty() %}<span class="badge ok" title="Aktivni poklon bonovi na kartici — plati bonom u naplati">🎁 bon {{ customer_vouchers }}</span>{% endif %}
     <button class="btn secondary sm" type="button" title="Ukloni kupca" aria-label="Ukloni kupca"
             hx-post="/pos/cart" hx-vals='{"op":"recalc","customer_id":""}'
             hx-include="closest form" hx-params="not customer_id"
@@ -92,6 +95,8 @@
   <h3 style="margin-top:0">Ostali načini naplate</h3>
   <div style="display:flex;flex-direction:column;gap:.5rem;min-width:min(260px, 80vw)">
     <button class="btn secondary" type="button"
+            onclick="this.closest('dialog').close();nimbusVoucherOpen('')">🎁 Poklon bon</button>
+    <button class="btn secondary" type="button"
             onclick="this.closest('dialog').close();nimbusConfirmPay('transfer')">🏦 Transakcijski račun</button>
     {% for p in partners %}
     <button class="btn secondary" type="button" title="Naplata preko partnera — izdaje se eRačun"
@@ -99,6 +104,22 @@
             onclick="this.closest('dialog').close();nimbusConfirmPay('partner', this.dataset.partnerId, this.dataset.partnerName)">🤝 {{ p.1 }}</button>
     {% endfor %}
     <button class="btn secondary" type="button" onclick="this.closest('dialog').close()">Odustani</button>
+  </div>
+</dialog>
+<dialog id="voucher-dialog" class="dlg-dismiss">
+  <div style="width:min(360px,100%)">
+    <h3 style="margin-top:0">🎁 Plaćanje poklon bonom</h3>
+    <form id="voucher-lookup-form" hx-get="/vouchers/lookup" hx-target="#voucher-result" hx-trigger="submit" class="form-row" style="align-items:end">
+      <input type="hidden" name="total" value="{{ total_raw }}">
+      {% if let Some(cid) = customer_id %}<input type="hidden" name="customer_id" id="voucher-customer-id" value="{{ cid }}">{% endif %}
+      <label class="field" style="flex:1"><span>Kod bona ili loyalty kartica</span>
+        <input id="voucher-code-input" name="code" autocomplete="off" placeholder="SM-XXXX-XXXX-X / kartica" autofocus></label>
+      <button class="btn secondary" type="submit">Provjeri</button>
+    </form>
+    <div id="voucher-result"></div>
+    <div style="display:flex;justify-content:flex-end;margin-top:.6rem">
+      <button class="btn secondary" type="button" onclick="this.closest('dialog').close()">Odustani</button>
+    </div>
   </div>
 </dialog>
 <dialog id="checkout-confirm" class="dlg-dismiss">
@@ -115,6 +136,8 @@
       {% for d in discount_desc %}
       <div class="confirm-line muted"><span>− {{ d }}</span><span></span></div>
       {% endfor %}
+      <div class="confirm-line" id="confirm-voucher" hidden><span>🎁 Poklon bon <span id="confirm-voucher-code"></span></span><span id="confirm-voucher-amt"></span></div>
+      <div class="confirm-line" id="confirm-due" hidden><span><strong>Za platiti</strong></span><span id="confirm-due-amt"></span></div>
       <div class="confirm-line" id="confirm-tip" hidden><span>Napojnica (posebno)</span><span id="confirm-tip-amt"></span></div>
     </div>
     <div class="pos-total" style="border-top:1px solid var(--border);margin-top:.4rem">

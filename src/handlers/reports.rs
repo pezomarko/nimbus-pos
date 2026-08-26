@@ -133,7 +133,29 @@ pub async fn overview(
     let by_month = agg!("to_char(i.issued_at AT TIME ZONE 'Europe/Zagreb', 'YYYY-MM')", "", "1", "1 DESC").await?;
     let by_office = agg!("o.name", "JOIN offices o ON o.id = i.office_id", "o.name", "2 DESC NULLS LAST").await?;
     let by_company = agg!("cx.name", "", "cx.name", "2 DESC NULLS LAST").await?;
-    let by_payment = agg!("i.payment_method::text", "", "1", "2 DESC NULLS LAST").await?;
+    // Payment methods net of the voucher part (a voucher is not money taken
+    // that day); the drawn voucher amounts get their own row.
+    let by_payment: Vec<(String, Option<Decimal>, i64)> = sqlx::query_as(
+        "SELECT i.payment_method::text, SUM(i.total - i.voucher_amount), COUNT(*)
+         FROM invoices i JOIN companies cx ON cx.id = i.company_id
+         WHERE cx.brand_id = $1 AND i.issued_at >= $2::date AND i.issued_at < ($3::date + 1)
+           AND (i.voucher_amount = 0 OR i.total - i.voucher_amount <> 0)
+         GROUP BY 1 ORDER BY 2 DESC NULLS LAST",
+    )
+    .bind(s.brand_id)
+    .bind(&from)
+    .bind(&to)
+    .fetch_all(&state.pool)
+    .await?;
+    let (voucher_sum, voucher_n): (Option<Decimal>, i64) = sqlx::query_as(
+        "SELECT SUM(i.voucher_amount), COUNT(*) FROM invoices i JOIN companies cx ON cx.id = i.company_id
+         WHERE cx.brand_id = $1 AND i.issued_at >= $2::date AND i.issued_at < ($3::date + 1) AND i.voucher_amount <> 0",
+    )
+    .bind(s.brand_id)
+    .bind(&from)
+    .bind(&to)
+    .fetch_one(&state.pool)
+    .await?;
     let by_user = agg!("u.display_name", "JOIN users u ON u.id = i.user_id", "u.display_name", "2 DESC NULLS LAST").await?;
 
     let fmt = |rows: Vec<(String, Option<Decimal>, i64)>| {
@@ -142,13 +164,16 @@ pub async fn overview(
     let plain = |rows: Vec<(String, Option<Decimal>, i64)>| {
         rows.into_iter().map(|(k, v, n)| (k, v.unwrap_or_default(), n)).collect::<Vec<_>>()
     };
-    let by_payment = by_payment
+    let mut by_payment: Vec<(String, String, i64)> = by_payment
         .into_iter()
         .map(|(k, v, n)| {
             let label = crate::domain::PaymentMethod::parse(&k).map(|p| p.label()).unwrap_or("?");
             (label.to_string(), eur(v.unwrap_or_default()), n)
         })
         .collect();
+    if voucher_n > 0 {
+        by_payment.push(("Poklon bon (iskorišteno)".to_string(), eur(voucher_sum.unwrap_or_default()), voucher_n));
+    }
 
     super::html(ReportsPage {
         s,
@@ -221,11 +246,11 @@ pub async fn ira_csv(
     let from = q.from.filter(|v| !v.is_empty()).unwrap_or_else(|| today.with_day0(0).unwrap_or(today).to_string());
     let to = q.to.filter(|v| !v.is_empty()).unwrap_or_else(|| today.to_string());
 
-    let heads: Vec<(i64, String, chrono::DateTime<chrono::Utc>, String, Option<String>, Option<String>, String, Decimal, Option<String>, Option<String>, bool, bool, Option<chrono::NaiveDate>, bool)> =
+    let heads: Vec<(i64, String, chrono::DateTime<chrono::Utc>, String, Option<String>, Option<String>, String, Decimal, Option<String>, Option<String>, bool, bool, Option<chrono::NaiveDate>, bool, Decimal)> =
         sqlx::query_as(
             "SELECT i.id, i.display_number, i.issued_at, cx.name, c.name, c.oib,
                     i.payment_method::text, i.total, i.jir, i.zki,
-                    (i.reversal_of IS NOT NULL), i.is_b2b, i.paid_at, cx.vat_liable
+                    (i.reversal_of IS NOT NULL), i.is_b2b, i.paid_at, cx.vat_liable, i.voucher_amount
              FROM invoices i
              JOIN companies cx ON cx.id = i.company_id
              LEFT JOIN customers c ON c.id = i.customer_id
@@ -261,7 +286,7 @@ pub async fn ira_csv(
     let mut out = String::from(
         "Tvrtka;Broj računa;Datum;Kupac;OIB kupca;Način plaćanja;Osnovica 25%;PDV 25%;Osnovica 13%;PDV 13%;Osnovica 5%;PDV 5%;Oslobođeno/0%;Ukupno;JIR;ZKI;Storno;B2B (eRačun);Naplaćeno\n",
     );
-    for (id, num, at, company, cust, cust_oib, pay, total, jir, zki, storno, b2b, paid, vat_liable) in heads {
+    for (id, num, at, company, cust, cust_oib, pay, total, jir, zki, storno, b2b, paid, vat_liable, voucher_amount) in heads {
         let rates = per_invoice.remove(&id).unwrap_or_default();
         let items_sum: Decimal = rates.iter().map(|(_, g)| *g).sum();
         let factor = if items_sum.is_zero() { Decimal::ONE } else { total / items_sum };
@@ -285,7 +310,14 @@ pub async fn ira_csv(
             bases[idx] += base;
             vats[idx] += vat;
         }
-        let pay_label = crate::domain::PaymentMethod::parse(&pay).map(|p| p.label()).unwrap_or("?");
+        let method = crate::domain::PaymentMethod::parse(&pay).map(|p| p.label()).unwrap_or("?");
+        let pay_label = if voucher_amount.is_zero() {
+            method.to_string()
+        } else if total - voucher_amount == Decimal::ZERO {
+            "Ostalo (poklon bon)".to_string()
+        } else {
+            format!("Ostalo (poklon bon {} + {method} {})", csv_num(voucher_amount), csv_num(total - voucher_amount))
+        };
         out.push_str(&format!(
             "{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{}\n",
             csv_field(&company),

@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="hr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Provjera poklon bona</title>
+<style>
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#f4f4f2;color:#1b1915;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:24px}
+.card{background:#fff;border-radius:12px;padding:28px 26px;max-width:380px;width:100%;box-shadow:0 8px 30px rgba(0,0,0,.08)}
+h1{font-size:1.2rem;margin:0 0 .6rem}
+.big{font-size:2rem;font-weight:800;margin:.4rem 0}
+.ok{color:#2f6b3a}.bad{color:#a33a2f}
+.muted{color:#777;font-size:.9rem}
+</style>
+</head>
+<body>
+<div class="card">
+  {% if found %}
+  <h1>Poklon bon {{ display_number }}</h1>
+  <div class="muted">{{ brand }} · izdavatelj {{ issuer }}</div>
+  {% if ok %}
+  <div class="big ok">✔ Valjan</div>
+  <div>Raspoloživo: <strong>{{ balance }} €</strong></div>
+  <div>Vrijedi do {{ valid_until }}</div>
+  {% else %}
+  <div class="big bad">✖ Nije valjan</div>
+  <div>Status: {{ status }} · saldo {{ balance }} € · rok {{ valid_until }}</div>
+  {% endif %}
+  <p class="muted">Bon vrijedi u svim salonima {{ brand }}. Iskorištenje se evidentira na blagajni.</p>
+  {% else %}
+  <h1>Poklon bon nije pronađen</h1>
+  <p class="muted">Provjerite kod ili se javite salonu.</p>
+  {% endif %}
+</div>
+</body>
+</html>

@@ -101,6 +101,11 @@ pub async fn index(State(state): State<AppState>, s: Session) -> AppResult<Html<
         alerts.push(("err", format!("{rejected} eRačun(a) je ODBIJENO — otvorite račun i provjerite razlog.")));
     }
 
+    // Poklon bonovi: settlements not locked / not paid / paid wrong.
+    if s.role.can_view_reports() {
+        alerts.extend(super::vouchers::alerts(&state.pool, s.brand_id).await);
+    }
+
     // Blagajnički maksimum.
     let (cash_max,): (Decimal,) =
         sqlx::query_as("SELECT cash_max FROM companies WHERE id = $1")

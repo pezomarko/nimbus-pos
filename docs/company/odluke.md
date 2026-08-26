@@ -72,9 +72,33 @@ u svim salonima vide istu cijenu.
 
 ## D-002 · Predujmovi, poklon kartice, namire
 
-**Status: OTVORENO** — pravni okvir i roadmap razrađeni u
-`../predujmovi-i-poklon-kartice.md`; čekaju se odgovori knjigovođe
-(§9 tamo: kontni plan, provizija, rokovi kartica, odbitak vs storno).
+**Status: ODLUČENO za poklon bonove (26. 8. 2026.) — čeka knjigovođu i odvjetnika za provedbu; predujmovi i dalje OTVORENO**
+
+Pravni okvir i roadmap u `../predujmovi-i-poklon-kartice.md`; kompletan
+operativni plan za poklon bonove u `../poklon-bon-plan.md` (v2).
+
+**Odluke vlasnika, 26. 8. 2026.:**
+
+1. **Svaka firma izdaje svoje bonove** (prodane na vlastitim blagajnama;
+   online i B2B izdaje Studio Marcela d.o.o.), **sve četiri firme prihvaćaju
+   svaki bon**. Time je svaki bon višenamjenski vrijednosni kupon: prodaja
+   bez računa/PDV-a/fiskalizacije, fiskalni račun izvođača s načinom
+   plaćanja O pri iskorištenju. Iskorištenje kod izdavatelja (> 90 %) nema
+   međufirmine transakcije.
+2. **Provizija 3 % (+ PDV ako je izdavatelj u sustavu) samo na međufirmina
+   iskorištenja**, mjesečni obračun po paru, eRačun provizije, prijeboj s
+   isplatom (obrazloženje: plan §9.1).
+3. Rok valjanosti **12 mj.**, reaktivacija do **6 mj.** nakon isteka,
+   reaktivirani bon vrijedi još **3 mj.**; istekli saldo = prihod izdavatelja.
+4. Povrat neiskorištenog bona samo u zakonskom slučaju (online, 14 dana) ili
+   iznimno odlukom vlasnika, uvijek na IBAN.
+
+**Implementirano 26. 8. 2026.** — modul u Nimbusu (plan §8.13), ugovor i
+Opći uvjeti u `knowledge-base/poklon-bon/` (čekaju odvjetnika).
+**Otvoreno za provedbu:** knjigovođa — konta, fiskalna oznaka kombiniranog
+plaćanja, KPD provizije (u sustavu 82.99.09); odvjetnik — višestrani ugovor + Opći uvjeti +
+potpisivanje (samougovaranje); Pezo — UBL kategorija O za B2B prodaju bonova
+(faza 3). Predujmovi (odbitak vs storno) i dalje otvoreni.
 
 ---
 

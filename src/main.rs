@@ -59,6 +59,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tokio::spawn(fiscal::retry_sweeper(pool.clone(), http.clone(), config.fiscal_retry_secs));
     // eRačun delivery-status refresher (Fiskalizacija 2.0).
     tokio::spawn(einvoice::status_sweeper(pool.clone(), http.clone(), config.clone()));
+    // Poklon bonovi: expiry transitions + draft monthly settlements.
+    tokio::spawn(handlers::vouchers::daily_sweeper(pool.clone()));
 
     let mailer = mailer::transport(&config);
     if mailer.is_none() {
@@ -83,6 +85,45 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/context/menu", get(handlers::auth::context_menu))
         .route("/context/office", post(handlers::auth::switch_office))
         .route("/pos/checkout", post(handlers::pos::checkout))
+        // Poklon bonovi (višenamjenski vrijednosni kuponi)
+        .route("/vouchers/sell", post(handlers::vouchers::sell))
+        .route("/vouchers/lookup", get(handlers::vouchers::lookup))
+        .route("/vouchers/customer", get(handlers::vouchers::customer_search))
+        .route("/bonovi/promet", get(handlers::vouchers::traffic))
+        .route("/bonovi/promet.csv", get(handlers::vouchers::traffic_csv))
+        .route("/bonovi", get(handlers::vouchers::list).post(handlers::vouchers::create_transfer))
+        .route("/bonovi/izvjestaj", get(handlers::vouchers::report))
+        .route("/bonovi/izvjestaj.csv", get(handlers::vouchers::report_csv))
+        .route("/bonovi/saldo.csv", get(handlers::vouchers::open_csv))
+        .route("/bonovi/sweep", post(handlers::vouchers::sweep_now))
+        .route("/bonovi/namire", get(handlers::vouchers::settlements))
+        .route("/bonovi/namire/{id}", get(handlers::vouchers::settlement_detail))
+        .route("/bonovi/namire/{id}/lock", post(handlers::vouchers::settlement_lock))
+        .route("/bonovi/namire/{id}/offset", post(handlers::vouchers::settlement_offset))
+        .route("/bonovi/namire/{id}/paid", post(handlers::vouchers::settlement_paid))
+        .route("/bonovi/namire/{id}/pdf", get(handlers::vouchers::settlement_pdf))
+        .route("/bonovi/namire/{id}/csv", get(handlers::vouchers::settlement_csv))
+        .route("/bonovi/{id}", get(handlers::vouchers::detail))
+        .route("/bonovi/{id}/pdf", get(handlers::vouchers::pdf))
+        .route("/bonovi/{id}/potvrda.pdf", get(handlers::vouchers::potvrda))
+        .route("/bonovi/{id}/escpos", get(handlers::vouchers::escpos))
+        .route("/bonovi/{id}/print", post(handlers::vouchers::print))
+        .route("/bonovi/{id}/email", post(handlers::vouchers::email_send))
+        .route("/bonovi/{id}/reactivate", post(handlers::vouchers::reactivate))
+        .route("/bonovi/{id}/refund", post(handlers::vouchers::refund))
+        .route("/bonovi/{id}/void", post(handlers::vouchers::void))
+        .route("/bonovi/{id}/activate", post(handlers::vouchers::activate))
+        .route("/bonovi/{id}/holder", post(handlers::vouchers::set_holder))
+        // Public voucher check (QR on the voucher) — no session.
+        .route("/bon/{code}", get(handlers::vouchers::public_check))
+        // Loyalty API for the website + Nimbus Booking — X-API-Key, no session;
+        // same paths/JSON as the legacy wshp app (`/wshp/rest/api/loyalty/…`).
+        .route("/rest/api/loyalty/health", get(handlers::api::health))
+        .route("/rest/api/loyalty/discounts/card/{card}", get(handlers::api::discounts_by_card))
+        .route("/rest/api/loyalty/discounts/customer/{id}", get(handlers::api::discounts_by_customer))
+        .route("/rest/api/loyalty/customers", post(handlers::api::create_customer))
+        .route("/rest/api/loyalty/customers/uuid/{uuid}", get(handlers::api::customer_by_uuid))
+        .route("/rest/api/loyalty/customers/lookup-sync", post(handlers::api::lookup_sync))
         // Invoices & reports
         .route("/invoices", get(handlers::invoices::list))
         .route("/invoices/{id}", get(handlers::invoices::detail))
@@ -109,6 +150,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/register/float", post(handlers::register::set_float))
         .route("/register/escpos", get(handlers::print::register_escpos))
         .route("/register/print", post(handlers::print::register_print))
+        // Android "ESC/POS Print Service" fetches these itself (signed paths, no session)
+        .route("/print/invoice/{id}/{sig}", get(handlers::print::service_invoice))
+        .route("/print/register/{id}/{sig}", get(handlers::print::service_register))
+        .route("/print/test/{id}/{sig}", get(handlers::print::service_test))
         // Printer: this device's thermal printer — settings, test slip, drawer, CloudPRNT status
         .route("/printer", get(handlers::printer::page))
         .route("/printer/panel", get(handlers::printer::panel_fragment))
@@ -179,6 +224,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/admin/registers", post(handlers::admin::save_register))
         .route("/admin/users", post(handlers::admin::save_user))
         .route("/admin/users/{id}/toggle", post(handlers::admin::toggle_user))
+        .route("/admin/vouchers", post(handlers::vouchers::save_settings))
+        .route("/admin/vouchers/agreement", post(handlers::vouchers::save_agreement))
+        .route("/admin/vouchers/cards", post(handlers::vouchers::import_cards))
         // Star CloudPRNT — public: salon printers poll these from behind NAT
         // (guarded by CLOUDPRNT_SECRET when set; no session cookie exists).
         .route("/cloudprnt", post(handlers::cloudprnt::poll)

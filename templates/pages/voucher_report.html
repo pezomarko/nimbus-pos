@@ -1,0 +1,32 @@
+{% extends "shell.html" %}
+{% block title %}Poklon bonovi — izvještaj — Nimbus POS{% endblock %}
+{% block content %}
+<h1>🎁 Poklon bonovi — mjesečni izvještaj</h1>
+<div class="card">
+  <form class="toolbar" method="get" action="/bonovi/izvjestaj" style="margin-bottom:.4rem">
+    <label class="field" style="margin:0"><span>Mjesec</span><input type="month" name="month" value="{{ month }}"></label>
+    <button class="btn secondary" style="align-self:end" type="submit">Prikaži</button>
+    <a class="btn secondary" style="align-self:end" hx-boost="false" href="/bonovi/izvjestaj.csv?month={{ month }}">⬇ CSV za knjigovođu</a>
+    <a class="btn secondary" style="align-self:end" hx-boost="false" href="/bonovi/saldo.csv?date={{ end_date }}">⬇ Otvoreni bonovi na {{ end_date }} (CSV)</a>
+    <a class="btn secondary" style="align-self:end" href="/bonovi/namire?month={{ month }}">🤝 Namire</a>
+  </form>
+  <p class="muted" style="margin:0">Po izdavatelju: prodaja bonova nije promet ni PDV (obveza po bonovima); iskorištenje je promet izvođača.
+    „Istek → prihod" je saldo koji je nakon reaktivacijskog roka postao prihod izdavatelja (bez PDV-a).</p>
+</div>
+<div class="card">
+  <div class="table-wrap">
+    <table class="data">
+      <thead><tr><th>Izdavatelj</th><th class="num">Prodano (kom)</th><th class="num">Prodano €</th><th class="num">Gotovina</th><th class="num">Kartica</th><th class="num">Virman</th>
+        <th class="num">Iskorišteno interno</th><th class="num">Iskorišteno kod drugih</th><th class="num">Storno</th><th class="num">Istek → prihod</th><th class="num">Povrati</th><th class="num">Poništeno</th>
+        <th class="num">Tuđi bonovi kod nas</th><th class="num">Obveza na kraju mj.</th></tr></thead>
+      <tbody>
+        {% for r in rows %}
+        <tr><td>{{ r.company }}</td><td class="num">{{ r.sold_count }}</td><td class="num">{{ r.sold }}</td><td class="num">{{ r.sold_cash }}</td><td class="num">{{ r.sold_card }}</td><td class="num">{{ r.sold_transfer }}</td>
+          <td class="num">{{ r.redeemed_internal }}</td><td class="num">{{ r.redeemed_cross }}</td><td class="num">{{ r.reversed }}</td><td class="num">{{ r.expired_income }}</td><td class="num">{{ r.refunded }}</td><td class="num">{{ r.voided }}</td>
+          <td class="num">{{ r.accepted_foreign }}</td><td class="num"><strong>{{ r.liability_end }}</strong></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

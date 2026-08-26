@@ -21,7 +21,7 @@ use crate::error::{AppError, AppResult};
 use crate::escpos::{self, PrinterCfg};
 use crate::AppState;
 
-const MODES: [&str; 6] = ["browser", "network", "webusb", "rawbt", "epos", "cloudprnt"];
+const MODES: [&str; 7] = ["browser", "network", "webusb", "rawbt", "epos", "cloudprnt", "escpos_service"];
 /// CloudPRNT printers poll every few seconds; silence longer than this reads
 /// as offline.
 const ONLINE_SECS: i64 = 90;
@@ -86,6 +86,7 @@ fn mode_label(cfg: &PrinterCfg) -> String {
         "cloudprnt" => format!("Star CloudPRNT · {addr}"),
         "webusb" => "USB (WebUSB)".into(),
         "rawbt" => "Bluetooth (RawBT)".into(),
+        "escpos_service" => "Android — ESC/POS Print Service (Bluetooth)".into(),
         _ => "bez pisača — ispis iz preglednika".into(),
     }
 }
@@ -99,6 +100,7 @@ fn slip_mode_label(cfg: &PrinterCfg) -> String {
         "cloudprnt" => format!("Star CloudPRNT {addr}"),
         "webusb" => "USB (WebUSB)".into(),
         "rawbt" => "Bluetooth (RawBT)".into(),
+        "escpos_service" => "Android ESC/POS Print Service".into(),
         _ => "preglednik".into(),
     }
 }
@@ -186,6 +188,8 @@ struct PrinterPanel {
     cloud_url: String,
     cloud_queued: i64,
     cloud_jobs: Vec<JobRow>,
+    /// Base URL the print-service app must be able to reach (PUBLIC_URL).
+    public_url: String,
 }
 
 async fn panel_html(state: &AppState, s: &Session, t: &Target, headers: &HeaderMap) -> AppResult<String> {
@@ -195,13 +199,19 @@ async fn panel_html(state: &AppState, s: &Session, t: &Target, headers: &HeaderM
     let (test_buttons, drawer_buttons) = if cfg.mode == "browser" {
         (String::new(), String::new())
     } else {
+        let test_link = if cfg.mode == "escpos_service" {
+            print::service_link(state, &print::service_test_path(state, t.id))
+        } else {
+            String::new()
+        };
         (
-            print::buttons_for_bytes(
+            print::buttons_with_link(
                 &cfg,
                 "🖨️ Testni ispis",
                 &format!("/printer/test{}", t.q),
                 &format!("/printer/test.escpos{}", t.q),
                 test_slip(s, t, &cfg, headers),
+                test_link,
             )?,
             print::buttons_for_bytes(
                 &cfg,
@@ -249,6 +259,7 @@ async fn panel_html(state: &AppState, s: &Session, t: &Target, headers: &HeaderM
         cloud_url: String::new(),
         cloud_queued: 0,
         cloud_jobs: Vec::new(),
+        public_url: state.config.public_url.clone(),
     };
 
     if raw.mode == "cloudprnt" {

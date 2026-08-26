@@ -88,6 +88,8 @@ struct PrintButtons {
     print_path: String,
     escpos_path: String,
     rawbt_href: String,
+    /// `print://escpos.org/…` deep link (`escpos_service` mode); empty = no button.
+    service_href: String,
     /// Local address of the ePOS printer, reached by the browser (`epos` mode).
     epos_addr: String,
     /// Offer window.print() — only where a printable HTML receipt is on the page.
@@ -106,6 +108,18 @@ pub fn buttons_for_bytes(
     escpos_path: &str,
     bytes: Vec<u8>,
 ) -> AppResult<String> {
+    buttons_with_link(cfg, label, print_path, escpos_path, bytes, String::new())
+}
+
+/// Same, with a ready deep link for the Android print-service mode.
+pub fn buttons_with_link(
+    cfg: &PrinterCfg,
+    label: &str,
+    print_path: &str,
+    escpos_path: &str,
+    bytes: Vec<u8>,
+    service_href: String,
+) -> AppResult<String> {
     let rawbt_href = if cfg.mode == "rawbt" {
         format!("rawbt:base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))
     } else {
@@ -119,9 +133,135 @@ pub fn buttons_for_bytes(
         print_path: print_path.into(),
         escpos_path: escpos_path.into(),
         rawbt_href,
+        service_href,
         browser_fallback: false,
     };
     tpl.render().map_err(|e| AppError::Bad(e.to_string()))
+}
+
+// ---------- Android "ESC/POS Print Service" deep links ----------
+//
+// The legacy wshp POS printed this way: the phone opens
+// `print://escpos.org/escpos/bt/print?srcTp=uri&srcObj=html&src='<url>'&numCopies=1`,
+// the LoopedLabs app fetches `<url>` itself (no session cookie — hence the
+// signed, unguessable paths below) and prints the HTML on its paired
+// Bluetooth printer. Copied verbatim so every office keeps its phone + printer.
+
+/// Hex HMAC-SHA256 (first 16 bytes) over `msg` with the instance secret.
+pub fn sign(secret: &str, msg: &str) -> String {
+    use openssl::{hash::MessageDigest, pkey::PKey, sign::Signer};
+    let key = PKey::hmac(secret.as_bytes()).expect("hmac key");
+    let mut signer = Signer::new(MessageDigest::sha256(), &key).expect("hmac signer");
+    signer.update(msg.as_bytes()).expect("hmac update");
+    let mac = signer.sign_to_vec().expect("hmac sign");
+    mac[..16].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn sig_ok(secret: &str, msg: &str, sig: &str) -> bool {
+    let want = sign(secret, msg);
+    want.len() == sig.len() && openssl::memcmp::eq(want.as_bytes(), sig.as_bytes())
+}
+
+fn today_zagreb() -> String {
+    chrono::Utc::now().with_timezone(&Zagreb).format("%Y-%m-%d").to_string()
+}
+
+pub fn service_invoice_path(state: &AppState, invoice_id: i64) -> String {
+    format!("/print/invoice/{invoice_id}/{}", sign(&state.config.jwt_secret, &format!("invoice:{invoice_id}")))
+}
+
+pub fn service_register_path(state: &AppState, register_id: i64) -> String {
+    let msg = format!("register:{register_id}:{}", today_zagreb());
+    format!("/print/register/{register_id}/{}", sign(&state.config.jwt_secret, &msg))
+}
+
+pub fn service_test_path(state: &AppState, register_id: i64) -> String {
+    format!("/print/test/{register_id}/{}", sign(&state.config.jwt_secret, &format!("test:{register_id}")))
+}
+
+/// The deep link the phone opens; `path` is one of the signed paths above.
+pub fn service_link(state: &AppState, path: &str) -> String {
+    format!(
+        "print://escpos.org/escpos/bt/print?srcTp=uri&srcObj=html&src='{}{}'&numCopies=1",
+        state.config.public_url, path
+    )
+}
+
+#[derive(Template)]
+#[template(path = "pages/print_service.html")]
+struct PrintServicePage {
+    title: String,
+    body: String,
+}
+
+#[derive(Template)]
+#[template(path = "partials/register_report.html")]
+struct RegisterReportHtml {
+    r: escpos::RegisterReport,
+}
+
+#[derive(Template)]
+#[template(path = "partials/test_slip.html")]
+struct TestSlipHtml {
+    t: escpos::TestSlip,
+}
+
+/// GET /print/invoice/{id}/{sig} — receipt HTML for the print-service app (no session).
+pub async fn service_invoice(
+    State(state): State<AppState>,
+    Path((id, sig)): Path<(i64, String)>,
+) -> AppResult<Html<String>> {
+    if !sig_ok(&state.config.jwt_secret, &format!("invoice:{id}"), &sig) {
+        return Err(AppError::NotFound);
+    }
+    let receipt = super::invoices::load_receipt(&state, id).await?;
+    let title = format!("Račun {}", receipt.display_number);
+    let body = receipt.render().map_err(|e| AppError::Bad(e.to_string()))?;
+    super::html(PrintServicePage { title, body })
+}
+
+/// GET /print/register/{register_id}/{sig} — today's drawer report (link valid today).
+pub async fn service_register(
+    State(state): State<AppState>,
+    Path((register_id, sig)): Path<(i64, String)>,
+) -> AppResult<Html<String>> {
+    let msg = format!("register:{register_id}:{}", today_zagreb());
+    if !sig_ok(&state.config.jwt_secret, &msg, &sig) {
+        return Err(AppError::NotFound);
+    }
+    let r = register_report_for(&state, register_id, "").await?;
+    let body = RegisterReportHtml { r }.render().map_err(|e| AppError::Bad(e.to_string()))?;
+    super::html(PrintServicePage { title: "Promet blagajne".into(), body })
+}
+
+/// GET /print/test/{register_id}/{sig} — test slip for the print-service app.
+pub async fn service_test(
+    State(state): State<AppState>,
+    Path((register_id, sig)): Path<(i64, String)>,
+) -> AppResult<Html<String>> {
+    if !sig_ok(&state.config.jwt_secret, &format!("test:{register_id}"), &sig) {
+        return Err(AppError::NotFound);
+    }
+    let (register, office, company): (String, String, String) = sqlx::query_as(
+        "SELECT r.name, o.name, c.name FROM registers r
+         JOIN offices o ON o.id = r.office_id JOIN companies c ON c.id = o.company_id
+         WHERE r.id = $1",
+    )
+    .bind(register_id)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or(AppError::NotFound)?;
+    let t = escpos::TestSlip {
+        company,
+        office,
+        register,
+        date: chrono::Utc::now().with_timezone(&Zagreb).format("%d.%m.%Y %H:%M").to_string(),
+        operator: String::new(),
+        mode_label: "Android ESC/POS Print Service".into(),
+        qr_data: format!("{}/printer", state.config.public_url),
+    };
+    let body = TestSlipHtml { t }.render().map_err(|e| AppError::Bad(e.to_string()))?;
+    super::html(PrintServicePage { title: "Test pisača".into(), body })
 }
 
 /// Render the print controls for an invoice, matched to this device's printer.
@@ -140,6 +280,11 @@ pub async fn buttons_for_invoice(
     } else {
         String::new()
     };
+    let service_href = if cfg.mode == "escpos_service" {
+        service_link(state, &service_invoice_path(state, invoice_id))
+    } else {
+        String::new()
+    };
     let tpl = PrintButtons {
         auto: auto && matches!(cfg.mode.as_str(), "network" | "cloudprnt" | "epos") && cfg.addr.is_some(),
         label: PRINT_LABEL.into(),
@@ -148,6 +293,7 @@ pub async fn buttons_for_invoice(
         print_path: format!("/invoices/{invoice_id}/print"),
         escpos_path: format!("/invoices/{invoice_id}/escpos"),
         rawbt_href,
+        service_href,
         browser_fallback: true,
     };
     tpl.render().map_err(|e| AppError::Bad(e.to_string()))
@@ -163,6 +309,11 @@ pub async fn buttons_for_register(state: &AppState, s: &Session) -> AppResult<St
     } else {
         String::new()
     };
+    let service_href = if cfg.mode == "escpos_service" {
+        service_link(state, &service_register_path(state, s.register_id))
+    } else {
+        String::new()
+    };
     let tpl = PrintButtons {
         auto: false,
         label: PRINT_LABEL.into(),
@@ -171,6 +322,7 @@ pub async fn buttons_for_register(state: &AppState, s: &Session) -> AppResult<St
         print_path: "/register/print".into(),
         escpos_path: "/register/escpos".into(),
         rawbt_href,
+        service_href,
         browser_fallback: false,
     };
     tpl.render().map_err(|e| AppError::Bad(e.to_string()))
@@ -302,26 +454,24 @@ async fn send_to_network_printer(cfg: &PrinterCfg, bytes: Vec<u8>) -> AppResult<
 // ---------- register report data ----------
 
 async fn register_report(state: &AppState, s: &Session) -> AppResult<escpos::RegisterReport> {
-    let (register_name,): (String,) =
-        sqlx::query_as("SELECT name FROM registers WHERE id = $1")
-            .bind(s.register_id)
-            .fetch_one(&state.pool)
-            .await?;
+    register_report_for(state, s.register_id, &s.name).await
+}
 
-    let rows: Vec<(crate::domain::PaymentMethod, Option<Decimal>, i64)> = sqlx::query_as(
-        "SELECT payment_method, SUM(total), COUNT(*) FROM invoices
-         WHERE register_id = $1 AND issued_at::date = CURRENT_DATE
-         GROUP BY payment_method ORDER BY payment_method",
+/// Today's drawer report for any register (names resolved from the DB).
+async fn register_report_for(state: &AppState, register_id: i64, operator: &str) -> AppResult<escpos::RegisterReport> {
+    let (register_name, office_name, company_name): (String, String, String) = sqlx::query_as(
+        "SELECT r.name, o.name, c.name FROM registers r
+         JOIN offices o ON o.id = r.office_id JOIN companies c ON c.id = o.company_id
+         WHERE r.id = $1",
     )
-    .bind(s.register_id)
-    .fetch_all(&state.pool)
-    .await?;
-    let total: Decimal = rows.iter().filter_map(|r| r.1).sum();
-    let invoice_count: i64 = rows.iter().map(|r| r.2).sum();
-    let by_payment = rows
-        .into_iter()
-        .map(|(p, sum, n)| (p.label().to_string(), eur(sum.unwrap_or_default()), n))
-        .collect();
+    .bind(register_id)
+    .fetch_optional(&state.pool)
+    .await?
+    .ok_or(AppError::NotFound)?;
+
+    let (mut by_payment, total, vouchers) = super::register::today_breakdown(&state.pool, register_id).await?;
+    let invoice_count: i64 = by_payment.iter().map(|r| r.2).sum();
+    by_payment.extend(vouchers);
 
     // Napojnice: separate from the utržak (never in the drawer totals).
     let tip_rows: Vec<(crate::domain::PaymentMethod, Option<Decimal>)> = sqlx::query_as(
@@ -329,7 +479,7 @@ async fn register_report(state: &AppState, s: &Session) -> AppResult<escpos::Reg
          WHERE register_id = $1 AND issued_at::date = CURRENT_DATE AND tip_amount <> 0
          GROUP BY 1",
     )
-    .bind(s.register_id)
+    .bind(register_id)
     .fetch_all(&state.pool)
     .await?;
     let tips = tip_rows
@@ -341,7 +491,7 @@ async fn register_report(state: &AppState, s: &Session) -> AppResult<escpos::Reg
         "SELECT created_at, kind::text, amount FROM register_movements
          WHERE register_id = $1 AND created_at::date = CURRENT_DATE ORDER BY id",
     )
-    .bind(s.register_id)
+    .bind(register_id)
     .fetch_all(&state.pool)
     .await?;
     let movements = movements
@@ -363,14 +513,14 @@ async fn register_report(state: &AppState, s: &Session) -> AppResult<escpos::Reg
         })
         .collect();
 
-    let cash = super::register::current_cash(&state.pool, s.register_id).await?;
+    let cash = super::register::current_cash(&state.pool, register_id).await?;
 
     Ok(escpos::RegisterReport {
-        company: s.company_name.clone(),
-        office: s.office_name.clone(),
+        company: company_name,
+        office: office_name,
         register: register_name,
         date: chrono::Utc::now().with_timezone(&Zagreb).format("%d.%m.%Y %H:%M").to_string(),
-        operator: s.name.clone(),
+        operator: operator.to_string(),
         by_payment,
         total: eur(total),
         invoice_count,

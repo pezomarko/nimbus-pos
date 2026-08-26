@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="hr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ title }}</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font: 12px/1.3 sans-serif; color: #000; background: #fff; padding: 4px 2px; width: 100%; }
+  .receipt table { width: 100%; border-collapse: collapse; }
+  .receipt td { padding: 0; vertical-align: top; }
+  .r { text-align: right; white-space: nowrap; }
+  .c { text-align: center; }
+  hr { border: 0; border-top: 1px dashed #000; margin: 4px 0; }
+  strong { font-weight: 700; }
+  .qr { text-align: center; margin: 4px 0; }
+  .qr svg { width: 120px; height: 120px; }
+</style>
+</head>
+<body>{{ body|safe }}</body>
+</html>

@@ -83,4 +83,5 @@ Svaki tok robe mora imati **dokument**: narudžba, otpremnica, primka,
 
 - `odluke.md` — registar poslovnih odluka (otvorene i donesene)
 - `../predujmovi-i-poklon-kartice.md` — predujmovi, poklon kartice, namire (pravni okvir + roadmap)
+- `../poklon-bon-plan.md` — poklon bon (v2, svaka firma izdaje, sve prihvaćaju): plan implementacije, knjiženja, višestrani ugovor, mjesečne namire, isprave B2C/B2B (26. 8. 2026.)
 - `../gap-analiza-2026-07.md` — analiza UX-a i praznina u usklađenosti (srpanj 2026.)

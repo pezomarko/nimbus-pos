@@ -1,0 +1,31 @@
+{% extends "shell.html" %}
+{% block title %}Namire poklon bonova — Nimbus POS{% endblock %}
+{% block content %}
+<h1>🤝 Namire — međufirmina iskorištenja bonova</h1>
+<div class="card">
+  <form class="toolbar" method="get" action="/bonovi/namire" style="margin-bottom:.4rem">
+    <label class="field" style="margin:0"><span>Mjesec</span><input type="month" name="month" value="{{ month }}"></label>
+    <button class="btn secondary" style="align-self:end" type="submit">Prikaži</button>
+    <a class="btn secondary" style="align-self:end" href="/bonovi/izvjestaj?month={{ month }}">📊 Izvještaj</a>
+    <a class="btn secondary" style="align-self:end" href="/bonovi/promet?month={{ month }}">🔁 Promet i dugovi</a>
+  </form>
+  <p class="muted" style="margin:0">Obračun po paru izdavatelj → izvođač nastaje samo kad je bilo iskorištenja tuđih bonova. Interna iskorištenja (bon i usluga u istoj tvrtki) nemaju obračun.
+    Rok: zaključati do 5., platiti do 15. u mjesecu. Zaključavanje izdaje eRačun za proviziju izdavatelja.</p>
+</div>
+<div class="card">
+  <table class="data">
+    <thead><tr><th>Obračun</th><th>Izdavatelj</th><th>Izvođač</th><th>Razdoblje</th><th class="num">Neto iskorišteno</th><th class="num">Provizija (bruto)</th><th class="num">Za isplatu</th><th>Status</th></tr></thead>
+    <tbody>
+      {% for r in rows %}
+      <tr>
+        <td><a href="/bonovi/namire/{{ r.id }}">{{ r.number }}</a></td>
+        <td>{{ r.issuer }}</td><td>{{ r.redeemer }}</td><td>{{ r.period }}</td>
+        <td class="num">{{ r.net }} €</td><td class="num">{{ r.commission }} €</td><td class="num"><strong>{{ r.payable }} €</strong></td>
+        <td><span class="badge {% if r.status_key == "paid" %}ok{% else if r.status_key == "locked" %}warn{% else %}info{% endif %}">{{ r.status }}</span></td>
+      </tr>
+      {% endfor %}
+      {% if rows.is_empty() %}<tr><td colspan="8" class="muted">Nema međufirminih iskorištenja u ovom mjesecu.</td></tr>{% endif %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

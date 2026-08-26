@@ -98,8 +98,8 @@ pub async fn create(
     let card = norm(&f.loyalty_card_uid);
     let (id,): (i64,) = sqlx::query_as(
         "INSERT INTO customers (brand_id, name, oib, email, phone, address, loyalty_card_uid,
-                                loyalty_member, birthday, is_company, is_partner, gdpr_consent_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, CASE WHEN $12 THEN now() END)
+                                loyalty_member, birthday, is_company, is_partner, gdpr_consent_at, user_uuid)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11, CASE WHEN $12 THEN now() END, gen_random_uuid()::text)
          RETURNING id",
     )
     .bind(s.brand_id)
@@ -117,6 +117,15 @@ pub async fn create(
     .fetch_one(&state.pool)
     .await?;
 
+    // The card joins the registry (printed batches are imported in Postavke; a
+    // card typed here that isn't in the pool is still a real card).
+    if let Some(c) = card {
+        sqlx::query("INSERT INTO loyalty_cards (uid, brand_id, source) VALUES ($1, $2, 'customer') ON CONFLICT DO NOTHING")
+            .bind(super::vouchers::norm_card(c))
+            .bind(s.brand_id)
+            .execute(&state.pool)
+            .await?;
+    }
     // Legacy rule worth keeping: enrolling with a card grants the permanent 10% base discount.
     if card.is_some() {
         sqlx::query(
@@ -149,6 +158,9 @@ struct DetailPage {
     discounts: Vec<(String, String, String, String)>, // desc, percent, status, dates
     purchases: Vec<(i64, String, String, String)>,    // id, number, date, total
     total_spent: String,
+    /// Poklon bonovi on this person's card: id, number, issuer, balance, status, valid until.
+    vouchers: Vec<(i64, String, String, String, &'static str, String)>,
+    voucher_balance: String,
 }
 
 pub async fn detail(
@@ -191,7 +203,26 @@ pub async fn detail(
             .fetch_one(&state.pool)
             .await?;
 
+    let vouchers: Vec<(i64, String, String, Decimal, String, chrono::NaiveDate)> = sqlx::query_as(
+        "SELECT v.id, v.display_number, c.name, v.balance, v.status::text, v.valid_until
+         FROM vouchers v JOIN companies c ON c.id = v.issuer_company_id
+         WHERE v.holder_customer_id = $1
+            OR ($2::text <> '' AND v.card_uid = $2)
+         ORDER BY (v.status = 'active') DESC, v.valid_until, v.id",
+    )
+    .bind(id)
+    .bind(super::vouchers::norm_card(card.as_deref().unwrap_or("")))
+    .fetch_all(&state.pool)
+    .await?;
+    let voucher_balance: Decimal = vouchers.iter().filter(|v| v.4 == "active").map(|v| v.3).sum();
     super::html(DetailPage {
+        vouchers: vouchers
+            .into_iter()
+            .map(|(vid, num, issuer, bal, st, vu)| {
+                (vid, num, issuer, eur(bal), super::vouchers::status_hr(&st), vu.format("%d.%m.%Y.").to_string())
+            })
+            .collect(),
+        voucher_balance: eur(voucher_balance),
         s,
         active: "customers",
         id,
@@ -271,6 +302,13 @@ pub async fn update(
     .execute(&state.pool)
     .await?;
 
+    if let Some(c) = card {
+        sqlx::query("INSERT INTO loyalty_cards (uid, brand_id, source) VALUES ($1, $2, 'customer') ON CONFLICT DO NOTHING")
+            .bind(super::vouchers::norm_card(c))
+            .bind(s.brand_id)
+            .execute(&state.pool)
+            .await?;
+    }
     if card.is_some() && old_card.is_none() {
         sqlx::query(
             "INSERT INTO customer_discounts (customer_id, description, percent, status)

@@ -1,0 +1,105 @@
+{% extends "shell.html" %}
+{% block title %}Poklon bonovi — Nimbus POS{% endblock %}
+{% block content %}
+<h1>🎁 Poklon bonovi — {{ s.brand_name }}</h1>
+
+<div class="grid cols-4" style="margin-bottom:1rem">
+  {% for l in liability %}
+  <div class="card stat" style="margin:0">
+    <div class="label">Obveza po bonovima — {{ l.0 }}</div>
+    <div class="value">{{ l.1 }} €</div>
+    <div class="sub">aktivni + istekli u roku</div>
+  </div>
+  {% endfor %}
+</div>
+
+<div class="card">
+  <form class="toolbar" method="get" action="/bonovi" style="margin-bottom:.5rem">
+    <input type="search" name="q" value="{{ q }}" placeholder="kod, broj bona, kupac, e-mail…" style="flex:1;min-width:200px;max-width:360px" autocomplete="off">
+    <select name="status" style="width:auto">
+      <option value="">svi statusi</option>
+      <option value="active" {% if status == "active" %}selected{% endif %}>aktivni</option>
+      <option value="pending" {% if status == "pending" %}selected{% endif %}>čekaju uplatu</option>
+      <option value="expired" {% if status == "expired" %}selected{% endif %}>istekli (reaktivacija moguća)</option>
+      <option value="lapsed" {% if status == "lapsed" %}selected{% endif %}>istekli → prihod</option>
+      <option value="used" {% if status == "used" %}selected{% endif %}>iskorišteni</option>
+      <option value="refunded" {% if status == "refunded" %}selected{% endif %}>vraćeni</option>
+      <option value="void" {% if status == "void" %}selected{% endif %}>poništeni</option>
+    </select>
+    <input type="month" name="month" value="{{ month }}" style="width:auto">
+    <button class="btn secondary" type="submit">Traži</button>
+  </form>
+  <div class="toolbar" style="margin-bottom:0">
+    {% if s.role.can_view_reports() %}
+    <a class="btn secondary" href="/bonovi/izvjestaj">📊 Mjesečni izvještaj</a>
+    <a class="btn secondary" href="/bonovi/promet">🔁 Promet i dugovi među firmama</a>
+    <a class="btn secondary" href="/bonovi/namire">🤝 Namire (obračuni)</a>
+    <a class="btn secondary" hx-boost="false" href="/bonovi/saldo.csv">⬇ Saldo obveza (CSV)</a>
+    {% endif %}
+    {% if s.role.can_admin_company() %}
+    <button class="btn" type="button" onclick="document.getElementById('voucher-transfer-dialog').showModal()">➕ Novi bon (uplata na račun)</button>
+    <form method="post" action="/bonovi/sweep" style="margin:0"><button class="btn secondary" type="submit" title="Označi istekle bonove, knjiži istek nakon reaktivacijskog roka i pripremi nacrte obračuna">♻️ Osvježi istek/obračune</button></form>
+    {% endif %}
+  </div>
+</div>
+
+<div class="card">
+  <div class="table-wrap">
+    <table class="data">
+      <thead><tr><th>Bon</th><th>Kod</th><th>Izdavatelj</th><th class="num">Nominala</th><th class="num">Saldo</th><th>Status</th><th>Vrijedi do</th><th>Prodano</th><th>Za</th></tr></thead>
+      <tbody>
+        {% for r in rows %}
+        <tr>
+          <td><a href="/bonovi/{{ r.id }}">{{ r.display_number }}</a></td>
+          <td class="mono">{{ r.code_masked }}</td>
+          <td>{{ r.issuer }}</td>
+          <td class="num">{{ r.face_value }} €</td>
+          <td class="num"><strong>{{ r.balance }} €</strong></td>
+          <td><span class="badge {% if r.status_key == "active" %}ok{% else if r.status_key == "expired" || r.status_key == "pending" %}warn{% else %}info{% endif %}">{{ r.status }}</span></td>
+          <td>{{ r.valid_until }}</td>
+          <td>{{ r.sold }}{% if !r.office.is_empty() %} · {{ r.office }}{% endif %}</td>
+          <td>{{ r.recipient }}</td>
+        </tr>
+        {% endfor %}
+        {% if rows.is_empty() %}<tr><td colspan="9" class="muted">Nema bonova.</td></tr>{% endif %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{% if s.role.can_admin_company() %}
+<dialog id="voucher-transfer-dialog" class="dlg-dismiss">
+  <form method="post" action="/bonovi" style="width:min(380px,100%)">
+    <input type="hidden" name="token" value="{{ token }}">
+    <h3 style="margin-top:0">Bon plaćen na račun</h3>
+    <p class="muted">Za uplate virmanom / uplatnicom. Izdavatelj je tvrtka na čiji je račun uplata sjela.</p>
+    <label class="field"><span>Izdavatelj</span>
+      <select name="issuer_company_id" required>{% for c in companies %}<option value="{{ c.0 }}">{{ c.1 }}</option>{% endfor %}</select></label>
+    <div class="form-row">
+      <label class="field"><span>Iznos € *</span><input name="amount" inputmode="decimal" required placeholder="50,00"></label>
+      <label class="field"><span>Za uslugu (opc.)</span><input name="label" maxlength="60"></label>
+    </div>
+    <div class="form-row">
+      <label class="field"><span>Kupac</span><input name="buyer_name" maxlength="80"></label>
+      <label class="field"><span>E-mail kupca</span><input name="buyer_email" type="email" maxlength="120"></label>
+    </div>
+    <div class="form-row">
+      <label class="field"><span>Za koga</span><input name="recipient_name" maxlength="80"></label>
+      <label class="field"><span>Poruka</span><input name="message" maxlength="120"></label>
+    </div>
+    <input type="hidden" name="holder_customer_id" id="transfer-holder-id" value="">
+    <input type="hidden" name="card_uid" id="transfer-card-uid" value="">
+    <label class="field"><span>Na loyalty karticu (opcionalno)</span>
+      <input id="transfer-holder-q" name="holder_q" placeholder="kartica ili ime…" autocomplete="off"
+             hx-get="/vouchers/customer" hx-vals='{"target":"transfer"}' hx-trigger="input changed delay:300ms, search" hx-target="#transfer-holder-results"></label>
+    <div id="transfer-holder-results"></div>
+    <p id="transfer-holder-name" class="muted" style="margin:.2rem 0 .4rem"></p>
+    <label style="display:flex;gap:.4rem;align-items:center;margin:.4rem 0"><input style="width:auto" type="checkbox" name="paid" value="true" checked> Uplata je već primljena (bon odmah vrijedi)</label>
+    <div style="display:flex;gap:.5rem;justify-content:flex-end;margin-top:.6rem">
+      <button class="btn secondary" type="button" onclick="this.closest('dialog').close()">Odustani</button>
+      <button class="btn success" type="submit">Izdaj bon</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
+{% endblock %}

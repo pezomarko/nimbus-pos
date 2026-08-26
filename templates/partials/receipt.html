@@ -17,6 +17,15 @@
   </table>
   {% endif %}
   <table><tr><td style="font-size:1.1rem"><strong>UKUPNO</strong></td><td class="r" style="font-size:1.1rem"><strong>{{ total }} €</strong></td></tr></table>
+  {% if !voucher_lines.is_empty() %}
+  <table>
+    {% for v in voucher_lines %}
+    <tr><td>{{ v.0 }}</td><td class="r">{{ v.1 }} €</td></tr>
+    <tr><td>&nbsp;&nbsp;preostalo na bonu</td><td class="r">{{ v.2 }} €</td></tr>
+    {% endfor %}
+    {% if !rest_amount.is_empty() %}<tr><td>{{ rest_label }}</td><td class="r">{{ rest_amount }} €</td></tr>{% endif %}
+  </table>
+  {% endif %}
   {% if !tip.is_empty() || !tendered.is_empty() %}
   <table>
     {% if !tip.is_empty() %}<tr><td>Napojnica (nije u računu)</td><td class="r">{{ tip }} €</td></tr>{% endif %}

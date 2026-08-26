@@ -9,6 +9,8 @@
   <button class="btn secondary" type="button" onclick="nimbusPrintUsb('{{ escpos_path }}')">{{ label }} (USB)</button>
   {% else if mode == "rawbt" %}
   <a class="btn secondary" href="{{ rawbt_href }}">{{ label }} (Bluetooth)</a>
+  {% else if mode == "escpos_service" %}
+  {% if !service_href.is_empty() %}<a class="btn secondary" href="{{ service_href }}">{{ label }} (Bluetooth)</a>{% endif %}
   {% endif %}
   {% if browser_fallback %}
   <button class="btn secondary" type="button" onclick="window.print()">🖨️ Ispis (preglednik)</button>

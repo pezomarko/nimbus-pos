@@ -1,0 +1,113 @@
+{% extends "shell.html" %}
+{% block title %}Poklon bon {{ v.display_number }} — Nimbus POS{% endblock %}
+{% block content %}
+<h1>🎁 Poklon bon {{ v.display_number }} <span class="badge {% if v.status == "active" %}ok{% else if v.status == "expired" || v.status == "pending" %}warn{% else %}info{% endif %}">{{ status }}</span></h1>
+<div class="grid cols-2">
+  <div>
+    <div class="card">
+      <table class="data">
+        <tr><td class="muted">Kod</td><td class="mono" style="font-size:1.15rem;letter-spacing:.06em">{{ code_fmt }}</td></tr>
+        <tr><td class="muted">Izdavatelj</td><td>{{ v.issuer_name }} <span class="muted">OIB {{ v.issuer_oib }}</span></td></tr>
+        <tr><td class="muted">Nominala</td><td>{{ face_value }} €</td></tr>
+        <tr><td class="muted">Saldo</td><td><strong>{{ balance }} €</strong></td></tr>
+        <tr><td class="muted">Vrijedi do</td><td>{{ valid_until }} <span class="muted">· reaktivacija moguća do {{ reactivation_until }}</span></td></tr>
+        <tr><td class="muted">Prodano</td><td>{{ sold }}{% if let Some(o) = v.office_name %} · {{ o }}{% endif %}{% if let Some(u) = v.seller %} · {{ u }}{% endif %} · {{ v.channel }}{% if !payment.is_empty() %} · {{ payment }}{% endif %}</td></tr>
+        <tr><td class="muted">Na kartici</td><td>{% if let Some(cu) = v.card_uid %}<span class="mono">🪪 {{ cu }}</span>{% endif %}
+          {% if let Some(hn) = v.holder_name %}{% if let Some(hid) = v.holder_customer_id %} · <a href="/customers/{{ hid }}">👤 {{ hn }}</a>{% endif %}{% else %}{% if v.card_uid.is_some() %} <span class="muted">(kartica još nije registrirana)</span>{% else %}<span class="muted">— (bon na donositelja)</span>{% endif %}{% endif %}</td></tr>
+        {% if !v.label.is_empty() %}<tr><td class="muted">Za uslugu</td><td>{{ v.label }}</td></tr>{% endif %}
+        {% if !v.recipient_name.is_empty() %}<tr><td class="muted">Za</td><td>{{ v.recipient_name }}</td></tr>{% endif %}
+        {% if !v.message.is_empty() %}<tr><td class="muted">Poruka</td><td>{{ v.message }}</td></tr>{% endif %}
+        {% if !v.buyer_name.is_empty() || !v.buyer_email.is_empty() %}<tr><td class="muted">Kupac</td><td>{{ v.buyer_name }} {{ v.buyer_email }}{% if !email_sent.is_empty() %} <span class="badge ok">PDF poslan {{ email_sent }}</span>{% endif %}</td></tr>{% endif %}
+        {% if let Some(e) = v.email_error %}<tr><td class="muted">E-mail greška</td><td class="mono">{{ e }}</td></tr>{% endif %}
+        {% if !v.note.is_empty() %}<tr><td class="muted">Napomene</td><td>{{ v.note }}</td></tr>{% endif %}
+      </table>
+      <div class="toolbar" style="margin-top:1rem">
+        {{ print_html|safe }}
+        <a class="btn secondary" href="/bonovi/{{ v.id }}/pdf" target="_blank">📄 PDF bona</a>
+        <a class="btn secondary" href="/bonovi/{{ v.id }}/potvrda.pdf" target="_blank">🧾 Potvrda o kupnji (PDF)</a>
+        <a class="btn secondary" href="{{ verify_url }}" target="_blank">🔍 Javna provjera</a>
+      </div>
+      {% if s.role.can_sell() || s.role.can_manage_catalog() %}
+      <form method="post" action="/bonovi/{{ v.id }}/holder" style="margin-top:.8rem">
+        <input type="hidden" name="customer_id" id="assign-holder-id" value="">
+        <input type="hidden" name="card_uid" id="assign-card-uid" value="">
+        <div class="form-row" style="align-items:end">
+          <label class="field" style="flex:1"><span>Veži uz loyalty karticu / kupca</span>
+            <input id="assign-holder-q" placeholder="skeniraj karticu ili upiši ime…" autocomplete="off"
+                   hx-get="/vouchers/customer" hx-vals='{"target":"assign"}' hx-trigger="input changed delay:300ms, search" hx-target="#assign-holder-results"></label>
+          <button class="btn secondary sm" type="submit">Spremi</button>
+          {% if v.holder_customer_id.is_some() || v.card_uid.is_some() %}<button class="btn secondary sm" type="submit" onclick="document.getElementById('assign-holder-id').value='';document.getElementById('assign-card-uid').value=''">Odveži</button>{% endif %}
+        </div>
+        <div id="assign-holder-results"></div>
+        <p id="assign-holder-name" class="muted" style="margin:.2rem 0 0"></p>
+      </form>
+      {% endif %}
+      {% if mail_configured %}
+      <form class="form-row" style="margin-top:.6rem" hx-post="/bonovi/{{ v.id }}/email" hx-target="#voucher-email-result">
+        <input name="to" type="email" placeholder="e-mail kupca" value="{{ v.buyer_email }}" style="max-width:260px">
+        <button class="btn secondary sm" type="submit">📧 Pošalji PDF</button>
+      </form>
+      <div id="voucher-email-result"></div>
+      {% endif %}
+    </div>
+
+    {% if can_activate || can_reactivate || can_reactivate_late || can_refund || can_void %}
+    <div class="card">
+      <h2>Radnje</h2>
+      {% if can_activate %}
+      <form method="post" action="/bonovi/{{ v.id }}/activate" style="margin-bottom:.6rem">
+        <button class="btn success" type="submit">✅ Uplata primljena — aktiviraj bon</button>
+      </form>
+      {% endif %}
+      {% if can_reactivate %}
+      <form method="post" action="/bonovi/{{ v.id }}/reactivate" class="form-row" style="margin-bottom:.6rem">
+        <input name="note" placeholder="napomena (opcionalno)" style="max-width:280px">
+        <button class="btn" type="submit">♻️ Reaktiviraj (novi rok)</button>
+      </form>
+      {% endif %}
+      {% if can_reactivate_late %}
+      <form method="post" action="/bonovi/{{ v.id }}/reactivate" class="form-row" style="margin-bottom:.6rem"
+            hx-confirm="Rok za reaktivaciju je prošao. Reaktivacija vraća saldo u obvezu (knjigovođa storniра prihod). Nastaviti?">
+        <input name="note" placeholder="razlog (obavezno)" style="max-width:280px" required>
+        <button class="btn danger" type="submit">♻️ Reaktiviraj nakon roka (vlasnik)</button>
+      </form>
+      {% endif %}
+      {% if can_refund %}
+      <form method="post" action="/bonovi/{{ v.id }}/refund" class="form-row" style="margin-bottom:.6rem"
+            hx-confirm="Povrat {{ balance }} € na IBAN kupca? Bon se zatvara.">
+        <input name="note" placeholder="razlog, IBAN i datum povrata (obavezno)" style="max-width:320px" required>
+        <button class="btn danger" type="submit">↩ Povrat na IBAN</button>
+      </form>
+      <p class="muted">Povrat radi isključivo izdavatelj uplatom na račun kupca — nikad iz ladice (Ugovor čl. 10. st. 4.).</p>
+      {% endif %}
+      {% if can_void %}
+      <form method="post" action="/bonovi/{{ v.id }}/void" class="form-row" hx-confirm="Poništiti bon (kriva prodaja)? Novac vratite iz ladice.">
+        <input name="note" placeholder="razlog" style="max-width:280px">
+        <button class="btn danger" type="submit">✖ Poništi (danas prodan, nekorišten)</button>
+      </form>
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+  <div class="card">
+    <h2>Knjiga transakcija</h2>
+    <div class="table-wrap">
+      <table class="data">
+        <thead><tr><th>Kada</th><th>Vrsta</th><th class="num">Iznos</th><th class="num">Saldo</th><th>Tvrtka</th><th>Poslovnica</th><th>Tko</th><th>Račun</th><th>Obračun</th><th>Napomena</th></tr></thead>
+        <tbody>
+          {% for t in txs %}
+          <tr>
+            <td style="white-space:nowrap">{{ t.when }}</td><td>{{ t.kind }}</td>
+            <td class="num">{{ t.amount }}</td><td class="num">{{ t.balance_after }}</td>
+            <td>{{ t.company }}</td><td>{{ t.office }}</td><td>{{ t.user }}</td>
+            <td>{% if let Some(inv) = t.invoice %}<a href="/invoices/{{ inv.0 }}">{{ inv.1 }}</a>{% endif %}</td>
+            <td>{% if let Some(st) = t.settlement %}<a href="/bonovi/namire/{{ st.0 }}">{{ st.1 }}</a>{% endif %}</td>
+            <td>{{ t.note }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

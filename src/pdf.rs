@@ -66,6 +66,19 @@ pub struct PdfDoc {
     pub signatures: Vec<&'static str>,
     /// HUB3A payment slip with a PDF417 barcode (transfer invoices).
     pub payment: Option<PaymentSlip>,
+    /// Generic QR block (poklon bon verification): caption + text lines next
+    /// to the code, rendered before the fiscal block.
+    pub qr: Option<QrBlock>,
+}
+
+/// A QR code with a caption and explanatory lines (e.g. the voucher code).
+#[derive(Default)]
+pub struct QrBlock {
+    pub caption: String,
+    pub data: String,
+    pub lines: Vec<String>,
+    /// Module size in mm (0 = default 0.7).
+    pub module: f64,
 }
 
 /// Data for the HUB3A slip: the payment order plus the display amount
@@ -532,6 +545,33 @@ pub fn render(doc: &PdfDoc) -> AppResult<Vec<u8>> {
     if !doc.note.is_empty() {
         pdf.push(Break::new(1.0));
         pdf.push(Paragraph::new(&doc.note).styled(Style::new().with_font_size(8).with_color(MUTED)));
+    }
+
+    if let Some(q) = &doc.qr {
+        pdf.push(Break::new(1.8));
+        let mut text = LinearLayout::vertical();
+        if !q.caption.is_empty() {
+            text.push(Paragraph::new(&q.caption).styled(Style::new().with_font_size(8).with_color(MUTED)));
+            text.push(Break::new(0.3));
+        }
+        for (i, line) in q.lines.iter().enumerate() {
+            let style = if i == 0 { Style::new().bold().with_font_size(13) } else { Style::new().with_font_size(9) };
+            text.push(Paragraph::new(line).styled(style));
+        }
+        match QrCode::with_error_correction_level(q.data.as_bytes(), EcLevel::M) {
+            Ok(code) => {
+                let module = if q.module > 0.0 { q.module } else { 0.7 };
+                let mut block = TableLayout::new(vec![4, 10]);
+                block
+                    .row()
+                    .element(QrElement { code, module })
+                    .element(PaddedElement::new(text, Margins::trbl(2.0, 0, 0, 2.0)))
+                    .push()
+                    .map_err(|e| AppError::Bad(e.to_string()))?;
+                pdf.push(block);
+            }
+            Err(_) => pdf.push(text),
+        }
     }
 
     // Fiscal verification: QR left, JIR/ZKI right of it.

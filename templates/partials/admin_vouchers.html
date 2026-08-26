@@ -1,0 +1,57 @@
+<div class="card" id="vouchers">
+  <h2>🎁 Poklon bonovi</h2>
+  <p class="muted">Svaka tvrtka izdaje bonove prodane na svojim blagajnama; svi saloni branda ih prihvaćaju.
+    Provizija se obračunava samo na iskorištenja kod druge tvrtke (mjesečni obračun, <a href="/bonovi/namire">Namire</a>).</p>
+  <form method="post" action="/admin/vouchers">
+    <div class="form-row">
+      <label class="field"><span>Prefiks koda</span><input name="prefix" value="{{ prefix }}" maxlength="4" style="max-width:110px"></label>
+      <label class="field"><span>Izdavatelj za web / uplate</span>
+        <select name="online_issuer_company_id">
+          <option value="">— nije postavljen —</option>
+          {% for c in companies %}
+          <option value="{{ c.0 }}" {% if online_issuer == c.0 %}selected{% endif %}>{{ c.1 }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="field"><span>Provizija izdavatelja %</span><input name="commission_pct" value="{{ commission_pct }}" inputmode="decimal" style="max-width:110px"></label>
+    </div>
+    <div class="form-row">
+      <label class="field"><span>Vrijedi mjeseci</span><input name="validity_months" value="{{ validity_months }}" inputmode="numeric" style="max-width:110px"></label>
+      <label class="field"><span>Reaktivacija do (mj. nakon isteka)</span><input name="reactivation_months" value="{{ reactivation_months }}" inputmode="numeric" style="max-width:110px"></label>
+      <label class="field"><span>Novi rok nakon reaktivacije (mj.)</span><input name="reactivated_months" value="{{ reactivated_months }}" inputmode="numeric" style="max-width:110px"></label>
+    </div>
+    <label class="field"><span>Sažetak uvjeta na bonu (jedan redak = jedna rečenica; prazno = ugrađeni tekst)</span>
+      <textarea name="terms" rows="4">{{ terms }}</textarea></label>
+    <button class="btn" type="submit">Spremi</button>
+  </form>
+  <h3 style="margin-top:1rem">Registar loyalty kartica</h3>
+  <p class="muted">Tiskane kartice (QR → studiomarcela.hr/loyalty/UID): <strong>{{ cards_total }}</strong> u registru, {{ cards_registered }} registriranih na kupca, {{ cards_with_vouchers }} s aktivnim bonom.
+    Bon se može staviti na karticu i prije registracije — kupac ga „dobije" kad registrira karticu.</p>
+  <form method="post" action="/admin/vouchers/cards">
+    <label class="field"><span>Uvoz nove serije kartica — jedan UID ili QR URL po retku</span>
+      <textarea name="uids" rows="3" placeholder="https://studiomarcela.hr/loyalty/HIC34OJ49D5R&#10;YOQAX8VTY1CG"></textarea></label>
+    <button class="btn secondary sm" type="submit">Uvezi kartice</button>
+  </form>
+  <h3 style="margin-top:1rem">Iznimke provizije po paru tvrtki</h3>
+  <table class="data">
+    <thead><tr><th>Izdavatelj</th><th>Izvođač</th><th class="num">%</th><th>Od</th><th>Do</th><th></th></tr></thead>
+    <tbody>
+      {% for a in agreements %}
+      <tr><td>{{ a.1 }}</td><td>{{ a.2 }}</td><td class="num">{{ a.3 }}</td><td>{{ a.4 }}</td><td>{{ a.5 }}</td>
+        <td><form method="post" action="/admin/vouchers/agreement"><input type="hidden" name="delete_id" value="{{ a.0 }}">
+          <input type="hidden" name="issuer_company_id" value="0"><input type="hidden" name="redeemer_company_id" value="0">
+          <button class="btn danger sm" type="submit">Obriši</button></form></td></tr>
+      {% endfor %}
+      {% if agreements.is_empty() %}<tr><td colspan="6" class="muted">Nema iznimaka — vrijedi postavka branda.</td></tr>{% endif %}
+    </tbody>
+  </table>
+  <form method="post" action="/admin/vouchers/agreement" class="form-row" style="margin-top:.6rem">
+    <label class="field"><span>Izdavatelj</span><select name="issuer_company_id">{% for c in companies %}<option value="{{ c.0 }}">{{ c.1 }}</option>{% endfor %}</select></label>
+    <label class="field"><span>Izvođač</span><select name="redeemer_company_id">{% for c in companies %}<option value="{{ c.0 }}">{{ c.1 }}</option>{% endfor %}</select></label>
+    <label class="field"><span>%</span><input name="commission_pct" inputmode="decimal" style="max-width:80px"></label>
+    <label class="field"><span>Od</span><input name="valid_from" type="date"></label>
+    <label class="field"><span>Do</span><input name="valid_to" type="date"></label>
+    <label class="field"><span>Ugovor</span><input name="contract_ref" placeholder="npr. Ugovor 26.8.2026."></label>
+    <button class="btn secondary sm" style="align-self:end" type="submit">Dodaj</button>
+  </form>
+</div>

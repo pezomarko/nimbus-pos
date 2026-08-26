@@ -1,0 +1,23 @@
+<div style="text-align:center;padding:.5rem 0" id="checkout-done">
+  <h2>🎁 Poklon bon {{ display_number }}</h2>
+  <p class="sum" style="font-size:1.6rem;font-weight:800">{{ amount }} €</p>
+  <p class="mono" style="font-size:1.25rem;letter-spacing:.08em">{{ code_fmt }}</p>
+  <p class="muted">vrijedi do {{ valid_until }} · izdavatelj {{ issuer }} · {{ status }}</p>
+  {% if !email_ok.is_empty() %}<span class="badge ok">PDF poslan na {{ email_to }}</span>{% endif %}
+  {% if !email_error.is_empty() %}<span class="badge warn">E-mail nije poslan: {{ email_error }}</span>{% endif %}
+  <p class="muted" style="max-width:38ch;margin:.6rem auto 0">Prodaja bona nije račun — kupac dobiva potvrdu o kupnji i bon.
+    Račun se izdaje pri korištenju bona.</p>
+  <div class="toolbar" style="justify-content:center;margin-top:1rem">
+    {{ print_html|safe }}
+    <a class="btn secondary" href="/bonovi/{{ id }}/pdf" target="_blank">📄 PDF bona</a>
+    <a class="btn secondary" href="/bonovi/{{ id }}">Detalji</a>
+    <button class="btn" type="button" hx-post="/pos/cart" hx-vals='{"op":"clear","cart":"[]"}' hx-target="#cart-panel">➕ Novi račun</button>
+  </div>
+  {% if mail_configured %}
+  <form style="margin-top:.8rem;justify-content:center" class="form-row" hx-post="/bonovi/{{ id }}/email" hx-target="#voucher-email-result">
+    <input name="to" type="email" placeholder="e-mail kupca" value="{{ email_to }}" style="max-width:240px">
+    <button class="btn secondary sm" type="submit">📧 Pošalji PDF</button>
+  </form>
+  <div id="voucher-email-result"></div>
+  {% endif %}
+</div>

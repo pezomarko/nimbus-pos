@@ -26,6 +26,9 @@
           <tr><td>{{ r.0 }}</td><td class="num">{{ r.2 }}</td><td class="num">{{ r.1 }} €</td></tr>
           {% endfor %}
           <tr><td><strong>Ukupno</strong></td><td></td><td class="num"><strong>{{ today_total }} €</strong></td></tr>
+          {% for v in vouchers_today %}
+          <tr><td class="muted">🎁 {{ v.0 }}</td><td class="num muted">{{ v.2 }}</td><td class="num muted">{{ v.1 }} €</td></tr>
+          {% endfor %}
           {% for t in tips_today %}
           <tr><td class="muted">Napojnice — {{ t.0 }} (izvan utrška)</td><td></td><td class="num muted">{{ t.1 }} €</td></tr>
           {% endfor %}

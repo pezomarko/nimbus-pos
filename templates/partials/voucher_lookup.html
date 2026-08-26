@@ -1,0 +1,28 @@
+{% if !error.is_empty() %}
+<div class="alert err">{{ error }}</div>
+{% else %}
+<div class="card" style="margin:.6rem 0 0">
+  {% if !customer_name.is_empty() %}
+  <p style="margin:0 0 .5rem"><span class="badge info">👤 {{ customer_name }}</span>{% if !card_uid.is_empty() %} <span class="muted mono">kartica {{ card_uid }}</span>{% endif %}</p>
+  {% endif %}
+  {% for v in vouchers %}
+  <label class="loyalty-opt" style="display:flex;gap:.5rem;align-items:center">
+    <input type="checkbox" class="voucher-pick" style="width:auto" checked data-id="{{ v.id }}" data-balance="{{ v.balance_raw }}" onchange="nimbusVoucherCalc()">
+    <span style="flex:1"><strong>{{ v.display_number }}</strong> <span class="mono muted">{{ v.code_masked }}</span><br>
+      <span class="muted">{{ v.issuer }} · vrijedi do {{ v.valid_until }}</span></span>
+    <strong>{{ v.balance }} €</strong>
+  </label>
+  {% endfor %}
+  <label class="field" style="margin-top:.4rem"><span>Iskoristi €</span>
+    <input id="voucher-use" inputmode="decimal" value="{{ suggested_raw }}" data-total="{{ total_raw }}" oninput="nimbusVoucherCalc()" autocomplete="off"></label>
+  <p style="margin:.3rem 0 .6rem">Ostatak za platiti: <strong><span id="voucher-rest">—</span> €</strong></p>
+  <div id="voucher-split" class="pay-buttons" hidden>
+    <button class="btn success" type="button" onclick="nimbusVoucherApply('cash')">💶 Ostatak gotovina</button>
+    <button class="btn" type="button" onclick="nimbusVoucherApply('card')">💳 Ostatak kartica</button>
+  </div>
+  <div id="voucher-full" hidden>
+    <button class="btn success lg" type="button" style="width:100%" onclick="nimbusVoucherApply('other')">🎁 Plati bonom</button>
+  </div>
+  <script>nimbusVoucherCalc();</script>
+</div>
+{% endif %}

@@ -1,0 +1,65 @@
+{% extends "shell.html" %}
+{% block title %}Obračun {{ number }} — Nimbus POS{% endblock %}
+{% block content %}
+<h1>Obračun {{ number }} <span class="badge {% if h.status == "paid" %}ok{% else if h.status == "locked" %}warn{% else %}info{% endif %}">{{ status }}</span></h1>
+<div class="grid cols-2">
+  <div>
+    <div class="card">
+      <table class="data">
+        <tr><td class="muted">Izdavatelj (plaća)</td><td>{{ h.issuer }} <span class="muted">OIB {{ h.issuer_oib }}</span></td></tr>
+        <tr><td class="muted">Izvođač (prima)</td><td>{{ h.redeemer }} <span class="muted">OIB {{ h.redeemer_oib }}</span>{% if let Some(iban) = h.redeemer_iban %} · <span class="mono">{{ iban }}</span>{% endif %}</td></tr>
+        <tr><td class="muted">Razdoblje</td><td>{{ period }} · rok plaćanja {{ due }}</td></tr>
+        <tr><td class="muted">Iskorišteno</td><td>{{ redeemed }} €</td></tr>
+        <tr><td class="muted">Storno</td><td>−{{ reversed }} €</td></tr>
+        <tr><td class="muted">Neto</td><td><strong>{{ net }} €</strong></td></tr>
+        <tr><td class="muted">Naknada izdavatelja {{ pct }} %</td><td>−{{ commission_net }} €{% if h.issuer_vat %} + PDV 25 % {{ commission_vat }} €{% endif %}
+          {% if let Some(n) = h.commission_invoice_number %}{% if let Some(iid) = h.commission_invoice_id %} · <a href="/invoices/{{ iid }}">račun {{ n }}</a>{% endif %}{% endif %}</td></tr>
+        <tr><td class="muted">Za isplatu</td><td><strong style="font-size:1.15rem">{{ payable }} €</strong></td></tr>
+        {% if let Some(on) = h.offset_number %}
+        <tr><td class="muted">Prijeboj</td><td>s obračunom <a href="/bonovi/namire/{{ h.offset_settlement_id.unwrap_or(0) }}">{{ on }}</a> — plaća se razlika <strong>{{ offset_diff }} €</strong></td></tr>
+        {% endif %}
+        {% if !locked_at.is_empty() %}<tr><td class="muted">Zaključan</td><td>{{ locked_at }}</td></tr>{% endif %}
+        {% if !paid_at.is_empty() %}<tr><td class="muted">Plaćeno</td><td>{{ paid_at }} · {{ paid_amount }} € {% if !h.paid_ref.is_empty() %}· {{ h.paid_ref }}{% endif %}
+          {% if mismatch %}<span class="badge err">⚠ ne odgovara obračunu</span>{% endif %}</td></tr>{% endif %}
+      </table>
+      <div class="toolbar" style="margin-top:1rem">
+        <a class="btn secondary" href="/bonovi/namire/{{ h.id }}/pdf" target="_blank">📄 PDF obračuna</a>
+        <a class="btn secondary" hx-boost="false" href="/bonovi/namire/{{ h.id }}/csv">⬇ CSV</a>
+        {% if can_lock %}
+        <form method="post" action="/bonovi/namire/{{ h.id }}/lock" hx-confirm="Zaključati obračun {{ period }}? Dodjeljuje se broj, stavke se vežu i izdaje se eRačun za naknadu izdavatelja.">
+          <button class="btn" type="submit">🔒 Zaključaj i izdaj eRačun naknade</button>
+        </form>
+        {% endif %}
+        {% if let Some(o) = can_offset %}
+        <form method="post" action="/bonovi/namire/{{ h.id }}/offset" hx-confirm="Prebiti s obračunom {{ o.1 }} ({{ o.2 }} €)?">
+          <button class="btn secondary" type="submit">⇄ Prijeboj s {{ o.1 }}</button>
+        </form>
+        {% endif %}
+      </div>
+      {% if can_pay %}
+      <form method="post" action="/bonovi/namire/{{ h.id }}/paid" class="form-row" style="margin-top:.8rem">
+        <label class="field"><span>Datum uplate</span><input type="date" name="paid_on"></label>
+        <label class="field"><span>Iznos €</span><input name="amount" inputmode="decimal" value="{{ paid_input }}"></label>
+        <label class="field"><span>Referenca</span><input name="reference" placeholder="izvod / poziv na broj"></label>
+        <button class="btn success" style="align-self:end" type="submit">✅ Označi plaćeno</button>
+      </form>
+      <p class="muted">Uplata mora odgovarati obračunu u cent; razlika ostavlja obračun otvorenim i diže alarm.</p>
+      {% endif %}
+    </div>
+  </div>
+  <div class="card">
+    <h2>Stavke ({{ lines.len() }})</h2>
+    <div class="table-wrap">
+      <table class="data">
+        <thead><tr><th>Datum</th><th>Vrsta</th><th>Račun izvođača</th><th>Poslovnica</th><th>Bon</th><th>Kupac / kartica</th><th class="num">Iznos</th></tr></thead>
+        <tbody>
+          {% for l in lines %}
+          <tr><td style="white-space:nowrap">{{ l.when }}</td><td>{{ l.kind }}</td><td>{{ l.invoice }}</td><td>{{ l.office }}</td><td>{{ l.voucher }}</td><td>{{ l.holder }}</td><td class="num">{{ l.amount }} €</td></tr>
+          {% endfor %}
+          {% if lines.is_empty() %}<tr><td colspan="7" class="muted">Nema stavki.</td></tr>{% endif %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}
