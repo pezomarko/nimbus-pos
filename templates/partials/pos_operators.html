@@ -1,7 +1,8 @@
 {% macro ops(list) %}
 {% for o in list %}
 <button class="op-tile card-tile" type="button" hx-post="/pos/switch"
-        hx-vals='{"user_id": {{ o.id }}}' hx-target="#switch-error" title="Nastavi kao {{ o.name }}">
+        hx-vals='{"user_id": {{ o.id }}}' hx-target="#switch-error"
+        {% if o.no_oib %}disabled title="{{ o.name }} nema OIB — ne može izdavati račune (Postavke → Korisnici)"{% else %}title="Nastavi kao {{ o.name }}"{% endif %}>
   <span class="avatar-wrap"><span class="avatar xl av-{{ o.tone }}">{{ o.initials }}</span></span>
   <span class="op-name">{{ o.name }}</span>
   {% if !o.hint.is_empty() %}<span class="op-hint">{{ o.hint }}</span>{% endif %}

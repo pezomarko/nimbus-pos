@@ -35,8 +35,13 @@ probu.
   platnih lista), 3 dodane iz Bookinga koje nisu bile u wshp-u (Bulum, Prlenda,
   Petrinić — sync ih veže po `user<wshp id>`), Gaši → Prekpalaj (isti OIB),
   admini (Marko, Marcela, Jadranka) bez matične poslovnice = "sve poslovnice",
-  partnerski saloni Sigečica/Jaruščica dobili blagajnice (bez OIB-a — račun
-  nosi OIB firme dok se ne upiše). SQL: `docs/sql_golive_users_registers_2026-08-30.sql`;
+  partnerski saloni Sigečica/Jaruščica dobili blagajnice. SQL:
+  `docs/sql_golive_users_registers_2026-08-30.sql`. **Bez OIB-a nema računa**
+  (Pezo, 30. 8.): operater bez 11-znamenkastog OIB-a prikazan je u "Tko
+  prodaje?" zasivljen ("nema OIB"), ne može se odabrati, a naplata i storno
+  ga odbiju — nema više zamjene OIB-om firme. Postavke → Korisnici pokazuje
+  značku *bez OIB-a*; danas su to Kukrika, Jana Tolić i 11 partnerskih
+  blagajnica;
 * **certifikati (1.6)** učitani za sve 4 firme, `fiscal_env` još **disabled**.
   Gotcha: stari FINA `.p12` (2025) su RC2-40 → OpenSSL 3 ih ne otvara
   ("Certifikat se ne može otvoriti s tom lozinkom") — pretvoriti:

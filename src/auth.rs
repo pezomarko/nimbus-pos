@@ -79,9 +79,32 @@ pub struct Session {
     pub exp: i64,
 }
 
+/// Eleven digits — the shape fiskalizacija accepts for an operator OIB.
+pub fn is_oib(v: &str) -> bool {
+    v.len() == 11 && v.bytes().all(|b| b.is_ascii_digit())
+}
+
 impl Session {
     pub fn require(&self, ok: bool) -> Result<(), AppError> {
         if ok { Ok(()) } else { Err(AppError::Forbidden) }
+    }
+
+    /// The operator's OIB as fiskalizacija needs it (`OibOper`, 11 digits).
+    /// `None` = this session must not issue receipts; there is deliberately
+    /// no fallback to the company OIB.
+    pub fn fiscal_oib(&self) -> Option<String> {
+        self.oib.as_deref().map(str::trim).filter(|o| is_oib(o)).map(str::to_string)
+    }
+
+    /// The operator OIB, or the error every receipt-issuing path returns.
+    pub fn require_fiscal_oib(&self) -> Result<String, AppError> {
+        self.fiscal_oib().ok_or_else(|| {
+            AppError::Bad(format!(
+                "Operater {} nema OIB — račun se ne može izdati (fiskalizacija traži OIB operatera). \
+                 Upišite OIB u Postavke → Korisnici ili odaberite drugog operatera.",
+                self.name
+            ))
+        })
     }
 
     /// Avatar initials of the signed-in operator (templates: `s.initials()`).

@@ -374,6 +374,9 @@ dialog.ctx-dlg.dlg-wide { width: min(720px, calc(100vw - 2rem)); }
 .op-tile:not(:disabled):active .avatar { transform: scale(.92); }
 .op-tile:focus { outline: none; }
 .op-tile:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+/* No OIB on file — visible so nobody wonders where a colleague went, but not selectable. */
+.op-tile:disabled { opacity: .45; cursor: not-allowed; }
+.op-tile:disabled .op-hint { color: var(--danger, #b3261e); font-weight: 600; }
 /* Cart header: "Račun" + the operator on the register; tapping the pill
    opens the "Tko prodaje?" dialog (one tap to switch from the cart). */
 .cart-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .6rem; }

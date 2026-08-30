@@ -675,6 +675,9 @@ pub async fn checkout(
     Form(form): Form<CartForm>,
 ) -> AppResult<Html<String>> {
     s.require(s.role.can_sell())?;
+    // Fiskalizacija needs the operator's own OIB on every receipt — refuse
+    // before touching the cart, never substitute the company OIB.
+    let operator_oib = s.require_fiscal_oib()?;
 
     // Idempotency: the same cart render can produce at most one invoice. A
     // double tap (or a retry after a timeout) lands here and gets the receipt
@@ -962,7 +965,7 @@ pub async fn checkout(
             total: pricing.total,
             vat_lines: vec![],
             payment,
-            operator_oib: s.oib.clone().unwrap_or_else(|| ctx.company_oib.clone()),
+            operator_oib: operator_oib.clone(),
             late_delivery: false,
             tip: (!tip.is_zero()).then_some((tip, tip_method)),
         };
@@ -1004,6 +1007,9 @@ pub struct OperatorRow {
     pub hint: String,
     pub initials: String,
     pub tone: u8,
+    /// No 11-digit OIB on file → shown, but not selectable: fiskalizacija
+    /// needs the operator's OIB on every receipt.
+    pub no_oib: bool,
 }
 
 #[derive(Template)]
@@ -1021,11 +1027,12 @@ struct OperatorsPartial {
 /// Fragment: operators of this brand available for switching, closest first.
 pub async fn operators(State(state): State<AppState>, s: Session) -> AppResult<Html<String>> {
     s.require(s.role.can_sell())?;
-    let rows: Vec<(i64, String, i16, String, String, i16)> = sqlx::query_as(
+    let rows: Vec<(i64, String, i16, String, String, i16, Option<String>)> = sqlx::query_as(
         "SELECT u.id, u.display_name, u.avatar_tone,
                 COALESCE(o.name, ''), COALESCE(c.name, ''),
                 CASE WHEN u.office_id IS NULL OR u.office_id = $3 THEN 0
-                     WHEN c.id = $4 THEN 1 ELSE 2 END::int2 AS grp
+                     WHEN c.id = $4 THEN 1 ELSE 2 END::int2 AS grp,
+                u.oib
          FROM users u
          LEFT JOIN offices o ON o.id = u.office_id
          LEFT JOIN companies c ON c.id = o.company_id
@@ -1041,7 +1048,8 @@ pub async fn operators(State(state): State<AppState>, s: Session) -> AppResult<H
     .await?;
 
     let (mut same_office, mut same_company, mut others) = (vec![], vec![], vec![]);
-    for (id, name, tone, office, company, grp) in rows {
+    for (id, name, tone, office, company, grp, oib) in rows {
+        let no_oib = !oib.as_deref().map(str::trim).is_some_and(crate::auth::is_oib);
         let (hint, bucket) = match grp {
             0 => (
                 if office.is_empty() { "sve poslovnice".to_string() } else { String::new() },
@@ -1055,7 +1063,8 @@ pub async fn operators(State(state): State<AppState>, s: Session) -> AppResult<H
             tone: crate::avatar::tone(tone),
             id,
             name,
-            hint,
+            hint: if no_oib { "nema OIB".into() } else { hint },
+            no_oib,
         });
     }
     super::html(OperatorsPartial { same_office, same_company, others })
@@ -1089,6 +1098,12 @@ pub async fn switch_operator(
     let Some((name, role, oib, tone)) = row else {
         return Err(AppError::Bad("Operater nije dostupan.".into()));
     };
+    // The till exists to issue receipts; an operator without an OIB cannot.
+    if !oib.as_deref().map(str::trim).is_some_and(crate::auth::is_oib) {
+        return Err(AppError::Bad(format!(
+            "{name} nema OIB pa ne može izdavati račune — upišite OIB u Postavke → Korisnici."
+        )));
+    }
 
     let session = crate::auth::Session {
         sub: f.user_id,

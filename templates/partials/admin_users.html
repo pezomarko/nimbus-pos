@@ -1,6 +1,6 @@
 <div class="card" id="users-card">
   <h2>Korisnici</h2>
-  <p class="muted" style="margin-top:-.4rem">Aktivni korisnici su odmah dostupni za brzu izmjenu operatera na kasi.</p>
+  <p class="muted" style="margin-top:-.4rem">Aktivni korisnici su odmah dostupni za brzu izmjenu operatera na kasi — za izdavanje računa operater mora imati OIB.</p>
   <div class="table-wrap">
     <table class="data">
       <thead><tr><th>Ime</th><th>Uloga</th><th>Poslovnica</th><th>Status</th><th></th></tr></thead>
@@ -17,6 +17,7 @@
           <td>{{ u.office }}</td>
           <td>
             {% if u.active %}<span class="badge ok">aktivan</span>{% else %}<span class="badge err">blokiran</span>{% endif %}
+            {% if u.active && u.oib.is_empty() && u.role_value != "accountant" %}<span class="badge err" title="Fiskalizacija traži OIB operatera — bez njega ne može izdavati račune ni biti odabran na kasi">bez OIB-a</span>{% endif %}
           </td>
           <td style="white-space:nowrap;text-align:right">
             <button class="btn secondary sm" type="button" onclick="nimbusEditUser(this)"

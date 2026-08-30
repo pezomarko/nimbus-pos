@@ -388,6 +388,8 @@ pub async fn storno(
     Path(id): Path<i64>,
 ) -> AppResult<Html<String>> {
     s.require(s.role.can_view_reports() || s.role.can_sell())?;
+    // A storno is a fiscal receipt of its own — the operator needs an OIB.
+    let operator_oib = s.require_fiscal_oib()?;
     let orig: Option<(i64, i64, Decimal, Decimal, PaymentMethod, Option<i64>, Option<i64>, bool, Option<String>, Decimal)> = sqlx::query_as(
         "SELECT i.company_id, i.office_id, i.total, i.discount_total, i.payment_method, i.reversal_of,
                 i.customer_id, i.is_b2b, i.buyer_ref, i.voucher_amount
@@ -516,7 +518,7 @@ pub async fn storno(
             total: -total,
             vat_lines: vec![],
             payment,
-            operator_oib: s.oib.clone().unwrap_or_else(|| ctx.company_oib.clone()),
+            operator_oib: operator_oib.clone(),
             late_delivery: false,
             tip: None,
         };
