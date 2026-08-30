@@ -695,7 +695,8 @@ async fn full(args: &Args, legacy: &PgPool, target: &PgPool) -> Res<()> {
 
     // ---- 4. Customers & users ---------------------------------------------
     let home_office = load_home_offices(legacy).await?;
-    let operator_ids = load_operator_ids(legacy).await?;
+    let office_links = load_office_links(legacy).await?;
+    let activity = load_operator_activity(legacy).await?;
     let rows = load_legacy_customers(legacy).await?;
     let mut usernames: HashSet<String> = sqlx::query_as::<_, (String,)>("SELECT username FROM users")
         .fetch_all(&mut *tx)
@@ -736,7 +737,7 @@ async fn full(args: &Args, legacy: &PgPool, target: &PgPool) -> Res<()> {
             register_card(&mut tx, card, nbrand).await?;
         }
 
-        if let Some(uid) = create_user_if_staff(&mut tx, &maps, c, &name, &oib_norm, &home_office, &operator_ids, &mut usernames).await? {
+        if let Some(uid) = create_user_if_staff(&mut tx, &maps, c, &name, &oib_norm, &office_links, &activity, &mut usernames).await? {
             maps.user.insert(c.id, uid.0);
             link(&mut tx, "user", c.id, 0, uid.0).await?;
             n_users += 1;
@@ -745,7 +746,7 @@ async fn full(args: &Args, legacy: &PgPool, target: &PgPool) -> Res<()> {
             }
         }
     }
-    println!("customers: {} | users: {n_users} ({n_active_users} with working passwords)", maps.customer.len());
+    println!("customers: {} | users: {n_users} ({n_active_users} with working passwords; operators with a receipt in the last {RECENT_DAYS} days are active too)", maps.customer.len());
     maps.fallback_user = *maps.user.values().min().expect("at least one user must exist");
 
     // ---- 5. Products -------------------------------------------------------
@@ -1072,14 +1073,63 @@ async fn load_home_offices(legacy: &PgPool) -> Res<HashMap<i64, i64>> {
     Ok(home)
 }
 
-/// Operators referenced by invoices must exist as users even without a password.
-async fn load_operator_ids(legacy: &PgPool) -> Res<HashSet<i64>> {
-    Ok(sqlx::query_as::<_, (i64,)>("SELECT DISTINCT madeby_id FROM invoice WHERE madeby_id IS NOT NULL")
-        .fetch_all(legacy)
-        .await?
-        .into_iter()
-        .map(|(id,)| id)
-        .collect())
+/// Operators referenced by invoices must exist as users even without a
+/// password. Per operator: when they last issued a receipt and the office
+/// they issue most from (recent receipts first) — cashiers never log in, so
+/// this is what decides whether they are offered in the POS operator switch
+/// and under which salon they are listed.
+struct OperatorActivity {
+    last: NaiveDateTime,
+    office: Option<i64>,
+}
+
+/// Operators who issued a receipt in the last `RECENT_DAYS` days are current staff.
+const RECENT_DAYS: i64 = 180;
+
+async fn load_operator_activity(legacy: &PgPool) -> Res<HashMap<i64, OperatorActivity>> {
+    let rows: Vec<(i64, Option<i64>, i64, NaiveDateTime)> = sqlx::query_as(
+        "SELECT madeby_id, office_id, count(*)::bigint, max(createdat)
+         FROM invoice WHERE madeby_id IS NOT NULL AND createdat IS NOT NULL
+         GROUP BY 1, 2 ORDER BY 1, 4 DESC, 3 DESC",
+    )
+    .fetch_all(legacy)
+    .await?;
+    let cutoff = Utc::now().naive_utc() - chrono::Duration::days(RECENT_DAYS);
+    let mut out: HashMap<i64, OperatorActivity> = HashMap::new();
+    // Rows arrive newest-first per operator: the first recent office with
+    // the most receipts wins, else the office of the newest receipt.
+    let mut best: HashMap<i64, (i64, Option<i64>)> = HashMap::new();
+    for (op, office, n, last) in rows {
+        let e = out.entry(op).or_insert(OperatorActivity { last, office });
+        if last > e.last {
+            e.last = last;
+        }
+        if last >= cutoff {
+            let b = best.entry(op).or_insert((n, office));
+            if n > b.0 {
+                *b = (n, office);
+            }
+        }
+    }
+    for (op, (_, office)) in best {
+        if let Some(e) = out.get_mut(&op) {
+            e.office = office;
+        }
+    }
+    Ok(out)
+}
+
+/// Every office a person is linked to (office_customer), sorted.
+async fn load_office_links(legacy: &PgPool) -> Res<HashMap<i64, Vec<i64>>> {
+    let links: Vec<(i64, i64)> =
+        sqlx::query_as("SELECT customers_id, offices_id FROM office_customer ORDER BY offices_id")
+            .fetch_all(legacy)
+            .await?;
+    let mut out: HashMap<i64, Vec<i64>> = HashMap::new();
+    for (cust, off) in links {
+        out.entry(cust).or_default().push(off);
+    }
+    Ok(out)
 }
 
 /// Which legacy companies carry each product (via office_product)?
@@ -1162,6 +1212,14 @@ async fn register_card(tx: &mut Tx<'_>, card: &str, brand: i64) -> Res<()> {
 /// Staff (ordinal: 0 IT_ADMIN, 1 ADMINISTRATOR, 2 REGULAR_USER, 4 ACCOUNTANT,
 /// 5 COMPANY_OWNER) with a password — or anyone who operated the POS — become
 /// users. Returns (user id, has working password).
+///
+/// `active` (= offered in the POS operator switch, may log in if they have a
+/// password): everyone with a password, plus every operator with a receipt in
+/// the last [`RECENT_DAYS`] days — wshp cashiers never had passwords, they
+/// were switched to by a tap, exactly as in Nimbus. Older operators are kept
+/// inactive for history. Home office: the salon they issue most from lately;
+/// people linked to one office get that one; the rest are brand floaters
+/// (`office_id` NULL — listed first in every salon, may switch offices).
 #[allow(clippy::too_many_arguments)]
 async fn create_user_if_staff(
     tx: &mut Tx<'_>,
@@ -1169,8 +1227,8 @@ async fn create_user_if_staff(
     c: &LegacyCustomer,
     name: &str,
     oib_norm: &Option<String>,
-    home_office: &HashMap<i64, i64>,
-    operator_ids: &HashSet<i64>,
+    office_links: &HashMap<i64, Vec<i64>>,
+    activity: &HashMap<i64, OperatorActivity>,
     usernames: &mut HashSet<String>,
 ) -> Res<Option<(i64, bool)>> {
     let staff_role = match c.role {
@@ -1181,10 +1239,19 @@ async fn create_user_if_staff(
         _ => None,
     };
     let has_password = c.password.as_deref().map(|p| !p.trim().is_empty()).unwrap_or(false);
-    let is_operator = operator_ids.contains(&c.id);
+    let act = activity.get(&c.id);
+    let is_operator = act.is_some();
     if !((staff_role.is_some() && has_password) || is_operator) {
         return Ok(None);
     }
+    let cutoff = Utc::now().naive_utc() - chrono::Duration::days(RECENT_DAYS);
+    let recent = act.map(|a| a.last >= cutoff).unwrap_or(false);
+    let links = office_links.get(&c.id).map(Vec::as_slice).unwrap_or(&[]);
+    let home = act
+        .and_then(|a| a.office)
+        .filter(|_| recent)
+        .or_else(|| if links.len() == 1 { Some(links[0]) } else { None })
+        .and_then(|o| maps.office.get(&o).copied());
     let role_str = staff_role.unwrap_or("cashier");
     let mut username = ne(&c.email).map(|e| e.to_lowercase()).unwrap_or_else(|| format!("user{}", c.id));
     while !usernames.insert(username.clone()) {
@@ -1195,7 +1262,13 @@ async fn create_user_if_staff(
     } else {
         hash_password(&random_secret())
     };
-    let nbrand = customer_brand(maps, home_office, c.id);
+    // Same rule as customer_brand(): the first linked office decides the brand.
+    let nbrand = links
+        .first()
+        .and_then(|o| maps.office_company.get(o))
+        .and_then(|c| maps.brand.get(c))
+        .copied()
+        .unwrap_or(maps.default_brand);
     let (nuser,): (i64,) = sqlx::query_as(
         "INSERT INTO users (brand_id, username, password_hash, display_name, oib, role, office_id, active)
          VALUES ($1,$2,$3,$4,$5,$6::user_role,$7,$8) RETURNING id",
@@ -1206,8 +1279,8 @@ async fn create_user_if_staff(
     .bind(name)
     .bind(oib_norm)
     .bind(role_str)
-    .bind(home_office.get(&c.id).and_then(|o| maps.office.get(o)).copied())
-    .bind(has_password)
+    .bind(home)
+    .bind(has_password || recent)
     .fetch_one(&mut **tx)
     .await?;
     Ok(Some((nuser, has_password)))
@@ -1320,7 +1393,8 @@ async fn incremental(args: &Args, legacy: &PgPool, target: &PgPool) -> Res<()> {
 
     // ---- users (link by legacy_map / username / display name; create new staff) ----
     let home_office = load_home_offices(legacy).await?;
-    let operator_ids = load_operator_ids(legacy).await?;
+    let office_links = load_office_links(legacy).await?;
+    let activity = load_operator_activity(legacy).await?;
     let customers = load_legacy_customers(legacy).await?;
     let linked = load_links(&mut tx, "user").await?;
     let nusers: Vec<(i64, String, String)> = sqlx::query_as("SELECT id, username, display_name FROM users")
@@ -1351,7 +1425,7 @@ async fn incremental(args: &Args, legacy: &PgPool, target: &PgPool) -> Res<()> {
             link(&mut tx, "user", c.id, 0, uid).await?;
             stats.users_linked += 1;
         } else if let Some((uid, _)) =
-            create_user_if_staff(&mut tx, &maps, c, &name, &norm_oib(&c.oib), &home_office, &operator_ids, &mut usernames).await?
+            create_user_if_staff(&mut tx, &maps, c, &name, &norm_oib(&c.oib), &office_links, &activity, &mut usernames).await?
         {
             maps.user.insert(c.id, uid);
             link(&mut tx, "user", c.id, 0, uid).await?;

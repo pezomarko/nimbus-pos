@@ -9,8 +9,52 @@ system* i *Parallel rollout*).
 LEGACY_DATABASE_URL, SMTP), partnerske firme + bazen kartica uvezeni, prvi
 `--incremental` prošao bez upozorenja (1154 kupaca, 28 095 računa, 911
 uuid-a), satni cron aktivan, test-site (marcela.test) preusmjeren na pos2 za
-probu. **Ostaje za nedjelju:** certifikati (1.6), registri (1.5), pisači po
-blagajni (1.8), zaliha po poslovnici + preusmjeravanje prod sitea i Bookinga (2).
+probu.
+
+**Napravljeno u nedjelju 30. 8. 2026. (prod, `pos2`):**
+
+* proba na testu: današnji `silky` dump (`/opt/morningDump.backup`) vraćen u
+  `silky_legacy` na test serveru, `--incremental` + `--office X --stock` za
+  svih 5 poslovnica prošli (log `/opt/nimbus-pos/golive-rehearsal-20260830.log`);
+* prod: `--incremental` (kursor 113451, ništa novo — cron je ažuran) i
+  **zaliha prenesena** za PJIG, Ilica, PRE, DUB, DUBR (`golive-stock-20260830.log`,
+  runs 102–107; jedino upozorenje: dva wshp reda "Poklon bon 50" → uzet 100).
+  Nedjelja je bez wshp računa, pa je snimka zalihe točna za ponedjeljak. Ako
+  netko ipak još proda u wshp-u prije prelaska, ponoviti
+  `./migrate_legacy --incremental --office <PRE…> --stock` — delta-logika,
+  smije se dok u Nimbusu za tu poslovnicu nema prodaje;
+* **registri (1.5)**: svaka SM poslovnica (1 Galleria, 3 Ilica, 4 Prečko,
+  5 Rixos, 7 Sheraton) ima **Blagajna 5** (uređaj 5, `escpos_service` =
+  Android + ESC/POS Print Service kao stari POS), stari uređaj 4 deaktiviran
+  (ostaje za povijest i sync);
+* **operateri**: wshp blagajnice su bile migrirane kao *neaktivne* (nikad nisu
+  imale lozinku, `active = has_password`) pa ih POS "Tko prodaje?" nije nudio.
+  Popravljeno u `migrate_legacy` (operater s računom u zadnjih 180 dana =
+  aktivan, matična poslovnica = gdje najviše izdaje) i podacima: 20 aktivnih
+  zaposlenica po Booking popisu (matična poslovnica iz Bookinga, OIB iz
+  platnih lista), 3 dodane iz Bookinga koje nisu bile u wshp-u (Bulum, Prlenda,
+  Petrinić — sync ih veže po `user<wshp id>`), Gaši → Prekpalaj (isti OIB),
+  admini (Marko, Marcela, Jadranka) bez matične poslovnice = "sve poslovnice",
+  partnerski saloni Sigečica/Jaruščica dobili blagajnice (bez OIB-a — račun
+  nosi OIB firme dok se ne upiše). SQL: `docs/sql_golive_users_registers_2026-08-30.sql`;
+* **certifikati (1.6)** učitani za sve 4 firme, `fiscal_env` još **disabled**.
+  Gotcha: stari FINA `.p12` (2025) su RC2-40 → OpenSSL 3 ih ne otvara
+  ("Certifikat se ne može otvoriti s tom lozinkom") — pretvoriti:
+  `{ openssl pkcs12 -in X.p12 -passin pass:… -legacy -nocerts -nodes -passout pass:; openssl pkcs12 -in X.p12 -passin pass:… -legacy -nokeys; } | openssl pkcs12 -export -passout pass:… -out novi.p12`
+  (lozinka svih = ona iz `Invoice.java`). Istek: **SM d.o.o. 7. 12. 2026.**,
+  Beauty 7. 3. 2029., Elegance 16. 3. 2029., Premium 29. 6. 2031.;
+* **TLS prema CIS-u**: sustavni CA ne poznaje *Fina RDC 2020* (poslužitelj
+  ne šalje lanac) → `FISCAL_CA_PEM=/home/debian/nimbus-pos/fina-ca.pem`
+  (Fina Root CA + Fina RDC 2020 iz `/opt/mgms/AutootpadKarambol/fiskal/*.cer`)
+  u `.env`, servis restartan; `curl --cacert fina-ca.pem https://cis.porezna-uprava.hr:8449/FiskalizacijaService` → 405 (dosegnut).
+
+**Ostaje (sam prelazak — samo na Pezinu riječ):**
+
+1. Postavke → Firme → `fiscal_env = production` za sve 4 firme (test okolina
+   traži FINA *demo* certifikate, s produkcijskim nema smisla);
+2. preusmjeriti site + Booking na pos2 (točka 2.2);
+3. pisači: na svakom telefonu Pisač → "Testni ispis" (mod je već ESC/POS
+   Print Service); Galleria po želji Epson ePOS na /printer (owner/admin).
 
 ## 0. Model u jednoj rečenici
 
