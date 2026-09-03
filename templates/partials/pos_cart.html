@@ -44,10 +44,10 @@
     {% else %}
     <div class="cart-customer-search">
       <svg class="ic"><use href="#i-user"/></svg>
-      <input type="search" name="customer_q" id="customer-q" placeholder="Kupac ili kartica vjernosti…"
+      <input type="search" name="customer_q" id="customer-q" placeholder="Pretraži kupca ili skeniraj karticu…"
              hx-post="/pos/customer" hx-trigger="input changed delay:300ms, search" hx-target="#customer-results"
              autocomplete="off">
-      <button class="btn ghost icon qr-btn" type="button" title="Skeniraj karticu kamerom" aria-label="Skeniraj karticu kamerom" onclick="nimbusQrScan('customer-q')"><svg class="ic"><use href="#i-eye"/></svg></button>
+      <button class="btn ghost icon qr-btn" type="button" title="Skeniraj karticu kamerom" aria-label="Skeniraj karticu kamerom" onclick="nimbusQrScan('customer-q')"><svg class="ic"><use href="#i-camera"/></svg></button>
       <div id="customer-results"></div>
     </div>
     {% endif %}
@@ -70,7 +70,7 @@
     </div>
 
     <details class="cart-adj"{% if adj_open %} open{% endif %}>
-      <summary><svg class="ic"><use href="#i-percent"/></svg><span>Popust i napojnica</span>
+      <summary><svg class="ic"><use href="#i-percent"/></svg><span>Popust / napojnica</span>
         {% if adj_open %}<span class="badge info">{{ adj_summary }}</span>{% endif %}
         <svg class="ic adj-chev"><use href="#i-chevron-down"/></svg></summary>
       <div class="form-row">

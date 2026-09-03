@@ -38,7 +38,7 @@
   <div class="card stat" style="margin:0">
     <div class="label">Računa</div>
     <div class="value">{{ grand_count }}</div>
-    <div class="sub">{% if !delta_count.is_empty() %}{{ delta_count }} vs. prethodno razdoblje{% else %}prosjek {{ avg }} €{% endif %}</div>
+    <div class="sub">{% if !delta_count.is_empty() %}{{ delta_count }} vs. prethodno · {% endif %}napojnice {{ tips_total }} €</div>
   </div>
   <div class="card stat" style="margin:0">
     <div class="label">Usluge</div>
@@ -48,7 +48,7 @@
   <div class="card stat" style="margin:0">
     <div class="label">Proizvodi</div>
     <div class="value">{{ products_total }} €</div>
-    <div class="sub">napojnice {{ tips_total }} € (izvan prometa)</div>
+    <div class="sub">maloprodaja u salonima</div>
   </div>
 </div>
 
@@ -142,7 +142,7 @@
     </table>
   </div>
   <div class="card">
-    <h2>Po tvrtkama (pravnim osobama)</h2>
+    <h2>Po tvrtkama</h2>
     <table class="data">
       <thead><tr><th>Tvrtka</th><th class="num">Računa</th><th class="num">Iznos</th></tr></thead>
       <tbody>{% for r in by_company %}<tr><td>{{ r.0 }}</td><td class="num">{{ r.2 }}</td><td class="num">{{ r.1 }} €</td></tr>{% endfor %}

@@ -95,6 +95,18 @@
   </div>
   <div>
     <div class="card">
+      <h2>Poklon bonovi na kartici</h2>
+      <table class="data">
+        <thead><tr><th>Bon</th><th>Izdavatelj</th><th class="num">Saldo</th><th>Status</th><th>Vrijedi do</th></tr></thead>
+        <tbody>
+          {% for v in vouchers %}
+          <tr><td><a href="/bonovi/{{ v.0 }}">{{ v.1 }}</a></td><td>{{ v.2 }}</td><td class="num">{{ v.3 }} €</td><td>{{ v.4 }}</td><td>{{ v.5 }}</td></tr>
+          {% endfor %}
+          {% if vouchers.is_empty() %}<tr><td colspan="5" class="muted">Kupac nema aktivnih poklon bonova.</td></tr>{% endif %}
+        </tbody>
+      </table>
+    </div>
+    <div class="card">
       <h2>Kupnje <span class="muted">· zadnjih {{ purchases.len() }}</span></h2>
       <table class="data">
         <tbody>
@@ -105,18 +117,6 @@
           </tr>
           {% endfor %}
           {% if purchases.is_empty() %}<tr><td colspan="2"><div class="empty"><svg class="ic"><use href="#i-receipt"/></svg><strong>Nema kupnji</strong>Kupac još nema izdanih računa.</div></td></tr>{% endif %}
-        </tbody>
-      </table>
-    </div>
-    <div class="card">
-      <h2>Poklon bonovi na kartici</h2>
-      <table class="data">
-        <thead><tr><th>Bon</th><th>Izdavatelj</th><th class="num">Saldo</th><th>Status</th><th>Vrijedi do</th></tr></thead>
-        <tbody>
-          {% for v in vouchers %}
-          <tr><td><a href="/bonovi/{{ v.0 }}">{{ v.1 }}</a></td><td>{{ v.2 }}</td><td class="num">{{ v.3 }} €</td><td>{{ v.4 }}</td><td>{{ v.5 }}</td></tr>
-          {% endfor %}
-          {% if vouchers.is_empty() %}<tr><td colspan="5" class="muted">Kupac nema aktivnih poklon bonova.</td></tr>{% endif %}
         </tbody>
       </table>
     </div>

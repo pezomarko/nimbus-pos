@@ -12,10 +12,10 @@
       </label>
       <div class="pos-actions">
         <button class="btn secondary sm" type="button" onclick="document.getElementById('new-item-dialog').showModal()">
-          <svg class="ic"><use href="#i-plus"/></svg> Slobodna stavka</button>
+          <svg class="ic"><use href="#i-plus"/></svg> Ručni unos</button>
         <button class="btn secondary sm" type="button" title="Prodaja poklon bona (izdaje tvrtka ove blagajne)"
                 onclick="document.getElementById('voucher-sell-dialog').showModal()">
-          <svg class="ic"><use href="#i-gift"/></svg> Poklon bon</button>
+          <svg class="ic"><use href="#i-gift"/></svg> Prodaja bona</button>
       </div>
     </div>
     <div class="pos-chips" id="pos-chips">
@@ -105,7 +105,7 @@
   <form hx-post="/pos/cart" hx-vals='{"op":"add_custom"}'
         hx-include="#cart-form" hx-target="#cart-panel"
         hx-on::after-request="if(event.detail.successful){this.reset();document.getElementById('new-item-dialog').close()}">
-    <h3 style="margin-top:0">Slobodna stavka</h3>
+    <h3 style="margin-top:0">Ručni unos stavke</h3>
     <p class="muted" style="margin-top:0">Usluga ili proizvod kojeg nema u cjeniku — cijena po dogovoru.</p>
     <label class="field"><span>Naziv *</span>
       <input name="item_name" required maxlength="200" autocomplete="off" autofocus>

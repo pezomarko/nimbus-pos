@@ -18,7 +18,7 @@
           hx-confirm="Poslati eRačun preko ePoslovanje.hr?"
           hx-disabled-elt="this"><svg class="ic"><use href="#i-mail"/></svg> Pošalji eRačun</button>
   {% else %}
-  <p class="muted">eRačun nije moguć: račun nema kupca s OIB-om ili e-mail adresom.</p>
+  <p class="muted" style="margin:0">Za eRačun je potrebno dodati kupca s OIB-om (ili e-mail adresom).</p>
   {% endif %}
   {% if !error.is_empty() %}
   <div class="alert err" style="margin-top:.6rem">{{ error }}</div>

@@ -8,7 +8,7 @@
   </div>
 </div>
 {% for a in alerts %}
-<div class="alert {{ a.0 }}"><svg class="ic"><use href="#i-alert"/></svg><span>{{ a.1 }}</span></div>
+<div class="alert {{ a.0 }}"><svg class="ic"><use href="#i-alert"/></svg><span>{{ a.1 }}{% if a.1.contains("Poreznoj") %} <a href="/invoices?fiscal=pending&from=2000-01-01{% if s.role.can_view_reports() %}&all_offices=true{% endif %}">Otvori račune ›</a>{% endif %}</span></div>
 {% endfor %}
 
 <div class="grid cols-4">
@@ -50,7 +50,7 @@
       <tbody>
         {% for r in recent %}
         <tr class="clickable" onclick="location.href='/invoices/{{ r.id }}'">
-          <td><a href="/invoices/{{ r.id }}"><strong>{{ r.number }}</strong></a><br><span class="muted">{{ r.time }} · {{ r.operator }}{% if !r.customer.is_empty() %} · {{ r.customer }}{% endif %}</span></td>
+          <td><a href="/invoices/{{ r.id }}"><strong>{% if !r.customer.is_empty() %}{{ r.customer }}{% else %}{{ r.time }} · {{ r.operator }}{% endif %}</strong></a><br><span class="muted">{% if !r.customer.is_empty() %}{{ r.time }} · {{ r.operator }} · {% endif %}{{ r.number }}</span></td>
           <td class="num"><strong>{{ r.total }} €</strong><br><span class="muted">{{ r.payment }}</span></td>
           <td style="text-align:right">
             {% if r.fiscal == "ok" %}<span class="badge ok">✓</span>{% else if r.fiscal == "pending" %}<span class="badge warn">čeka</span>{% else if r.fiscal == "storno" %}<span class="badge err">storno</span>{% endif %}

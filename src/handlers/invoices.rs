@@ -46,6 +46,7 @@ struct InvoicesPage {
     /// Totals over the whole filtered set (not just this page).
     count: i64,
     total: String,
+    storno_total: String,
     by_payment: Vec<(String, String)>,
     page: i64,
     pages: i64,
@@ -181,13 +182,14 @@ pub async fn list(
     let page = q.page.max(1);
     let f = filters(&s, q);
 
-    let (count, total, cash, card, transfer, voucher): (i64, Option<Decimal>, Option<Decimal>, Option<Decimal>, Option<Decimal>, Option<Decimal>) =
+    let (count, total, cash, card, transfer, voucher, storno): (i64, Option<Decimal>, Option<Decimal>, Option<Decimal>, Option<Decimal>, Option<Decimal>, Option<Decimal>) =
         sqlx::query_as(&format!(
             "SELECT COUNT(*), SUM(i.total),
                     SUM(i.total - i.voucher_amount) FILTER (WHERE i.payment_method = 'cash'),
                     SUM(i.total - i.voucher_amount) FILTER (WHERE i.payment_method = 'card'),
                     SUM(i.total - i.voucher_amount) FILTER (WHERE i.payment_method = 'transfer'),
-                    SUM(i.voucher_amount) FILTER (WHERE i.voucher_amount <> 0)
+                    SUM(i.voucher_amount) FILTER (WHERE i.voucher_amount <> 0),
+                    SUM(i.total) FILTER (WHERE i.reversal_of IS NOT NULL)
              {LIST_WHERE}"
         ))
         .bind(s.brand_id).bind(f.all).bind(s.office_id).bind(&f.from).bind(&f.to)
@@ -248,6 +250,7 @@ pub async fn list(
         users,
         count,
         total: eur(total.unwrap_or_default()),
+        storno_total: storno.filter(|v| !v.is_zero()).map(eur).unwrap_or_default(),
         by_payment,
         page,
         pages,

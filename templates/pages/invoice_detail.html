@@ -41,7 +41,7 @@
           {% if fiscal == "ok" %}<span class="badge ok">✓ fiskalizirano</span> <span class="muted">{{ fiscalized_at }}</span>
           {% else if fiscal == "pending" %}<span class="badge warn">čeka JIR</span> <span class="muted">šalje se automatski</span>
           {% else if fiscal == "storno" %}{% if !jir.is_empty() %}<span class="badge ok">✓ fiskalizirano</span>{% else if !zki.is_empty() %}<span class="badge warn">čeka JIR</span>{% else %}<span class="badge info">isključena</span>{% endif %}
-          {% else %}<span class="badge info">isključena za ovu tvrtku</span>{% endif %}
+          {% else %}<span class="badge">isključena za ovu tvrtku</span>{% endif %}
         </span></div>
         {% if !jir.is_empty() %}<div class="kv"><span class="k">JIR</span><span class="v mono small">{{ jir }}</span></div>{% endif %}
         {% if !zki.is_empty() %}<div class="kv"><span class="k">ZKI</span><span class="v mono small">{{ zki }}</span></div>{% endif %}
@@ -86,7 +86,7 @@
     <div hx-get="/invoices/{{ id }}/einvoice" hx-trigger="load" hx-swap="outerHTML"></div>
     {% if !is_b2b %}<div hx-get="/invoices/{{ id }}/email" hx-trigger="load" hx-swap="outerHTML"></div>{% endif %}
     <details class="card receipt-preview">
-      <summary><svg class="ic"><use href="#i-receipt"/></svg> Izgled računa (pregled)</summary>
+      <summary><svg class="ic"><use href="#i-receipt"/></svg> Izgled računa (pregled) <svg class="ic adj-chev" style="margin-left:auto"><use href="#i-chevron-down"/></svg></summary>
       {{ receipt_html|safe }}
     </details>
   </div>

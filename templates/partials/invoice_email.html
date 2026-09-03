@@ -16,9 +16,8 @@
         hx-disabled-elt="find button" class="form-row">
     <label class="field" style="margin:0;flex:1;min-width:220px"><span>E-mail primatelja</span>
       <input type="email" name="to" value="{{ to }}" required placeholder="kupac@example.com"></label>
-    <button class="btn sm" style="align-self:end" type="submit">📧 Pošalji PDF računa</button>
+    <button class="btn sm" style="align-self:end" type="submit"><svg class="ic"><use href="#i-mail"/></svg> Pošalji PDF računa</button>
   </form>
-  <p class="muted" style="margin-top:.5rem">Šalje A4 PDF računa u privitku i čeka odgovor poslužitelja —
-    odbijanje (npr. pun sandučić) prikazuje se odmah ovdje.</p>
+  <p class="muted" style="margin-top:.5rem">Račun (PDF) šalje se na upisanu e-mail adresu.</p>
   {% endif %}
 </div>

@@ -14,6 +14,9 @@
   <div class="filter-row">
     <label class="search-field"><svg class="ic"><use href="#i-search"/></svg>
       <input type="search" name="q" value="{{ q }}" placeholder="Naziv, barkod, SKU…" autocomplete="off"></label>
+    <button class="btn secondary sm filters-toggle" type="button" onclick="this.closest('.filter-bar').classList.toggle('open')"><svg class="ic"><use href="#i-filter"/></svg> Filteri</button>
+  </div>
+  <div class="filter-row more">
     <label class="field compact"><span>Grupa</span>
       <select name="g">
         <option value="0">sve grupe</option>
