@@ -38,9 +38,10 @@
         </label>
         <label class="field" style="max-width:140px"><span>Nabavna € (neto)</span><input name="purchase_price" value="{{ p.purchase_raw }}" inputmode="decimal" placeholder="—"></label>
       </div>
-      <label style="display:flex;gap:.4rem;align-items:center;margin-bottom:.8rem">
-        <input style="width:auto" type="checkbox" name="active" value="true" {% if p.active %}checked{% endif %}> aktivan (nudi se na kasi)
-      </label>
+      <div class="check-list">
+        <label class="check"><input type="checkbox" name="active" value="true" {% if p.active %}checked{% endif %}> aktivan (nudi se na kasi)</label>
+        <label class="check" title="Prikazuje se na web cjeniku (studiomarcela.hr) preko API-ja"><input type="checkbox" name="web_visible" value="true" {% if p.web_visible %}checked{% endif %}> prikaži na web cjeniku</label>
+      </div>
       <button class="btn" type="submit">Spremi</button>
     </form>
 

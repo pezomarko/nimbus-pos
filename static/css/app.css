@@ -819,3 +819,7 @@ th.price-col { width: 170px; }
 .tab-link .ic { width: 18px; height: 18px; }
 .tab-link.active { color: var(--primary); border-bottom-color: var(--primary); }
 @media (hover: hover) { .tab-link:hover { color: var(--text); } }
+
+.cart-customer-search .qr-btn { position: absolute; right: .25rem; top: 2px; min-height: 40px; height: 40px; }
+.cart-customer-search input { padding-right: 3rem; }
+.qr-btn .ic { width: 20px; height: 20px; }

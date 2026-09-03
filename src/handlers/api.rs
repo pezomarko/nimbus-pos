@@ -510,3 +510,55 @@ mod tests {
         assert_eq!(&s.replace('T', " ").replace('Z', "")[..19], "2026-03-04 09:26:12");
     }
 }
+
+
+// ---------------------------------------------------------------- website price list
+
+/// `GET /rest/api/office/pricelist/{office_id}` — the legacy wshp
+/// `OfficePricelistResource`: every web-visible product of an office with
+/// its effective (pricelist) price, in POS group order. The website's
+/// cjenik page and the booking deep links (`productUuid`) consume this.
+pub async fn office_pricelist(
+    State(state): State<AppState>,
+    _k: ApiKey,
+    Path(office_id): Path<i64>,
+) -> ApiResult<Json<Value>> {
+    let exists: Option<(i64,)> = sqlx::query_as("SELECT id FROM offices WHERE id = $1 AND active")
+        .bind(office_id)
+        .fetch_optional(&state.pool)
+        .await?;
+    if exists.is_none() {
+        return Err(ApiError::not_found(format!("Office not found: {office_id}")));
+    }
+    let rows: Vec<(i64, Option<String>, String, Decimal, i32, Option<i64>, Option<String>, bool)> = sqlx::query_as(
+        "SELECT p.id, p.service_uuid, p.name, COALESCE(pli.price, p.price), COALESCE(p.sort_key, 0),
+                g.id, g.name, p.is_service
+         FROM office_products op
+         JOIN products p ON p.id = op.product_id
+         JOIN offices o ON o.id = op.office_id
+         LEFT JOIN price_list_items pli ON pli.price_list_id = o.price_list_id AND pli.product_id = p.id
+         LEFT JOIN product_groups g ON g.id = p.group_id
+         WHERE op.office_id = $1 AND op.active AND p.active AND p.deleted_at IS NULL AND p.web_visible
+           AND (o.price_list_id IS NULL OR pli.product_id IS NOT NULL)
+         ORDER BY COALESCE(g.sort_key, 999), p.sort_key, p.name",
+    )
+    .bind(office_id)
+    .fetch_all(&state.pool)
+    .await?;
+    let items: Vec<Value> = rows
+        .into_iter()
+        .map(|(id, uuid, name, price, prio, gid, gname, is_service)| {
+            json!({
+                "productId": id,
+                "productUuid": uuid,
+                "productName": name,
+                "listPrice": price.to_f64().unwrap_or(0.0),
+                "priority": prio,
+                "productCategoryId": gid,
+                "productCategoryName": gname,
+                "service": is_service,
+            })
+        })
+        .collect();
+    Ok(Json(Value::Array(items)))
+}

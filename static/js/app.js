@@ -509,3 +509,57 @@ function nimbusFilterUsers(q) {
     tr.hidden = !(okText && okActive);
   });
 }
+
+// ---- camera QR/barcode scan → fills an input and fires its htmx trigger -------
+// Loyalty cards carry a QR with https://studiomarcela.hr/loyalty/<UID>; the
+// UID is what the customer search understands. Uses the native
+// BarcodeDetector where available (Android Chrome), jsQR otherwise.
+let nimbusQrStream = null, nimbusQrTimer = null;
+async function nimbusQrScan(inputId) {
+  const dlg = document.getElementById('qr-dlg');
+  const video = document.getElementById('qr-video');
+  const status = document.getElementById('qr-status');
+  if (!dlg || !video) return;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { showToast('Kamera nije dostupna u ovom pregledniku.'); return; }
+  dlg.showModal();
+  status.textContent = 'Usmjerite kameru na QR kod kartice…';
+  try {
+    nimbusQrStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+  } catch (e) { status.textContent = 'Pristup kameri odbijen.'; return; }
+  video.srcObject = nimbusQrStream;
+  await video.play();
+  const done = (text) => {
+    nimbusQrStop();
+    const m = text.match(/loyalty\/([A-Za-z0-9]+)/);
+    const value = m ? m[1] : text.trim();
+    const input = document.getElementById(inputId) || document.querySelector('[name="customer_q"]') || document.querySelector('[name="q"]');
+    if (input) { input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('search', { bubbles: true })); }
+    showToast('Kartica očitana: ' + value);
+  };
+  if ('BarcodeDetector' in window) {
+    const det = new BarcodeDetector({ formats: ['qr_code', 'code_128', 'ean_13'] });
+    nimbusQrTimer = setInterval(async () => {
+      try { const codes = await det.detect(video); if (codes.length) done(codes[0].rawValue); } catch (e) { /* frame not ready */ }
+    }, 300);
+    return;
+  }
+  if (!window.jsQR) {
+    await new Promise((res) => { const s = document.createElement('script'); s.src = '/static/js/jsqr.min.js'; s.onload = res; s.onerror = res; document.head.appendChild(s); });
+  }
+  if (!window.jsQR) { status.textContent = 'Skener nije dostupan.'; return; }
+  const canvas = document.createElement('canvas'); const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  nimbusQrTimer = setInterval(() => {
+    if (video.readyState < 2) return;
+    canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+    ctx.drawImage(video, 0, 0);
+    const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const code = jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
+    if (code && code.data) done(code.data);
+  }, 250);
+}
+function nimbusQrStop() {
+  if (nimbusQrTimer) { clearInterval(nimbusQrTimer); nimbusQrTimer = null; }
+  if (nimbusQrStream) { nimbusQrStream.getTracks().forEach((t) => t.stop()); nimbusQrStream = null; }
+  const dlg = document.getElementById('qr-dlg');
+  if (dlg && dlg.open) dlg.close();
+}

@@ -124,6 +124,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/rest/api/loyalty/customers", post(handlers::api::create_customer))
         .route("/rest/api/loyalty/customers/uuid/{uuid}", get(handlers::api::customer_by_uuid))
         .route("/rest/api/loyalty/customers/lookup-sync", post(handlers::api::lookup_sync))
+        .route("/rest/api/office/pricelist/{office_id}", get(handlers::api::office_pricelist))
         // Invoices & reports
         .route("/invoices", get(handlers::invoices::list))
         .route("/invoices.csv", get(handlers::invoices::list_csv))

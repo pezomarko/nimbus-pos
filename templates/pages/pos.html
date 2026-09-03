@@ -93,6 +93,14 @@
   </form>
 </dialog>
 
+<dialog id="qr-dlg" class="dlg-dismiss ctx-dlg" onclose="nimbusQrStop()">
+  <div class="dlg-head"><h3>Skeniraj karticu</h3></div>
+  <button class="dlg-close" type="button" onclick="nimbusQrStop()" aria-label="Zatvori">×</button>
+  <div class="dlg-body" tabindex="-1">
+    <video id="qr-video" playsinline muted style="width:100%;border-radius:10px;background:#000;aspect-ratio:4/3"></video>
+    <p id="qr-status" class="muted" style="margin:.6rem 0 0"></p>
+  </div>
+</dialog>
 <dialog id="new-item-dialog">
   <form hx-post="/pos/cart" hx-vals='{"op":"add_custom"}'
         hx-include="#cart-form" hx-target="#cart-panel"

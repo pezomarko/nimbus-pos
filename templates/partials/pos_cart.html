@@ -44,9 +44,10 @@
     {% else %}
     <div class="cart-customer-search">
       <svg class="ic"><use href="#i-user"/></svg>
-      <input type="search" name="customer_q" placeholder="Kupac ili kartica vjernosti…"
-             hx-post="/pos/customer" hx-trigger="input changed delay:300ms" hx-target="#customer-results"
+      <input type="search" name="customer_q" id="customer-q" placeholder="Kupac ili kartica vjernosti…"
+             hx-post="/pos/customer" hx-trigger="input changed delay:300ms, search" hx-target="#customer-results"
              autocomplete="off">
+      <button class="btn ghost icon qr-btn" type="button" title="Skeniraj karticu kamerom" aria-label="Skeniraj karticu kamerom" onclick="nimbusQrScan('customer-q')"><svg class="ic"><use href="#i-eye"/></svg></button>
       <div id="customer-results"></div>
     </div>
     {% endif %}

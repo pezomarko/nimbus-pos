@@ -86,6 +86,7 @@ pub struct ProductRow {
     pub group_id: Option<i64>,
     pub group_name: String,
     pub group_color: String,
+    pub web_visible: bool,
 }
 
 pub struct GroupRow {
@@ -160,6 +161,7 @@ struct DbRow {
     group_id: Option<i64>,
     group_name: Option<String>,
     group_color: Option<String>,
+    web_visible: bool,
 }
 
 /// Shared row projection: the list and the single-row htmx endpoints must
@@ -170,7 +172,7 @@ const ROW_SELECT: &str =
             op.stock, op.desired_stock,
             extract(epoch FROM pi.updated_at)::bigint AS img_v,
             p.kpd, p.unit, p.purpose, p.purchase_price, p.sku, p.original_name,
-            p.group_id, g.name AS group_name, g.color AS group_color
+            p.group_id, g.name AS group_name, g.color AS group_color, p.web_visible
      FROM products p
      LEFT JOIN office_products op ON op.product_id = p.id AND op.office_id = $2
      LEFT JOIN product_images pi ON pi.product_id = p.id
@@ -203,6 +205,7 @@ impl From<DbRow> for ProductRow {
             group_id: r.group_id,
             group_name: r.group_name.unwrap_or_default(),
             group_color: r.group_color.unwrap_or_else(|| "slate".into()),
+            web_visible: r.web_visible,
         }
     }
 }
@@ -483,6 +486,9 @@ pub struct ProductForm {
     pub original_name: String,
     #[serde(default, deserialize_with = "super::empty_as_none")]
     pub group_id: Option<i64>,
+    /// Shown on the website price list (`/rest/api/office/pricelist`).
+    #[serde(default)]
+    pub web_visible: bool,
 }
 fn default_vat() -> String { "25".into() }
 fn default_unit() -> String { "kom".into() }
@@ -518,9 +524,9 @@ pub async fn create(
 
     let (pid,): (i64,) = sqlx::query_as(
         "INSERT INTO products (brand_id, name, barcode, price, vat_rate, is_service,
-                               kpd, unit, purpose, purchase_price, sku, original_name, group_id)
+                               kpd, unit, purpose, purchase_price, sku, original_name, group_id, web_visible)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,
-                 (SELECT id FROM product_groups WHERE id = $13 AND brand_id = $1)) RETURNING id",
+                 (SELECT id FROM product_groups WHERE id = $13 AND brand_id = $1), $14) RETURNING id",
     )
     .bind(s.brand_id)
     .bind(f.name.trim())
@@ -539,6 +545,7 @@ pub async fn create(
     .bind(f.sku.trim())
     .bind(f.original_name.trim())
     .bind(f.group_id)
+    .bind(f.web_visible)
     .fetch_one(&state.pool)
     .await?;
 
@@ -609,6 +616,8 @@ pub struct UpdateForm {
     pub original_name: String,
     #[serde(default, deserialize_with = "super::empty_as_none")]
     pub group_id: Option<i64>,
+    #[serde(default)]
+    pub web_visible: bool,
 }
 
 pub async fn update(
@@ -636,7 +645,7 @@ pub async fn update(
     sqlx::query(
         "UPDATE products SET name=$3, barcode=$4, price=$5, vat_rate=$6, active=$7,
                 kpd=$8, unit=$9, purpose=$10, purchase_price=$11, sku=$12, original_name=$13,
-                group_id = (SELECT id FROM product_groups WHERE id = $14 AND brand_id = $2)
+                group_id = (SELECT id FROM product_groups WHERE id = $14 AND brand_id = $2), web_visible = $15
          WHERE id = $1 AND brand_id = $2",
     )
     .bind(id)
@@ -653,6 +662,7 @@ pub async fn update(
     .bind(f.sku.trim())
     .bind(f.original_name.trim())
     .bind(f.group_id)
+    .bind(f.web_visible)
     .execute(&state.pool)
     .await?;
     row_response(&state, &s, id, "Spremljeno.").await
