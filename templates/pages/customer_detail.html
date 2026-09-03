@@ -1,78 +1,125 @@
 {% extends "shell.html" %}
 {% block title %}{{ name }} — Nimbus POS{% endblock %}
 {% block content %}
-<h1>{{ name }} {% if is_company %}<span class="badge info">pravna osoba</span>{% endif %} {% if is_partner %}<span class="badge info">🤝 partner</span>{% endif %}</h1>
+<a class="back" href="/customers"><svg class="ic"><use href="#i-arrow-left"/></svg> Kupci</a>
+<div class="page-head">
+  <div>
+    <h1>{{ name }}
+      {% if member %}<span class="badge ok">loyalty</span>{% endif %}
+      {% if is_company %}<span class="badge info">tvrtka</span>{% endif %}
+      {% if is_partner %}<span class="badge info">B2B partner</span>{% endif %}
+    </h1>
+    <div class="sub">{% if !phone.is_empty() %}<a href="tel:{{ phone }}" hx-boost="false">{{ phone }}</a> · {% endif %}{% if !email.is_empty() %}{{ email }} · {% endif %}{% if !card.is_empty() %}kartica {{ card }} · {% endif %}kupac od {{ created }}</div>
+  </div>
+  <div class="actions">
+    {% if s.role.can_sell() %}<a class="btn" href="/pos?customer={{ id }}"><svg class="ic"><use href="#i-cart"/></svg> Nova prodaja</a>{% endif %}
+    {% if s.role.can_view_reports() %}<a class="btn secondary" href="/invoices?customer={{ id }}&from=2000-01-01"><svg class="ic"><use href="#i-receipt"/></svg> Svi računi</a>{% endif %}
+  </div>
+</div>
+
+<div class="grid cols-4" style="margin-bottom:1rem">
+  <div class="card stat" style="margin:0"><div class="label">Posjeta</div><div class="value">{{ visits }}</div><div class="sub">{% if !last_visit.is_empty() %}zadnji {{ last_visit }}{% else %}još nije kupovao{% endif %}</div></div>
+  <div class="card stat" style="margin:0"><div class="label">Potrošeno</div><div class="value">{{ total_spent }} €</div><div class="sub">prosjek {{ avg_ticket }} € po posjetu</div></div>
+  <div class="card stat" style="margin:0"><div class="label">Poklon bonovi</div><div class="value">{{ voucher_balance }} €</div><div class="sub">raspoloživo na kartici</div></div>
+  {% if !birthday_label.is_empty() %}<div class="card stat" style="margin:0"><div class="label">Rođendan</div><div class="value" style="font-size:1.15rem">{{ birthday_label }}</div><div class="sub">10 % popusta ±7 dana</div></div>{% endif %}
+</div>
+
 <div class="grid cols-2">
-  <div class="card">
-    <h2>Podaci</h2>
-    <form method="post" action="/customers/{{ id }}">
-      <div class="form-row">
-        <label class="field"><span>Ime / naziv</span><input name="name" value="{{ name }}" required></label>
-        <label class="field"><span>OIB</span><input name="oib" value="{{ oib }}" maxlength="11"></label>
-      </div>
-      <div class="form-row">
-        <label class="field"><span>E-mail</span><input name="email" value="{{ email }}"></label>
-        <label class="field"><span>Telefon</span><input name="phone" value="{{ phone }}"></label>
-      </div>
-      <div class="form-row">
-        <label class="field"><span>Adresa</span><input name="address" value="{{ address }}"></label>
-      </div>
-      <div class="form-row">
-        <label class="field"><span>Loyalty kartica</span><input name="loyalty_card_uid" value="{{ card }}"></label>
-        <label class="field"><span>Rođendan</span><input type="date" name="birthday" value="{{ birthday }}"></label>
-      </div>
-      <div class="form-row">
-        <label style="display:flex;gap:.4rem;align-items:center"><input style="width:auto" type="checkbox" name="is_company" value="true" {% if is_company %}checked{% endif %}> pravna osoba</label>
-        <label style="display:flex;gap:.4rem;align-items:center" title="Prodaja preko platforme: POS nudi naplatu na ovog partnera uz trenutni eRačun (obavezan OIB)"><input style="width:auto" type="checkbox" name="is_partner" value="true" {% if is_partner %}checked{% endif %}> 🤝 partner (platforma)</label>
-        <label style="display:flex;gap:.4rem;align-items:center"><input style="width:auto" type="checkbox" name="gdpr_consent" value="true" {% if !gdpr.is_empty() %}checked{% endif %}> GDPR privola {% if !gdpr.is_empty() %}({{ gdpr }}){% endif %}</label>
-      </div>
-      <button class="btn" type="submit">Spremi</button>
-    </form>
-    <h2 style="margin-top:1.2rem">Popusti</h2>
-    <table class="data">
-      <thead><tr><th>Opis</th><th class="num">%</th><th>Status</th><th></th></tr></thead>
-      <tbody>
-        {% for d in discounts %}
-        <tr><td>{{ d.0 }}</td><td class="num">{{ d.1 }}</td><td>{{ d.2 }}</td><td class="muted">{{ d.3 }}</td></tr>
-        {% endfor %}
-        {% if discounts.is_empty() %}<tr><td colspan="4" class="muted">Nema popusta.</td></tr>{% endif %}
-      </tbody>
-    </table>
-    {% if s.role.can_manage_catalog() %}
-    <form method="post" action="/customers/{{ id }}/discounts" class="form-row" style="margin-top:.7rem">
-      <label class="field"><span>Opis</span><input name="description" required placeholder="npr. Promocija"></label>
-      <label class="field" style="max-width:90px"><span>%</span><input name="percent" required inputmode="decimal"></label>
-      <label class="field" style="max-width:150px"><span>Vrijedi do</span><input type="date" name="expires"></label>
-      <label style="display:flex;gap:.3rem;align-items:center"><input style="width:auto" type="checkbox" name="permanent" value="true"> trajni</label>
-      <button class="btn sm" style="align-self:end" type="submit">Dodaj</button>
-    </form>
-    {% endif %}
+  <div>
+    <div class="card">
+      <h2>Bilješke</h2>
+      <form method="post" action="/customers/{{ id }}" id="cust-form">
+        <textarea name="note" rows="4" placeholder="Formule boje, preferencije, alergije, napomene za frizera…">{{ note }}</textarea>
+        <details style="margin-top:.8rem">
+          <summary class="btn secondary sm" style="list-style:none;cursor:pointer;display:inline-flex"><svg class="ic"><use href="#i-edit"/></svg> Podaci o kupcu</summary>
+          <div style="margin-top:.8rem">
+            <div class="form-row">
+              <label class="field"><span>Ime / naziv</span><input name="name" value="{{ name }}" required></label>
+              <label class="field"><span>Telefon</span><input name="phone" value="{{ phone }}" inputmode="tel"></label>
+            </div>
+            <div class="form-row">
+              <label class="field"><span>E-mail</span><input name="email" value="{{ email }}"></label>
+              <label class="field"><span>Broj loyalty kartice</span><input name="loyalty_card_uid" value="{{ card }}"></label>
+            </div>
+            <div class="form-row">
+              <label class="field"><span>Rođendan</span><input type="date" name="birthday" value="{{ birthday }}"></label>
+              <label class="field"><span>OIB <span class="muted">(za R1 račun)</span></span><input name="oib" value="{{ oib }}" maxlength="11" inputmode="numeric"></label>
+            </div>
+            <label class="field"><span>Adresa</span><input name="address" value="{{ address }}"></label>
+            <div class="check-list">
+              <label class="check"><input type="checkbox" name="gdpr_consent" value="true" {% if !gdpr.is_empty() %}checked{% endif %}> GDPR privola {% if !gdpr.is_empty() %}<span class="muted">({{ gdpr }})</span>{% endif %}</label>
+              <label class="check"><input type="checkbox" name="is_company" value="true" {% if is_company %}checked{% endif %}> Pravna osoba (tvrtka)</label>
+              {% if s.role.can_manage_catalog() %}
+              <label class="check" title="Prodaja preko platforme: kasa nudi naplatu na ovog partnera uz trenutni eRačun (obavezan OIB)"><input type="checkbox" name="is_partner" value="true" {% if is_partner %}checked{% endif %}> B2B partner (platforma, eRačun)</label>
+              {% else %}<input type="hidden" name="is_partner" value="{{ is_partner }}">{% endif %}
+            </div>
+          </div>
+        </details>
+        <div style="display:flex;gap:.5rem;justify-content:flex-end;margin-top:.8rem">
+          {% if s.role.can_manage_catalog() %}
+          <button class="btn ghost sm" type="submit" formaction="/customers/{{ id }}/deactivate" formmethod="post" style="margin-right:auto;color:var(--danger)"
+                  onclick="return confirm('Ukloniti kupca {{ name }} iz popisa? Stari računi ostaju.')"><svg class="ic"><use href="#i-trash"/></svg> Ukloni kupca</button>
+          {% endif %}
+          <button class="btn" type="submit"><svg class="ic"><use href="#i-check"/></svg> Spremi</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="card">
+      <h2>Popusti</h2>
+      <table class="data">
+        <thead><tr><th>Opis</th><th class="num">%</th><th>Status</th><th></th></tr></thead>
+        <tbody>
+          {% for d in discounts %}
+          <tr><td>{{ d.0 }}</td><td class="num">{{ d.1 }}</td><td>
+            {% if d.2 == "trajni" %}<span class="badge ok">trajni</span>{% else if d.2 == "dostupan" %}<span class="badge info">dostupan</span>{% else if d.2 == "iskorišten" %}<span class="badge">iskorišten</span>{% else %}<span class="badge warn">istekao</span>{% endif %}
+          </td><td class="muted">{{ d.3 }}</td></tr>
+          {% endfor %}
+          {% if discounts.is_empty() %}<tr><td colspan="4" class="muted">Nema popusta.{% if card.is_empty() %} Upišite loyalty karticu za trajnih 10 %.{% endif %}</td></tr>{% endif %}
+        </tbody>
+      </table>
+      {% if s.role.can_manage_catalog() %}
+      <details style="margin-top:.7rem">
+        <summary class="btn secondary sm" style="list-style:none;cursor:pointer;display:inline-flex"><svg class="ic"><use href="#i-plus"/></svg> Dodaj popust</summary>
+        <form method="post" action="/customers/{{ id }}/discounts" class="form-row" style="margin-top:.7rem;align-items:flex-end">
+          <label class="field"><span>Opis</span><input name="description" required placeholder="npr. Promocija"></label>
+          <label class="field" style="max-width:90px"><span>%</span><input name="percent" required inputmode="decimal"></label>
+          <label class="field" style="max-width:160px"><span>Vrijedi do <span class="muted">(prazno = bez roka)</span></span><input type="date" name="expires"></label>
+          <label class="check"><input type="checkbox" name="permanent" value="true"> trajni (svaki posjet)</label>
+          <button class="btn sm" type="submit">Dodaj</button>
+        </form>
+        <p class="muted" style="margin:.4rem 0 0">Jednokratni popust troši se pri prvoj kupnji; trajni vrijedi na svakom računu.</p>
+      </details>
+      {% endif %}
+    </div>
   </div>
   <div>
-  <div class="card">
-    <h2>🎁 Poklon bonovi na kartici <span class="muted">(raspoloživo {{ voucher_balance }} €)</span></h2>
-    <table class="data">
-      <thead><tr><th>Bon</th><th>Izdavatelj</th><th class="num">Saldo</th><th>Status</th><th>Vrijedi do</th></tr></thead>
-      <tbody>
-        {% for v in vouchers %}
-        <tr><td><a href="/bonovi/{{ v.0 }}">{{ v.1 }}</a></td><td>{{ v.2 }}</td><td class="num">{{ v.3 }} €</td><td>{{ v.4 }}</td><td>{{ v.5 }}</td></tr>
-        {% endfor %}
-        {% if vouchers.is_empty() %}<tr><td colspan="5" class="muted">Nema bonova. Bon se veže uz karticu pri prodaji na kasi ili na stranici bona.</td></tr>{% endif %}
-      </tbody>
-    </table>
-  </div>
-  <div class="card">
-    <h2>Kupnje <span class="muted">(ukupno {{ total_spent }} €)</span></h2>
-    <table class="data">
-      <thead><tr><th>Račun</th><th>Datum</th><th class="num">Iznos</th></tr></thead>
-      <tbody>
-        {% for p in purchases %}
-        <tr><td><a href="/invoices/{{ p.0 }}">{{ p.1 }}</a></td><td>{{ p.2 }}</td><td class="num">{{ p.3 }} €</td></tr>
-        {% endfor %}
-        {% if purchases.is_empty() %}<tr><td colspan="3" class="muted">Nema kupnji.</td></tr>{% endif %}
-      </tbody>
-    </table>
-  </div>
+    <div class="card">
+      <h2>Kupnje <span class="muted">· zadnjih {{ purchases.len() }}</span></h2>
+      <table class="data">
+        <tbody>
+          {% for p in purchases %}
+          <tr class="clickable" onclick="location.href='/invoices/{{ p.0 }}'">
+            <td><a href="/invoices/{{ p.0 }}"><strong>{{ p.2 }}</strong></a> <span class="muted">{{ p.1 }}</span><br><span class="muted">{{ p.4 }}</span></td>
+            <td class="num" style="vertical-align:top"><strong>{{ p.3 }} €</strong></td>
+          </tr>
+          {% endfor %}
+          {% if purchases.is_empty() %}<tr><td colspan="2"><div class="empty"><svg class="ic"><use href="#i-receipt"/></svg><strong>Nema kupnji</strong>Kupac još nema izdanih računa.</div></td></tr>{% endif %}
+        </tbody>
+      </table>
+    </div>
+    <div class="card">
+      <h2>Poklon bonovi na kartici</h2>
+      <table class="data">
+        <thead><tr><th>Bon</th><th>Izdavatelj</th><th class="num">Saldo</th><th>Status</th><th>Vrijedi do</th></tr></thead>
+        <tbody>
+          {% for v in vouchers %}
+          <tr><td><a href="/bonovi/{{ v.0 }}">{{ v.1 }}</a></td><td>{{ v.2 }}</td><td class="num">{{ v.3 }} €</td><td>{{ v.4 }}</td><td>{{ v.5 }}</td></tr>
+          {% endfor %}
+          {% if vouchers.is_empty() %}<tr><td colspan="5" class="muted">Kupac nema aktivnih poklon bonova.</td></tr>{% endif %}
+        </tbody>
+      </table>
+    </div>
   </div>
 </div>
 {% endblock %}

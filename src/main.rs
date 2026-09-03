@@ -169,6 +169,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/printer/ping", post(handlers::printer::ping))
         // Catalog
         .route("/products", get(handlers::products::list).post(handlers::products::create))
+        .route("/products/groups", post(handlers::products::save_group))
+        .route("/products/groups/{id}/delete", post(handlers::products::delete_group))
+        .route("/products/bulk-group", post(handlers::products::bulk_group))
         .route("/products/{id}", post(handlers::products::update))
         .route("/products/{id}/edit", get(handlers::products::edit_dialog))
         .route("/products/{id}/delete", post(handlers::products::delete))
@@ -208,6 +211,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/customers", get(handlers::customers::list).post(handlers::customers::create))
         .route("/customers/{id}", get(handlers::customers::detail).post(handlers::customers::update))
         .route("/customers/{id}/discounts", post(handlers::customers::add_discount))
+        .route("/customers/{id}/deactivate", post(handlers::customers::deactivate))
         // Ordering
         .route("/orders", get(handlers::orders::list).post(handlers::orders::create))
         .route("/orders/{id}", get(handlers::orders::detail))

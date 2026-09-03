@@ -1,7 +1,7 @@
 {% extends "shell.html" %}
 {% block title %}Narudžbe — Nimbus POS{% endblock %}
 {% block content %}
-<h1>Narudžbe robe — {{ s.office_name }}</h1>
+<div class="page-head"><div><h1>Narudžbe robe</h1><div class="sub">{{ s.office_name }}</div></div></div>
 <div class="grid cols-2">
   <div class="card">
     <h2>Nova narudžba</h2>
@@ -22,10 +22,9 @@
       <label class="field"><span>Napomena</span><input name="note" placeholder="npr. tjedna dopuna"></label>
       <label style="display:flex;gap:.4rem;align-items:center;margin-bottom:.8rem">
         <input style="width:auto" type="checkbox" name="auto_fill" value="true" checked>
-        automatski dodaj sve ispod željene zalihe
+        dodaj sve artikle ispod željene zalihe
       </label>
-      <p class="muted">Interna narudžba pri isporuci razdužuje izvor i stvara međuskladišnicu (ista tvrtka)
-      ili otpremnicu + automatski B2B eRačun (druga tvrtka). Vanjska pri zaprimanju stvara primku s nabavnim cijenama.</p>
+      <p class="muted">Interna narudžba (iz skladišta / druge poslovnice) pri isporuci automatski radi robne dokumente; vanjska pri zaprimanju stvara primku.</p>
       <button class="btn" type="submit">Kreiraj narudžbu</button>
     </form>
   </div>
@@ -38,7 +37,7 @@
           {% for p in low_stock %}
           <tr><td>{{ p.1 }}</td><td class="num">{{ p.2 }}</td><td class="num">{{ p.3 }}</td></tr>
           {% endfor %}
-          {% if low_stock.is_empty() %}<tr><td colspan="3" class="muted">Sve zalihe su na razini. 👍</td></tr>{% endif %}
+          {% if low_stock.is_empty() %}<tr><td colspan="3" class="muted">Nema artikala s niskom zalihom.</td></tr>{% endif %}
         </tbody>
       </table>
     </div>
@@ -46,10 +45,16 @@
 </div>
 
 <div class="card">
-  <form class="toolbar" method="get" action="/orders" style="margin-bottom:.6rem">
-    <h2 style="margin:0">Sve narudžbe</h2>
+  <form class="toolbar" method="get" action="/orders" style="margin-bottom:.6rem"
+        hx-get="/orders" hx-trigger="change" hx-target="#orders-list" hx-select="#orders-list" hx-swap="outerHTML" hx-push-url="true">
+    <h2 style="margin:0">Narudžbe</h2>
     <div class="grow"></div>
-    <select name="st" style="max-width:220px" onchange="this.form.requestSubmit()">
+    <select name="office" style="max-width:220px">
+      <option value="" {% if office == s.office_id %}selected{% endif %}>{{ s.office_name }}</option>
+      <option value="all" {% if office == 0 %}selected{% endif %}>sve poslovnice</option>
+      {% for o in offices %}{% if o.0 != s.office_id %}<option value="{{ o.0 }}" {% if office == o.0 %}selected{% endif %}>{{ o.1 }}</option>{% endif %}{% endfor %}
+    </select>
+    <select name="st" style="max-width:200px">
       <option value="">svi statusi</option>
       <option value="draft" {% if st == "draft" %}selected{% endif %}>u pripremi</option>
       <option value="ordered" {% if st == "ordered" %}selected{% endif %}>naručeno</option>
@@ -58,29 +63,33 @@
       <option value="cancelled" {% if st == "cancelled" %}selected{% endif %}>otkazano</option>
     </select>
   </form>
+  <div id="orders-list">
   <div class="table-wrap">
     <table class="data">
-      <thead><tr><th>#</th><th>Poslovnica</th><th>Izvor</th><th>Status</th><th class="num">Stavki</th><th>Kreirano</th><th></th></tr></thead>
+      <thead><tr><th>#</th><th class="hide-sm">Poslovnica</th><th>Izvor</th><th>Status</th><th class="num hide-sm">Artikala</th><th>Datum</th><th></th></tr></thead>
       <tbody>
         {% for o in rows %}
-        <tr>
+        <tr class="clickable" onclick="if(!event.target.closest('a'))location.href='/orders/{{ o.0 }}'">
           <td><a href="/orders/{{ o.0 }}"><strong>#{{ o.0 }}</strong></a></td>
-          <td>{{ o.1 }}</td>
+          <td class="hide-sm">{{ o.1 }}</td>
           <td>{{ o.6 }}</td>
           <td>
             {% if o.2 == "delivered" %}<span class="badge ok">{{ o.3 }}</span>
             {% else if o.2 == "cancelled" %}<span class="badge err">{{ o.3 }}</span>
             {% else if o.2 == "approved" %}<span class="badge info">{{ o.3 }}</span>
+            {% else if o.2 == "draft" %}<span class="badge">{{ o.3 }}</span>
             {% else %}<span class="badge warn">{{ o.3 }}</span>{% endif %}
           </td>
-          <td class="num">{{ o.4 }}</td>
-          <td>{{ o.5 }}</td>
-          <td style="text-align:right"><a class="btn secondary sm" href="/orders/{{ o.0 }}">Otvori ›</a></td>
+          <td class="num hide-sm">{{ o.4 }}</td>
+          <td style="white-space:nowrap">{{ o.5 }}</td>
+          <td style="text-align:right"><svg class="ic" style="color:var(--text-2)"><use href="#i-chevron-right"/></svg></td>
         </tr>
         {% endfor %}
-        {% if rows.is_empty() %}<tr><td colspan="7" class="muted">Nema narudžbi{% if !st.is_empty() %} u odabranom statusu{% endif %}.</td></tr>{% endif %}
+        {% if rows.is_empty() %}<tr><td colspan="7"><div class="empty"><svg class="ic"><use href="#i-truck"/></svg><strong>Nema narudžbi</strong>{% if !st.is_empty() %}Nema narudžbi u odabranom statusu.{% else %}Kreirajte prvu narudžbu iznad.{% endif %}</div></td></tr>{% endif %}
       </tbody>
     </table>
+    {% include "partials/pager.html" %}
+  </div>
   </div>
 </div>
 

@@ -75,12 +75,24 @@ struct OrdersPage {
     sources: Vec<(i64, String, bool)>,
     /// Active status filter ("" = all).
     st: String,
+    /// Office filter: 0 = all offices of the brand.
+    office: i64,
+    offices: Vec<(i64, String)>,
+    count: i64,
+    page: i64,
+    pages: i64,
+    qs: String,
 }
 
 #[derive(Deserialize)]
 pub struct ListQuery {
     #[serde(default)]
     pub st: String,
+    /// "" = this office (default), "all" = every office, or an office id.
+    #[serde(default)]
+    pub office: String,
+    #[serde(default)]
+    pub page: i64,
 }
 
 pub async fn list(
@@ -92,6 +104,22 @@ pub async fn list(
         "draft" | "ordered" | "approved" | "delivered" | "cancelled" => q.st.as_str(),
         _ => "",
     };
+    let office: i64 = match q.office.as_str() {
+        "all" => 0,
+        "" => s.office_id,
+        v => v.parse().unwrap_or(s.office_id),
+    };
+    const PAGE: i64 = 30;
+    let page = q.page.max(1);
+    let (count,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM orders o JOIN companies cx ON cx.id = o.company_id
+         WHERE cx.brand_id = $1 AND ($2 = '' OR o.status::text = $2) AND ($3::bigint = 0 OR o.office_id = $3::bigint)",
+    )
+    .bind(s.brand_id).bind(st).bind(office)
+    .fetch_one(&state.pool)
+    .await?;
+    let pages = ((count + PAGE - 1) / PAGE).max(1);
+    let page = page.min(pages);
     let rows: Vec<(i64, String, String, i64, chrono::DateTime<chrono::Utc>, Option<String>, Option<String>)> = sqlx::query_as(
         "SELECT o.id, ofc.name, o.status::text, COUNT(oi.product_id), o.created_at, sup.name, src.name
          FROM orders o
@@ -100,11 +128,20 @@ pub async fn list(
          LEFT JOIN suppliers sup ON sup.id = o.supplier_id
          LEFT JOIN offices src ON src.id = o.source_office_id
          JOIN companies cx ON cx.id = o.company_id
-         WHERE cx.brand_id = $1 AND ($2 = '' OR o.status::text = $2)
-         GROUP BY o.id, ofc.name, sup.name, src.name ORDER BY o.id DESC LIMIT 100",
+         WHERE cx.brand_id = $1 AND ($2 = '' OR o.status::text = $2) AND ($3::bigint = 0 OR o.office_id = $3::bigint)
+         GROUP BY o.id, ofc.name, sup.name, src.name ORDER BY o.id DESC LIMIT $4 OFFSET $5",
     )
     .bind(s.brand_id)
     .bind(st)
+    .bind(office)
+    .bind(PAGE)
+    .bind((page - 1) * PAGE)
+    .fetch_all(&state.pool)
+    .await?;
+    let offices: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT o.id, o.name FROM offices o JOIN companies c ON c.id = o.company_id WHERE c.brand_id = $1 AND o.active ORDER BY o.name",
+    )
+    .bind(s.brand_id)
     .fetch_all(&state.pool)
     .await?;
 
@@ -154,6 +191,12 @@ pub async fn list(
         suppliers,
         sources,
         st: st.into(),
+        office,
+        offices,
+        count,
+        page,
+        pages,
+        qs: format!("st={}&office={}", st, if office == 0 { "all".to_string() } else { office.to_string() }),
     })
 }
 

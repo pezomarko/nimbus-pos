@@ -15,6 +15,11 @@
       <div class="form-row">
         <label class="field" style="max-width:130px"><span>Cijena € (s PDV-om)</span><input name="price" value="{{ p.price_raw }}" inputmode="decimal" required></label>
         <label class="field" style="max-width:90px"><span>PDV %</span><input name="vat_rate" value="{{ p.vat }}" inputmode="decimal"></label>
+        <label class="field"><span>Grupa (kartica na kasi)</span>
+          <select name="group_id">
+            <option value="">— bez grupe —</option>
+            {% for gr in groups %}<option value="{{ gr.id }}" {% if p.group_id.unwrap_or(-1) == gr.id %}selected{% endif %}>{{ gr.name }}</option>{% endfor %}
+          </select></label>
       </div>
       <div class="form-row">
         <div class="field kpd-picker" style="max-width:320px"><span>KPD šifra (eRačun)</span>

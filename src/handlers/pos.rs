@@ -260,7 +260,17 @@ pub struct GridQuery {
     pub g: i64,
 }
 
-pub async fn screen(State(state): State<AppState>, s: Session) -> AppResult<Html<String>> {
+#[derive(Deserialize, Default)]
+pub struct ScreenQuery {
+    #[serde(default, deserialize_with = "super::empty_as_none")]
+    pub customer: Option<i64>,
+}
+
+pub async fn screen(
+    State(state): State<AppState>,
+    s: Session,
+    Query(sq): Query<ScreenQuery>,
+) -> AppResult<Html<String>> {
     s.require(s.role.can_sell())?;
     let groups = load_groups(&state, s.office_id).await?;
     // Open on the first service group (Šišanje…); the browser remembers the
@@ -268,7 +278,7 @@ pub async fn screen(State(state): State<AppState>, s: Session) -> AppResult<Html
     // (or without services) show everything, grouped.
     let g = groups.iter().find(|c| c.kind == "service" && c.id > 0).map(|c| c.id).unwrap_or(0);
     let items = load_grid(&state, s.office_id, "", "", g).await?;
-    let cart = build_cart_view(&state, &s, &CartForm::default(), vec![]).await?;
+    let cart = build_cart_view(&state, &s, &CartForm { customer_id: sq.customer, ..CartForm::default() }, vec![]).await?;
     let cart_html = cart.render().map_err(|e| AppError::Bad(e.to_string()))?;
     let voucher_prefix = super::vouchers::brand_cfg(&state.pool, s.brand_id).await?.prefix;
     super::html(PosPage {

@@ -1,12 +1,19 @@
 <div class="card" id="users-card">
-  <h2>Korisnici</h2>
-  <p class="muted" style="margin-top:-.4rem">Aktivni korisnici su odmah dostupni za brzu izmjenu operatera na kasi — za izdavanje računa operater mora imati OIB.</p>
+  <div class="page-head" style="margin-bottom:.5rem">
+    <h2 style="margin:0">Korisnici</h2>
+    <div class="actions">
+      <label class="search-field" style="min-width:200px"><svg class="ic"><use href="#i-search"/></svg><input type="search" placeholder="Traži korisnika…" oninput="nimbusFilterUsers(this.value)" autocomplete="off"></label>
+      <label class="check"><input type="checkbox" id="show-blocked" onchange="nimbusFilterUsers()"> prikaži blokirane</label>
+      <button class="btn sm" type="button" onclick="nimbusNewUser();document.getElementById('user-details').open=true;document.getElementById('user-form').scrollIntoView({behavior:'smooth'});document.getElementById('user-form').elements['username'].focus()"><svg class="ic"><use href="#i-plus"/></svg> Dodaj korisnika</button>
+    </div>
+  </div>
+  <p class="muted" style="margin-top:0">Aktivni korisnici su odmah dostupni za brzu izmjenu operatera na kasi — za izdavanje računa operater mora imati OIB.</p>
   <div class="table-wrap">
-    <table class="data">
+    <table class="data" id="users-table">
       <thead><tr><th>Ime</th><th>Uloga</th><th>Poslovnica</th><th>Status</th><th></th></tr></thead>
       <tbody>
         {% for u in users %}
-        <tr>
+        <tr data-name="{{ u.name }} {{ u.username }}" data-active="{{ u.active }}"{% if !u.active %} hidden{% endif %}>
           <td>
             <div class="user-cell">
               <span class="avatar av-{{ u.tone }}{% if !u.active %} is-off{% endif %}">{{ u.initials }}</span>
@@ -17,14 +24,14 @@
           <td>{{ u.office }}</td>
           <td>
             {% if u.active %}<span class="badge ok">aktivan</span>{% else %}<span class="badge err">blokiran</span>{% endif %}
-            {% if u.active && u.oib.is_empty() && u.role_value != "accountant" %}<span class="badge err" title="Fiskalizacija traži OIB operatera — bez njega ne može izdavati račune ni biti odabran na kasi">bez OIB-a</span>{% endif %}
+            {% if u.active && u.oib.is_empty() && u.role_value != "accountant" %}<span class="badge err" title="Fiskalizacija traži OIB operatera — bez njega ne može izdavati račune ni biti odabran na kasi">nedostaje OIB</span>{% endif %}
           </td>
           <td style="white-space:nowrap;text-align:right">
             <button class="btn secondary sm" type="button" onclick="nimbusEditUser(this)"
                     data-id="{{ u.id }}" data-username="{{ u.username }}" data-name="{{ u.name }}"
                     data-oib="{{ u.oib }}" data-role="{{ u.role_value }}" data-office="{{ u.office_id }}"
-                    data-active="{{ u.active }}">Uredi</button>
-            <button class="btn secondary sm" type="button"
+                    data-active="{{ u.active }}"><svg class="ic"><use href="#i-edit"/></svg> Uredi</button>
+            <button class="btn ghost sm" type="button"
                     hx-post="/admin/users/{{ u.id }}/toggle" hx-target="#users-card" hx-swap="outerHTML">
               {% if u.active %}Blokiraj{% else %}Aktiviraj{% endif %}</button>
           </td>
@@ -33,18 +40,18 @@
       </tbody>
     </table>
   </div>
-  <details id="user-details" style="margin-top:.7rem">
-    <summary class="btn secondary sm" style="list-style:none;cursor:pointer;display:inline-block">Novi korisnik / promjena</summary>
-    <form id="user-form" hx-post="/admin/users" hx-target="#users-card" hx-swap="outerHTML" style="margin-top:.6rem">
+  <details id="user-details" style="margin-top:.8rem">
+    <summary class="btn secondary sm" style="list-style:none;cursor:pointer;display:inline-flex">Obrazac korisnika</summary>
+    <form id="user-form" hx-post="/admin/users" hx-target="#users-card" hx-swap="outerHTML" style="margin-top:.7rem">
       <p class="muted" id="user-form-label" style="margin:0 0 .4rem"></p>
+      <input type="hidden" name="id">
       <div class="form-row">
-        <label class="field" style="max-width:120px"><span>ID (prazno = novi)</span><input name="id"></label>
         <label class="field"><span>Korisničko ime</span><input name="username"></label>
         <label class="field"><span>Lozinka (min. 8)</span><input type="password" name="password" autocomplete="new-password"></label>
       </div>
       <div class="form-row">
         <label class="field"><span>Ime i prezime</span><input name="display_name" required></label>
-        <label class="field"><span>OIB operatera (fiskalizacija)</span><input name="oib" maxlength="11"></label>
+        <label class="field"><span>OIB operatera (fiskalizacija)</span><input name="oib" maxlength="11" inputmode="numeric"></label>
         <label class="field"><span>Uloga</span>
           <select name="role">
             <option value="cashier">Blagajnik</option>
@@ -61,7 +68,7 @@
           </select>
         </label>
       </div>
-      <label style="display:flex;gap:.4rem;align-items:center;margin-bottom:.7rem"><input style="width:auto" type="checkbox" name="active" value="true" checked> aktivan</label>
+      <label class="check" style="margin-bottom:.7rem"><input type="checkbox" name="active" value="true" checked> aktivan</label>
       <div style="display:flex;gap:.5rem">
         <button class="btn" type="submit">Spremi korisnika</button>
         <button class="btn secondary" type="button" onclick="nimbusNewUser()">Novi (očisti)</button>

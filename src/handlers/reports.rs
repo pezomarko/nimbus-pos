@@ -18,9 +18,19 @@ struct ReportsPage {
     active: &'static str,
     from: String,
     to: String,
+    office: i64,
+    offices: Vec<(i64, String)>,
     grand_total: String,
     grand_count: i64,
     avg: String,
+    services_total: String,
+    products_total: String,
+    tips_total: String,
+    /// Change vs. the previous period of the same length ("" when no data).
+    delta_total: String,
+    delta_count: String,
+    delta_up: bool,
+    prev_label: String,
     /// Quick ranges: (label, from, to) — a chip is highlighted when it matches.
     presets: Vec<(&'static str, String, String)>,
     /// Default month for the Naplata B2B export (previous month, "YYYY-MM").
@@ -28,16 +38,23 @@ struct ReportsPage {
     /// Time series carry a 0–100 share of the period maximum for the bars.
     by_day: Vec<(String, String, i64, i64)>,
     by_month: Vec<(String, String, i64, i64)>,
+    by_hour: Vec<(String, String, i64, i64)>,
     by_company: Vec<(String, String, i64)>,
     by_office: Vec<(String, String, i64)>,
     by_payment: Vec<(String, String, i64)>,
-    by_user: Vec<(String, String, i64)>,
+    /// name, invoices, services €, products €, total €, avg €
+    by_user: Vec<(String, i64, String, String, String, String)>,
+    top_services: Vec<(String, String, String)>,
+    top_products: Vec<(String, String, String)>,
+    qs: String,
 }
 
 #[derive(Deserialize)]
 pub struct ReportQuery {
     pub from: Option<String>,
     pub to: Option<String>,
+    #[serde(default)]
+    pub office: i64,
 }
 
 /// Scale each amount to the row maximum (0–100) for the in-table bars;
@@ -57,6 +74,18 @@ fn with_bars(rows: Vec<(String, Decimal, i64)>) -> Vec<(String, String, i64, i64
         .collect()
 }
 
+fn pct_delta(cur: Decimal, prev: Decimal) -> String {
+    if prev.is_zero() {
+        return String::new();
+    }
+    let d = round2((cur - prev) * Decimal::from(100) / prev);
+    format!("{}{} %", if d >= Decimal::ZERO { "+" } else { "" }, d.normalize())
+}
+
+/// Shared WHERE for every aggregation (brand, Zagreb-local date range, optional office).
+const W: &str = "cx.brand_id = $1 AND (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date BETWEEN $2::date AND $3::date
+                 AND ($4::bigint = 0 OR i.office_id = $4::bigint)";
+
 pub async fn overview(
     State(state): State<AppState>,
     s: Session,
@@ -70,6 +99,7 @@ pub async fn overview(
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| month_start.to_string());
     let to = q.to.filter(|v| !v.is_empty()).unwrap_or_else(|| today.to_string());
+    let office = q.office;
 
     let week_start = today - chrono::Duration::days(today.weekday().num_days_from_monday() as i64);
     let prev_month_end = month_start - chrono::Duration::days(1);
@@ -77,86 +107,165 @@ pub async fn overview(
     let year_start = today.with_ordinal0(0).unwrap_or(today);
     let presets: Vec<(&'static str, String, String)> = vec![
         ("Danas", today.to_string(), today.to_string()),
+        ("Jučer", (today - chrono::Duration::days(1)).to_string(), (today - chrono::Duration::days(1)).to_string()),
         ("Ovaj tjedan", week_start.to_string(), today.to_string()),
         ("Ovaj mjesec", month_start.to_string(), today.to_string()),
         ("Prošli mjesec", prev_month_start.to_string(), prev_month_end.to_string()),
         ("Ova godina", year_start.to_string(), today.to_string()),
     ];
 
-    // All aggregations run over the same filtered set: company-wide, storno included
-    // (reversals net out of totals, matching bookkeeping expectations). Breakdown
-    // tables rank by amount; time series keep chronological order.
     macro_rules! agg {
         ($label_expr:literal, $join:literal, $group:literal, $order:literal) => {
             sqlx::query_as::<_, (String, Option<Decimal>, i64)>(&format!(
                 "SELECT {}, SUM(i.total), COUNT(*) FROM invoices i JOIN companies cx ON cx.id = i.company_id {}
-                 WHERE cx.brand_id = $1 AND i.issued_at >= $2::date AND i.issued_at < ($3::date + 1)
-                 GROUP BY {} ORDER BY {}",
+                 WHERE {W} GROUP BY {} ORDER BY {}",
                 $label_expr, $join, $group, $order
             ))
             .bind(s.brand_id)
             .bind(&from)
             .bind(&to)
+            .bind(office)
             .fetch_all(&state.pool)
         };
     }
 
-    let (grand_total, grand_count): (Option<Decimal>, i64) = sqlx::query_as(
-        "SELECT SUM(i.total), COUNT(*) FROM invoices i JOIN companies cx ON cx.id = i.company_id
-         WHERE cx.brand_id = $1 AND issued_at >= $2::date AND issued_at < ($3::date + 1)",
-    )
-    .bind(s.brand_id)
-    .bind(&from)
-    .bind(&to)
+    let (grand_total, grand_count, tips_total): (Option<Decimal>, i64, Option<Decimal>) = sqlx::query_as(&format!(
+        "SELECT SUM(i.total), COUNT(*), SUM(i.tip_amount) FROM invoices i JOIN companies cx ON cx.id = i.company_id WHERE {W}"
+    ))
+    .bind(s.brand_id).bind(&from).bind(&to).bind(office)
     .fetch_one(&state.pool)
     .await?;
     let grand_total = grand_total.unwrap_or_default();
-    let avg = if grand_count > 0 {
-        round2(grand_total / Decimal::from(grand_count))
-    } else {
-        Decimal::ZERO
+    let avg = if grand_count > 0 { round2(grand_total / Decimal::from(grand_count)) } else { Decimal::ZERO };
+
+    // Previous period of the same length, for the deltas.
+    let (prev_total, prev_count, prev_from, prev_to) = {
+        let f = chrono::NaiveDate::parse_from_str(&from, "%Y-%m-%d").unwrap_or(today);
+        let t = chrono::NaiveDate::parse_from_str(&to, "%Y-%m-%d").unwrap_or(today);
+        let len = (t - f).num_days().max(0) + 1;
+        let pf = f - chrono::Duration::days(len);
+        let pt = f - chrono::Duration::days(1);
+        let (pv, pc): (Option<Decimal>, i64) = sqlx::query_as(&format!(
+            "SELECT SUM(i.total), COUNT(*) FROM invoices i JOIN companies cx ON cx.id = i.company_id WHERE {W}"
+        ))
+        .bind(s.brand_id).bind(pf.to_string()).bind(pt.to_string()).bind(office)
+        .fetch_one(&state.pool)
+        .await?;
+        (pv.unwrap_or_default(), pc, pf, pt)
     };
 
-    // Grouped by the real (Zagreb) date, not its formatted string — 'DD.MM.YYYY'
-    // sorts by day-of-month first and shuffles multi-month ranges.
-    let by_day: Vec<(chrono::NaiveDate, Option<Decimal>, i64)> = sqlx::query_as(
+    // Services vs products, invoice discount distributed proportionally over lines.
+    let split: Vec<(bool, Option<Decimal>)> = sqlx::query_as(&format!(
+        "SELECT COALESCE(p.is_service, true) AS svc,
+                SUM(ii.line_total * i.total / NULLIF(sub.total_lines, 0))
+         FROM invoice_items ii
+         JOIN invoices i ON i.id = ii.invoice_id
+         JOIN companies cx ON cx.id = i.company_id
+         JOIN (SELECT invoice_id, SUM(line_total) AS total_lines FROM invoice_items GROUP BY invoice_id) sub ON sub.invoice_id = i.id
+         LEFT JOIN products p ON p.id = ii.product_id
+         WHERE {W} GROUP BY 1"
+    ))
+    .bind(s.brand_id).bind(&from).bind(&to).bind(office)
+    .fetch_all(&state.pool)
+    .await?;
+    let services_total = split.iter().filter(|r| r.0).filter_map(|r| r.1).sum::<Decimal>();
+    let products_total = split.iter().filter(|r| !r.0).filter_map(|r| r.1).sum::<Decimal>();
+
+    let by_day: Vec<(chrono::NaiveDate, Option<Decimal>, i64)> = sqlx::query_as(&format!(
         "SELECT (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date, SUM(i.total), COUNT(*)
-         FROM invoices i JOIN companies cx ON cx.id = i.company_id
-         WHERE cx.brand_id = $1 AND i.issued_at >= $2::date AND i.issued_at < ($3::date + 1)
-         GROUP BY 1 ORDER BY 1 DESC",
-    )
-    .bind(s.brand_id)
-    .bind(&from)
-    .bind(&to)
+         FROM invoices i JOIN companies cx ON cx.id = i.company_id WHERE {W} GROUP BY 1 ORDER BY 1 DESC"
+    ))
+    .bind(s.brand_id).bind(&from).bind(&to).bind(office)
+    .fetch_all(&state.pool)
+    .await?;
+    let by_hour: Vec<(i32, Option<Decimal>, i64)> = sqlx::query_as(&format!(
+        "SELECT EXTRACT(hour FROM i.issued_at AT TIME ZONE 'Europe/Zagreb')::int, SUM(i.total), COUNT(*)
+         FROM invoices i JOIN companies cx ON cx.id = i.company_id WHERE {W} GROUP BY 1 ORDER BY 1"
+    ))
+    .bind(s.brand_id).bind(&from).bind(&to).bind(office)
     .fetch_all(&state.pool)
     .await?;
     let by_month = agg!("to_char(i.issued_at AT TIME ZONE 'Europe/Zagreb', 'YYYY-MM')", "", "1", "1 DESC").await?;
     let by_office = agg!("o.name", "JOIN offices o ON o.id = i.office_id", "o.name", "2 DESC NULLS LAST").await?;
     let by_company = agg!("cx.name", "", "cx.name", "2 DESC NULLS LAST").await?;
-    // Payment methods net of the voucher part (a voucher is not money taken
-    // that day); the drawn voucher amounts get their own row.
-    let by_payment: Vec<(String, Option<Decimal>, i64)> = sqlx::query_as(
+    let by_payment: Vec<(String, Option<Decimal>, i64)> = sqlx::query_as(&format!(
         "SELECT i.payment_method::text, SUM(i.total - i.voucher_amount), COUNT(*)
          FROM invoices i JOIN companies cx ON cx.id = i.company_id
-         WHERE cx.brand_id = $1 AND i.issued_at >= $2::date AND i.issued_at < ($3::date + 1)
-           AND (i.voucher_amount = 0 OR i.total - i.voucher_amount <> 0)
-         GROUP BY 1 ORDER BY 2 DESC NULLS LAST",
-    )
-    .bind(s.brand_id)
-    .bind(&from)
-    .bind(&to)
+         WHERE {W} AND (i.voucher_amount = 0 OR i.total - i.voucher_amount <> 0)
+         GROUP BY 1 ORDER BY 2 DESC NULLS LAST"
+    ))
+    .bind(s.brand_id).bind(&from).bind(&to).bind(office)
     .fetch_all(&state.pool)
     .await?;
-    let (voucher_sum, voucher_n): (Option<Decimal>, i64) = sqlx::query_as(
+    let (voucher_sum, voucher_n): (Option<Decimal>, i64) = sqlx::query_as(&format!(
         "SELECT SUM(i.voucher_amount), COUNT(*) FROM invoices i JOIN companies cx ON cx.id = i.company_id
-         WHERE cx.brand_id = $1 AND i.issued_at >= $2::date AND i.issued_at < ($3::date + 1) AND i.voucher_amount <> 0",
-    )
-    .bind(s.brand_id)
-    .bind(&from)
-    .bind(&to)
+         WHERE {W} AND i.voucher_amount <> 0"
+    ))
+    .bind(s.brand_id).bind(&from).bind(&to).bind(office)
     .fetch_one(&state.pool)
     .await?;
-    let by_user = agg!("u.display_name", "JOIN users u ON u.id = i.user_id", "u.display_name", "2 DESC NULLS LAST").await?;
+
+    // Per employee: invoices, services, products (discount-scaled), total.
+    let by_user_rows: Vec<(String, i64, Option<Decimal>, Option<Decimal>, Option<Decimal>)> = sqlx::query_as(&format!(
+        "SELECT u.display_name, COUNT(DISTINCT i.id),
+                SUM(CASE WHEN COALESCE(p.is_service, true) THEN ii.line_total * i.total / NULLIF(sub.total_lines, 0) END),
+                SUM(CASE WHEN NOT COALESCE(p.is_service, true) THEN ii.line_total * i.total / NULLIF(sub.total_lines, 0) END),
+                SUM(ii.line_total * i.total / NULLIF(sub.total_lines, 0))
+         FROM invoice_items ii
+         JOIN invoices i ON i.id = ii.invoice_id
+         JOIN companies cx ON cx.id = i.company_id
+         JOIN users u ON u.id = i.user_id
+         JOIN (SELECT invoice_id, SUM(line_total) AS total_lines FROM invoice_items GROUP BY invoice_id) sub ON sub.invoice_id = i.id
+         LEFT JOIN products p ON p.id = ii.product_id
+         WHERE {W} GROUP BY u.display_name ORDER BY 5 DESC NULLS LAST"
+    ))
+    .bind(s.brand_id).bind(&from).bind(&to).bind(office)
+    .fetch_all(&state.pool)
+    .await?;
+    let by_user = by_user_rows
+        .into_iter()
+        .map(|(name, n, svc, prod, total)| {
+            let total = total.unwrap_or_default();
+            let avg = if n > 0 { round2(total / Decimal::from(n)) } else { Decimal::ZERO };
+            (name, n, eur(svc.unwrap_or_default()), eur(prod.unwrap_or_default()), eur(total), eur(avg))
+        })
+        .collect();
+
+    // Top services and products by revenue (names as sold).
+    let top_sql = format!(
+        "SELECT ii.name, SUM(ii.quantity), SUM(ii.line_total * i.total / NULLIF(sub.total_lines, 0))
+         FROM invoice_items ii
+         JOIN invoices i ON i.id = ii.invoice_id
+         JOIN companies cx ON cx.id = i.company_id
+         JOIN (SELECT invoice_id, SUM(line_total) AS total_lines FROM invoice_items GROUP BY invoice_id) sub ON sub.invoice_id = i.id
+         LEFT JOIN products p ON p.id = ii.product_id
+         WHERE {W} AND COALESCE(p.is_service, true) = $5 AND i.reversal_of IS NULL
+         GROUP BY ii.name ORDER BY 3 DESC NULLS LAST LIMIT 12"
+    );
+    let fmt_top = |rows: Vec<(String, Option<Decimal>, Option<Decimal>)>| {
+        rows.into_iter()
+            .map(|(n, q, v)| (n, q.unwrap_or_default().normalize().to_string(), eur(v.unwrap_or_default())))
+            .collect::<Vec<_>>()
+    };
+    let top_services = fmt_top(
+        sqlx::query_as::<_, (String, Option<Decimal>, Option<Decimal>)>(&top_sql)
+            .bind(s.brand_id).bind(&from).bind(&to).bind(office).bind(true)
+            .fetch_all(&state.pool)
+            .await?,
+    );
+    let top_products = fmt_top(
+        sqlx::query_as::<_, (String, Option<Decimal>, Option<Decimal>)>(&top_sql)
+            .bind(s.brand_id).bind(&from).bind(&to).bind(office).bind(false)
+            .fetch_all(&state.pool)
+            .await?,
+    );
+
+    let offices: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT o.id, o.name FROM offices o JOIN companies c ON c.id = o.company_id WHERE c.brand_id = $1 AND o.active ORDER BY o.name",
+    )
+    .bind(s.brand_id)
+    .fetch_all(&state.pool)
+    .await?;
 
     let fmt = |rows: Vec<(String, Option<Decimal>, i64)>| {
         rows.into_iter().map(|(k, v, n)| (k, eur(v.unwrap_or_default()), n)).collect::<Vec<_>>()
@@ -174,15 +283,27 @@ pub async fn overview(
     if voucher_n > 0 {
         by_payment.push(("Poklon bon (iskorišteno)".to_string(), eur(voucher_sum.unwrap_or_default()), voucher_n));
     }
+    let delta_total = pct_delta(grand_total, prev_total);
+    let delta_count = if prev_count > 0 { format!("{}{}", if grand_count >= prev_count { "+" } else { "" }, grand_count - prev_count) } else { String::new() };
 
     super::html(ReportsPage {
         s,
         active: "reports",
+        qs: format!("from={from}&to={to}&office={office}"),
         from,
         to,
+        office,
+        offices,
         grand_total: eur(grand_total),
         grand_count,
         avg: eur(avg),
+        services_total: eur(services_total),
+        products_total: eur(products_total),
+        tips_total: eur(tips_total.unwrap_or_default()),
+        delta_up: grand_total >= prev_total,
+        delta_total,
+        delta_count,
+        prev_label: format!("{} — {}", prev_from.format("%d.%m."), prev_to.format("%d.%m.")),
         presets,
         naplata_month: prev_month_start.format("%Y-%m").to_string(),
         by_day: with_bars(
@@ -191,11 +312,19 @@ pub async fn overview(
                 .map(|(d, v, n)| (d.format("%d.%m.%y").to_string(), v.unwrap_or_default(), n))
                 .collect(),
         ),
+        by_hour: with_bars(
+            by_hour
+                .into_iter()
+                .map(|(h, v, n)| (format!("{h:02}–{:02} h", h + 1), v.unwrap_or_default(), n))
+                .collect(),
+        ),
         by_month: with_bars(plain(by_month)),
         by_company: fmt(by_company),
         by_office: fmt(by_office),
         by_payment,
-        by_user: fmt(by_user),
+        by_user,
+        top_services,
+        top_products,
     })
 }
 

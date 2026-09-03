@@ -299,8 +299,14 @@ struct DetailPage {
     rows: Vec<ItemRow>,
     q: String,
     show: String,
+    g: i64,
+    groups: Vec<super::products::GroupRow>,
     priced: i64,
     total: i64,
+    count: i64,
+    page: i64,
+    pages: i64,
+    qs: String,
 }
 
 #[derive(Deserialize)]
@@ -310,6 +316,10 @@ pub struct DetailQuery {
     /// "" = all products, "in" = only on the list, "out" = only off the list.
     #[serde(default)]
     pub show: String,
+    #[serde(default)]
+    pub g: i64,
+    #[serde(default)]
+    pub page: i64,
 }
 
 pub async fn detail(
@@ -325,23 +335,31 @@ pub async fn detail(
         "in" | "out" => dq.show.as_str(),
         _ => "",
     };
-    let rows: Vec<(i64, String, Decimal, Option<Decimal>, bool, bool, String, Option<i64>)> = sqlx::query_as(
-        "SELECT p.id, p.name, p.price, pli.price, (pli.product_id IS NOT NULL),
-                p.is_service, p.icon, extract(epoch FROM pi.updated_at)::bigint
-         FROM products p
+    const PAGE: i64 = 60;
+    let page = dq.page.max(1);
+    let filter = "FROM products p
          LEFT JOIN price_list_items pli ON pli.product_id = p.id AND pli.price_list_id = $2
-         LEFT JOIN product_images pi ON pi.product_id = p.id
-         WHERE p.brand_id = $1 AND p.active
+         LEFT JOIN product_groups g ON g.id = p.group_id
+         WHERE p.brand_id = $1 AND p.active AND p.deleted_at IS NULL
            AND ($3 = '' OR p.name ILIKE '%' || $3 || '%' OR p.barcode = $3)
            AND ($4 = '' OR ($4 = 'in') = (pli.product_id IS NOT NULL))
-         ORDER BY p.name",
-    )
-    .bind(brand)
-    .bind(id)
-    .bind(dq.q.trim())
-    .bind(show)
+           AND ($5::bigint = 0 OR ($5::bigint = -1 AND p.group_id IS NULL) OR p.group_id = $5::bigint)";
+    let (count,): (i64,) = sqlx::query_as(&format!("SELECT COUNT(*) {filter}"))
+        .bind(brand).bind(id).bind(dq.q.trim()).bind(show).bind(dq.g)
+        .fetch_one(&state.pool)
+        .await?;
+    let pages = ((count + PAGE - 1) / PAGE).max(1);
+    let page = page.min(pages);
+    let rows: Vec<(i64, String, Decimal, Option<Decimal>, bool, bool, String, Option<i64>)> = sqlx::query_as(&format!(
+        "SELECT p.id, p.name, p.price, pli.price, (pli.product_id IS NOT NULL),
+                p.is_service, p.icon, (SELECT extract(epoch FROM pi.updated_at)::bigint FROM product_images pi WHERE pi.product_id = p.id)
+         {filter}
+         ORDER BY COALESCE(g.sort_key, 999), p.sort_key, p.name LIMIT $6 OFFSET $7"
+    ))
+    .bind(brand).bind(id).bind(dq.q.trim()).bind(show).bind(dq.g).bind(PAGE).bind((page - 1) * PAGE)
     .fetch_all(&state.pool)
     .await?;
+    let groups = super::products::load_groups(&state.pool, brand).await?;
 
     let (priced, total): (i64, i64) = sqlx::query_as(
         "SELECT (SELECT COUNT(*) FROM price_list_items pli
@@ -396,10 +414,16 @@ pub async fn detail(
                 img_v,
             })
             .collect(),
+        qs: format!("q={}&show={}&g={}", super::invoices::urlenc(dq.q.trim()), show, dq.g),
         q: dq.q,
         show: show.into(),
+        g: dq.g,
+        groups,
         priced,
         total,
+        count,
+        page,
+        pages,
     })
 }
 

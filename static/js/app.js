@@ -339,7 +339,7 @@ function nimbusEditUser(btn) {
   el['password'].value = '';
   document.getElementById('user-details').open = true;
   document.getElementById('user-form-label').textContent =
-    'Uređivanje: ' + d.name + ' (ID ' + d.id + ')';
+    'Uređivanje: ' + d.name;
   f.scrollIntoView({ behavior: 'smooth', block: 'center' });
   el['display_name'].focus();
 }
@@ -383,7 +383,7 @@ function nimbusEditCompany(btn) {
   el['pdf_payment_slip'].checked = d.slip === 'true';
   document.getElementById('company-details').open = true;
   document.getElementById('company-form-label').textContent =
-    'Uređivanje: ' + d.name + ' (ID ' + d.id + ')';
+    'Uređivanje: ' + d.name;
   f.scrollIntoView({ behavior: 'smooth', block: 'center' });
   el['name'].focus();
 }
@@ -465,4 +465,47 @@ function nimbusCloseDiff(input) {
   const d = v - exp;
   out.textContent = Math.abs(d) < 0.005 ? 'Stanje se slaže.' : (d > 0 ? 'Višak ' : 'Manjak ') + Math.abs(d).toFixed(2).replace('.', ',') + ' €';
   out.style.color = Math.abs(d) < 0.005 ? 'var(--success)' : (d > 0 ? 'var(--warn)' : 'var(--danger)');
+}
+
+// ---- products: bulk group bar --------------------------------------------
+function nimbusBulkBar() {
+  const n = document.querySelectorAll('.bulk-pick:checked').length;
+  const bar = document.getElementById('bulk-form');
+  if (!bar) return;
+  bar.hidden = n === 0;
+  const c = document.getElementById('bulk-count');
+  if (c) c.textContent = n;
+}
+
+// ---- settings tabs (hash-based; survives hx-boost) ----------------------------
+function nimbusTabsInit(root) {
+  const bar = (root.querySelector ? root.querySelector('#admin-tabs') : null) || document.getElementById('admin-tabs');
+  if (!bar) return;
+  const show = (name) => {
+    let found = false;
+    document.querySelectorAll('.tab-pane').forEach((p) => { const on = p.dataset.pane === name; p.hidden = !on; if (on) found = true; });
+    if (!found) { document.querySelectorAll('.tab-pane').forEach((p, i) => { p.hidden = i !== 0; }); name = document.querySelector('.tab-pane').dataset.pane; }
+    bar.querySelectorAll('.tab-link').forEach((a) => a.classList.toggle('active', a.dataset.tab === name));
+  };
+  bar.querySelectorAll('.tab-link').forEach((a) => a.addEventListener('click', (e) => { e.preventDefault(); history.replaceState(null, '', '#' + a.dataset.tab); show(a.dataset.tab); }));
+  const hash = (location.hash || '').replace('#', '');
+  // Anchors from the rest of the app (#offices-card, #registers-card) map to their tab.
+  const alias = { 'offices-card': 'poslovnice', 'registers-card': 'blagajne', 'users-card': 'korisnici', 'companies-card': 'tvrtke', 'vouchers': 'bonovi' };
+  show(alias[hash] || hash);
+}
+document.addEventListener('htmx:load', (e) => { const el = e.detail.elt; if (el === document.body || (el.querySelector && el.querySelector('#admin-tabs'))) nimbusTabsInit(el); });
+document.addEventListener('DOMContentLoaded', () => nimbusTabsInit(document));
+window.addEventListener('hashchange', () => nimbusTabsInit(document));
+
+function nimbusFilterUsers(q) {
+  const table = document.getElementById('users-table');
+  if (!table) return;
+  const input = table.closest('#users-card').querySelector('input[type="search"]');
+  const text = (q !== undefined ? q : (input ? input.value : '')).toLowerCase().trim();
+  const showBlocked = document.getElementById('show-blocked') && document.getElementById('show-blocked').checked;
+  table.querySelectorAll('tbody tr').forEach((tr) => {
+    const okText = !text || (tr.dataset.name || '').toLowerCase().includes(text);
+    const okActive = showBlocked || tr.dataset.active === 'true';
+    tr.hidden = !(okText && okActive);
+  });
 }

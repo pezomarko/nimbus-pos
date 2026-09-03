@@ -1,60 +1,36 @@
 {% extends "shell.html" %}
 {% block title %}Postavke — Nimbus POS{% endblock %}
 {% block content %}
-<h1>Postavke</h1>
-
-<div class="card" id="brands">
-  <h2>Brendovi</h2>
-  <p class="muted">Brend objedinjuje više pravnih osoba: dijele proizvode, cjenike, zaposlenike i kupce. Računi se i dalje izdaju na tvrtku poslovnice.</p>
-  <table class="data">
-    <thead><tr><th>Brend</th><th class="num">Tvrtki</th><th></th></tr></thead>
-    <tbody>
-      {% for b in brands %}
-      <tr>
-        <td>{{ b.1 }}</td>
-        <td class="num">{{ b.2 }}</td>
-        <td>
-          <form method="post" action="/admin/brands/rename" class="form-row">
-            <input type="hidden" name="id" value="{{ b.0 }}">
-            <input name="name" value="{{ b.1 }}" style="max-width:220px">
-            <button class="btn secondary sm" type="submit">Preimenuj</button>
-          </form>
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  {% if is_global_admin && brands.len() > 1 %}
-  <details style="margin-top:.7rem">
-    <summary class="btn secondary sm" style="list-style:none;cursor:pointer;display:inline-block">Spoji brendove</summary>
-    <form method="post" action="/admin/brands/merge" class="form-row" style="margin-top:.6rem"
-          hx-confirm="Spojiti brendove? Proizvodi istog naziva bit će objedinjeni. Radnja je nepovratna.">
-      <label class="field"><span>Izvor (nestaje)</span>
-        <select name="source_id">{% for b in brands %}<option value="{{ b.0 }}">{{ b.1 }}</option>{% endfor %}</select>
-      </label>
-      <label class="field"><span>Cilj (ostaje)</span>
-        <select name="target_id">{% for b in brands %}<option value="{{ b.0 }}">{{ b.1 }}</option>{% endfor %}</select>
-      </label>
-      <button class="btn danger sm" style="align-self:end" type="submit">Spoji</button>
-    </form>
-  </details>
-  {% endif %}
+<div class="page-head">
+  <div><h1>Postavke</h1><div class="sub">{{ s.brand_name }}</div></div>
 </div>
 
-{% include "partials/admin_companies.html" %}
+<nav class="tabs" id="admin-tabs" aria-label="Postavke">
+  <a href="#tvrtke" class="tab-link active" data-tab="tvrtke"><svg class="ic"><use href="#i-store"/></svg> Tvrtke</a>
+  <a href="#poslovnice" class="tab-link" data-tab="poslovnice"><svg class="ic"><use href="#i-pin"/></svg> Poslovnice</a>
+  <a href="#blagajne" class="tab-link" data-tab="blagajne"><svg class="ic"><use href="#i-banknote"/></svg> Blagajne</a>
+  <a href="#korisnici" class="tab-link" data-tab="korisnici"><svg class="ic"><use href="#i-users"/></svg> Korisnici</a>
+  <a href="#bonovi" class="tab-link" data-tab="bonovi"><svg class="ic"><use href="#i-gift"/></svg> Poklon bonovi</a>
+  <a href="#brendovi" class="tab-link" data-tab="brendovi"><svg class="ic"><use href="#i-tag"/></svg> Brendovi</a>
+</nav>
 
-<div class="grid cols-2">
+<section class="tab-pane" data-pane="tvrtke">
+  {% include "partials/admin_companies.html" %}
+</section>
+
+<section class="tab-pane" data-pane="poslovnice" hidden>
   <div class="card" id="offices-card">
     <h2>Poslovnice</h2>
+    <div class="table-wrap">
     <table class="data">
-      <thead><tr><th>Naziv</th><th>Oznaka (OznPosPr)</th><th>POS redoslijed</th><th>Blagajna</th></tr></thead>
+      <thead><tr><th>Naziv</th><th>Oznaka (OznPosPr)</th><th>Kasa: redoslijed pločica</th><th>Blagajna</th></tr></thead>
       <tbody>
         {% for o in offices %}
         <tr>
-          <td>{{ o.1 }} {% if o.5 %}<span class="badge info">🏬 skladište</span>{% endif %}</td><td class="mono">{{ o.2 }}</td>
+          <td><strong>{{ o.1 }}</strong> {% if o.5 %}<span class="badge info">skladište</span>{% endif %}</td><td class="mono">{{ o.2 }}</td>
           <td>
             <form method="post" action="/admin/offices/{{ o.0 }}/pos-sort">
-              <select name="pos_sort_alpha" onchange="this.form.submit()" style="width:auto;padding:.25rem .4rem;font-size:.8rem">
+              <select name="pos_sort_alpha" onchange="this.form.submit()" style="width:auto;padding:.25rem .4rem;font-size:.85rem;min-height:36px">
                 <option value="false" {% if !o.4 %}selected{% endif %}>najprodavaniji prvi</option>
                 <option value="true" {% if o.4 %}selected{% endif %}>abecedno</option>
               </select>
@@ -62,7 +38,7 @@
           </td>
           <td>
             <form method="post" action="/admin/offices/{{ o.0 }}/register-mode">
-              <select name="register_manual" onchange="this.form.submit()" style="width:auto;padding:.25rem .4rem;font-size:.8rem"
+              <select name="register_manual" onchange="this.form.submit()" style="width:auto;padding:.25rem .4rem;font-size:.85rem;min-height:36px"
                       title="Automatski: stalni polog, blagajna se svaki dan prazni do pologa. Ručno: dnevnik knjiženja.">
                 <option value="false" {% if !o.6 %}selected{% endif %}>automatski polog</option>
                 <option value="true" {% if o.6 %}selected{% endif %}>ručno knjiženje</option>
@@ -73,57 +49,110 @@
         {% endfor %}
       </tbody>
     </table>
-    <form method="post" action="/admin/offices" class="form-row" style="margin-top:.7rem">
-      <label class="field"><span>Naziv</span><input name="name" required></label>
-      <label class="field" style="max-width:130px"><span>Oznaka</span><input name="premises_code" required placeholder="POSL1"></label>
-      <label class="field"><span>Adresa</span><input name="address"></label>
-      <label style="display:flex;gap:.35rem;align-items:center;white-space:nowrap"><input style="width:auto" type="checkbox" name="is_warehouse" value="true"> 🏬 skladište</label>
-      <button class="btn sm" style="align-self:end" type="submit">Dodaj</button>
-    </form>
-    <p class="muted">Skladište je poslovnica-izvor internih narudžbi (npr. centralno skladište Silky robe).
-    I skladište treba naplatni uređaj radi numeracije B2B računa pri isporukama drugim tvrtkama.</p>
+    </div>
+    <details style="margin-top:.8rem">
+      <summary class="btn secondary sm" style="list-style:none;cursor:pointer;display:inline-flex"><svg class="ic"><use href="#i-plus"/></svg> Nova poslovnica</summary>
+      <form method="post" action="/admin/offices" class="form-row" style="margin-top:.7rem;align-items:flex-end">
+        <label class="field"><span>Naziv</span><input name="name" required></label>
+        <label class="field" style="max-width:130px"><span>Oznaka</span><input name="premises_code" required placeholder="POSL1"></label>
+        <label class="field"><span>Adresa</span><input name="address"></label>
+        <label class="check" style="white-space:nowrap"><input type="checkbox" name="is_warehouse" value="true"> skladište</label>
+        <button class="btn sm" type="submit">Dodaj</button>
+      </form>
+      <p class="muted">Skladište je poslovnica-izvor internih narudžbi (npr. centralno skladište Silky robe).
+      I skladište treba naplatni uređaj radi numeracije B2B računa pri isporukama drugim tvrtkama.</p>
+    </details>
   </div>
+</section>
+
+<section class="tab-pane" data-pane="blagajne" hidden>
   <div class="card" id="registers-card">
     <h2>Blagajne (naplatni uređaji)</h2>
+    <p class="muted" style="margin-top:-.4rem">Svaka blagajna ima svoj broj uređaja u broju računa (npr. 1/PJIG/<strong>5</strong>) i vlastite postavke pisača.</p>
     <div class="table-wrap">
     <table class="data">
       <thead><tr><th>Naziv</th><th class="num">Uređaj</th><th>Poslovnica</th><th>Pisač</th><th></th></tr></thead>
       <tbody>
         {% for r in registers %}
-        <tr>
-          <td>{{ r.1 }}</td><td class="num">{{ r.2 }}</td><td>{{ r.3 }}</td>
+        <tr{% if r.2 == 99 %} style="opacity:.55"{% endif %}>
+          <td>{{ r.1 }}{% if r.2 == 99 %} <span class="badge">arhiva</span>{% endif %}</td><td class="num">{{ r.2 }}</td><td>{{ r.3 }}</td>
           <td>
             {% if r.4 == "network" %}<span class="badge ok">mrežni</span> <span class="mono">{{ r.5 }}</span>
             {% else if r.4 == "epos" %}<span class="badge ok">Epson ePOS</span> <span class="mono">{{ r.5 }}</span>
             {% else if r.4 == "webusb" %}<span class="badge ok">USB</span>
             {% else if r.4 == "rawbt" %}<span class="badge ok">Bluetooth (RawBT)</span>
+            {% else if r.4 == "escpos_service" %}<span class="badge ok">Bluetooth (Print Service)</span>
             {% else if r.4 == "cloudprnt" %}<span class="badge ok">CloudPRNT</span> <span class="mono">{{ r.5 }}</span>
             {% else %}<span class="badge info">preglednik</span>{% endif %}
           </td>
-          <td class="right"><a class="btn secondary sm" href="/printer?register={{ r.0 }}" title="Postavke pisača i testni ispis" style="white-space:nowrap">Pisač</a></td>
+          <td class="right"><a class="btn secondary sm" href="/printer?register={{ r.0 }}" title="Postavke pisača i testni ispis" style="white-space:nowrap"><svg class="ic"><use href="#i-printer"/></svg> Postavke pisača</a></td>
         </tr>
         {% endfor %}
       </tbody>
     </table>
     </div>
-    <p class="muted" style="margin:.6rem 0 0">Pisač, testni ispis i CloudPRNT status: stranica <a href="/printer">🖨️ Pisač</a> (za blagajnu ovog uređaja) ili gumb „Pisač" u retku.</p>
-    <details style="margin-top:.7rem">
-      <summary class="btn secondary sm" style="list-style:none;cursor:pointer;display:inline-block">Nova blagajna</summary>
-      <form method="post" action="/admin/registers" style="margin-top:.6rem">
-        <div class="form-row">
+    <details style="margin-top:.8rem">
+      <summary class="btn secondary sm" style="list-style:none;cursor:pointer;display:inline-flex"><svg class="ic"><use href="#i-plus"/></svg> Nova blagajna</summary>
+      <form method="post" action="/admin/registers" style="margin-top:.7rem">
+        <div class="form-row" style="align-items:flex-end">
           <label class="field"><span>Poslovnica</span>
             <select name="office_id">{% for o in offices %}<option value="{{ o.0 }}">{{ o.1 }}</option>{% endfor %}</select>
           </label>
           <label class="field"><span>Naziv</span><input name="name" required></label>
-          <label class="field" style="max-width:110px"><span>Broj uređaja</span><input type="number" name="device_code" min="1" required></label>
-          <button class="btn sm" style="align-self:end" type="submit">Dodaj</button>
+          <label class="field" style="max-width:130px"><span>Broj uređaja</span><input type="number" name="device_code" min="1" required></label>
+          <button class="btn sm" type="submit">Dodaj</button>
         </div>
-        <p class="muted">Postojeća blagajna (ista poslovnica + broj uređaja) se preimenuje; postavke pisača ostaju i mijenjaju se na stranici Pisač.</p>
+        <p class="muted">Postojeća blagajna (ista poslovnica + broj uređaja) se preimenuje; postavke pisača mijenjaju se na stranici Pisač.</p>
       </form>
     </details>
   </div>
-</div>
+</section>
 
-{% include "partials/admin_users.html" %}
-{{ vouchers_html|safe }}
+<section class="tab-pane" data-pane="korisnici" hidden>
+  {% include "partials/admin_users.html" %}
+</section>
+
+<section class="tab-pane" data-pane="bonovi" hidden>
+  {{ vouchers_html|safe }}
+</section>
+
+<section class="tab-pane" data-pane="brendovi" hidden>
+  <div class="card" id="brands">
+    <h2>Brendovi</h2>
+    <p class="muted">Brend objedinjuje više pravnih osoba: dijele proizvode, cjenike, zaposlenike i kupce. Računi se i dalje izdaju na tvrtku poslovnice.</p>
+    <table class="data">
+      <thead><tr><th>Brend</th><th class="num">Tvrtki</th><th></th></tr></thead>
+      <tbody>
+        {% for b in brands %}
+        <tr>
+          <td>{{ b.1 }}</td>
+          <td class="num">{{ b.2 }}</td>
+          <td>
+            <form method="post" action="/admin/brands/rename" class="form-row">
+              <input type="hidden" name="id" value="{{ b.0 }}">
+              <input name="name" value="{{ b.1 }}" style="max-width:220px">
+              <button class="btn secondary sm" type="submit">Preimenuj</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if is_global_admin && brands.len() > 1 %}
+    <details style="margin-top:.7rem">
+      <summary class="btn secondary sm" style="list-style:none;cursor:pointer;display:inline-block">Spoji brendove</summary>
+      <form method="post" action="/admin/brands/merge" class="form-row" style="margin-top:.6rem"
+            hx-confirm="Spojiti brendove? Proizvodi istog naziva bit će objedinjeni. Radnja je nepovratna.">
+        <label class="field"><span>Izvor (nestaje)</span>
+          <select name="source_id">{% for b in brands %}<option value="{{ b.0 }}">{{ b.1 }}</option>{% endfor %}</select>
+        </label>
+        <label class="field"><span>Cilj (ostaje)</span>
+          <select name="target_id">{% for b in brands %}<option value="{{ b.0 }}">{{ b.1 }}</option>{% endfor %}</select>
+        </label>
+        <button class="btn danger sm" style="align-self:end" type="submit">Spoji</button>
+      </form>
+    </details>
+    {% endif %}
+  </div>
+</section>
 {% endblock %}

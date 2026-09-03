@@ -1,68 +1,80 @@
 {% extends "shell.html" %}
 {% block title %}Izvještaji — Nimbus POS{% endblock %}
 {% block content %}
-<h1>Izvještaji — {{ s.brand_name }}</h1>
-
-<div class="card">
-  <form class="toolbar" method="get" action="/reports" style="margin-bottom:.7rem">
-    <label class="field" style="margin:0"><span>Od</span><input type="date" name="from" value="{{ from }}"></label>
-    <label class="field" style="margin:0"><span>Do</span><input type="date" name="to" value="{{ to }}"></label>
-    <button class="btn secondary" style="align-self:end" type="submit">Prikaži</button>
-  </form>
-  <div class="toolbar" style="margin-bottom:0">
-    {% for p in presets %}
-    <a class="chip{% if from == p.1 && to == p.2 %} sel{% endif %}" href="/reports?from={{ p.1 }}&to={{ p.2 }}">{{ p.0 }}</a>
-    {% endfor %}
+<div class="page-head">
+  <div><h1>Izvještaji</h1><div class="sub">{{ s.brand_name }} · {% if office == 0 %}sve poslovnice{% else %}{% for o in offices %}{% if o.0 == office %}{{ o.1 }}{% endif %}{% endfor %}{% endif %} · {{ from }} — {{ to }}</div></div>
+  <div class="actions">
+    <a class="btn secondary sm" hx-boost="false" href="/reports/ira.csv?from={{ from }}&to={{ to }}" title="Knjiga izlaznih računa s razradom PDV-a po stopama"><svg class="ic"><use href="#i-download"/></svg> I-RA (CSV)</a>
+    <a class="btn secondary sm" hx-boost="false" href="/invoices.csv?from={{ from }}&to={{ to }}&all_offices=true{% if office > 0 %}&office={{ office }}{% endif %}"><svg class="ic"><use href="#i-download"/></svg> Računi (CSV)</a>
   </div>
 </div>
 
+<form class="card filter-bar" method="get" action="/reports"
+      hx-get="/reports" hx-trigger="change" hx-target="#rep" hx-select="#rep" hx-swap="outerHTML" hx-push-url="true">
+  <div class="filter-row">
+    <div class="seg" role="group" aria-label="Razdoblje">
+      {% for p in presets %}
+      <a class="{% if from == p.1 && to == p.2 %}sel{% endif %}" href="/reports?from={{ p.1 }}&to={{ p.2 }}&office={{ office }}"
+         hx-get="/reports?from={{ p.1 }}&to={{ p.2 }}&office={{ office }}" hx-target="#rep" hx-select="#rep" hx-swap="outerHTML" hx-push-url="true">{{ p.0 }}</a>
+      {% endfor %}
+    </div>
+    <label class="field compact"><span>Od</span><input type="date" name="from" value="{{ from }}"></label>
+    <label class="field compact"><span>Do</span><input type="date" name="to" value="{{ to }}"></label>
+    <label class="field compact"><span>Poslovnica</span>
+      <select name="office">
+        <option value="0">sve poslovnice</option>
+        {% for o in offices %}<option value="{{ o.0 }}" {% if office == o.0 %}selected{% endif %}>{{ o.1 }}</option>{% endfor %}
+      </select></label>
+  </div>
+</form>
+
+<div id="rep">
 <div class="grid cols-4" style="margin-bottom:1rem">
   <div class="card stat" style="margin:0">
-    <div class="label">Promet u razdoblju</div>
+    <div class="label">Promet</div>
     <div class="value">{{ grand_total }} €</div>
-    <div class="sub">storno uračunat</div>
+    <div class="sub">{% if !delta_total.is_empty() %}<span class="delta {% if delta_up %}up{% else %}down{% endif %}">{{ delta_total }}</span> vs. {{ prev_label }}{% else %}storno uračunat{% endif %}</div>
   </div>
   <div class="card stat" style="margin:0">
     <div class="label">Računa</div>
     <div class="value">{{ grand_count }}</div>
-    <div class="sub">{{ from }} — {{ to }}</div>
+    <div class="sub">{% if !delta_count.is_empty() %}{{ delta_count }} vs. prethodno razdoblje{% else %}prosjek {{ avg }} €{% endif %}</div>
   </div>
   <div class="card stat" style="margin:0">
-    <div class="label">Prosječan račun</div>
-    <div class="value">{{ avg }} €</div>
-    <div class="sub">promet / broj računa</div>
+    <div class="label">Usluge</div>
+    <div class="value">{{ services_total }} €</div>
+    <div class="sub">prosječan račun {{ avg }} €</div>
   </div>
-</div>
-
-<div class="card">
-  <h2>Za knjigovođu</h2>
-  <div class="toolbar" style="margin-bottom:0">
-    <a class="btn secondary" hx-boost="false" href="/reports/ira.csv?from={{ from }}&to={{ to }}"
-       title="Knjiga izlaznih računa s razradom PDV-a po stopama za odabrano razdoblje">⬇ I-RA (CSV)</a>
-    <a class="btn secondary" href="/bonovi/izvjestaj" title="Poklon bonovi: prodano, iskorišteno, istek → prihod, obveza po bonovima">🎁 Poklon bonovi</a>
-    <form class="toolbar" method="get" action="/reports/naplata.csv" hx-boost="false" style="margin:0">
-      <label class="field" style="margin:0"><span>Naplata B2B za mjesec</span>
-        <input type="month" name="month" value="{{ naplata_month }}"></label>
-      <button class="btn secondary" style="align-self:end" type="submit"
-              title="Naplaćeni B2B računi mjeseca — podloga za eIzvještavanje (rok: 20. u mjesecu)">⬇ Naplata B2B (CSV)</button>
-    </form>
+  <div class="card stat" style="margin:0">
+    <div class="label">Proizvodi</div>
+    <div class="value">{{ products_total }} €</div>
+    <div class="sub">napojnice {{ tips_total }} € (izvan prometa)</div>
   </div>
 </div>
 
 <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(380px,100%),1fr))">
   <div class="card">
+    <h2>Po djelatnicima</h2>
+    <div class="table-wrap">
+      <table class="data">
+        <thead><tr><th>Djelatnik</th><th class="num">Računa</th><th class="num">Usluge</th><th class="num">Proizvodi</th><th class="num">Ukupno</th><th class="num">Prosjek</th></tr></thead>
+        <tbody>
+          {% for r in by_user %}
+          <tr><td>{{ r.0 }}</td><td class="num">{{ r.1 }}</td><td class="num">{{ r.2 }}</td><td class="num">{{ r.3 }}</td><td class="num"><strong>{{ r.4 }} €</strong></td><td class="num">{{ r.5 }}</td></tr>
+          {% endfor %}
+          {% if by_user.is_empty() %}<tr><td colspan="6" class="muted">Nema računa u razdoblju.</td></tr>{% endif %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="card">
     <h2>Po danima</h2>
-    <div class="table-wrap" style="max-height:340px;overflow-y:auto;padding-right:.6rem">
+    <div class="table-wrap" style="max-height:380px;overflow-y:auto">
       <table class="data">
         <thead><tr><th>Dan</th><th></th><th class="num">Računa</th><th class="num">Iznos</th></tr></thead>
         <tbody>
           {% for r in by_day %}
-          <tr>
-            <td style="white-space:nowrap">{{ r.0 }}</td>
-            <td class="bar-cell"><div class="mini-bar" style="width:{{ r.3 }}%"></div></td>
-            <td class="num">{{ r.2 }}</td>
-            <td class="num">{{ r.1 }} €</td>
-          </tr>
+          <tr><td style="white-space:nowrap">{{ r.0 }}</td><td class="bar-cell"><div class="mini-bar" style="width:{{ r.3 }}%"></div></td><td class="num">{{ r.2 }}</td><td class="num">{{ r.1 }} €</td></tr>
           {% endfor %}
           {% if by_day.is_empty() %}<tr><td colspan="4" class="muted">Nema računa u razdoblju.</td></tr>{% endif %}
         </tbody>
@@ -70,19 +82,62 @@
     </div>
   </div>
   <div class="card">
+    <h2>Najprodavanije usluge</h2>
+    <table class="data">
+      <thead><tr><th>Usluga</th><th class="num">Kom</th><th class="num">Iznos</th></tr></thead>
+      <tbody>
+        {% for r in top_services %}<tr><td>{{ r.0 }}</td><td class="num">{{ r.1 }}</td><td class="num">{{ r.2 }} €</td></tr>{% endfor %}
+        {% if top_services.is_empty() %}<tr><td colspan="3" class="muted">Nema podataka.</td></tr>{% endif %}
+      </tbody>
+    </table>
+  </div>
+  <div class="card">
+    <h2>Najprodavaniji proizvodi</h2>
+    <table class="data">
+      <thead><tr><th>Proizvod</th><th class="num">Kom</th><th class="num">Iznos</th></tr></thead>
+      <tbody>
+        {% for r in top_products %}<tr><td>{{ r.0 }}</td><td class="num">{{ r.1 }}</td><td class="num">{{ r.2 }} €</td></tr>{% endfor %}
+        {% if top_products.is_empty() %}<tr><td colspan="3" class="muted">Nema podataka.</td></tr>{% endif %}
+      </tbody>
+    </table>
+  </div>
+  <div class="card">
+    <h2>Po poslovnicama</h2>
+    <table class="data">
+      <thead><tr><th>Poslovnica</th><th class="num">Računa</th><th class="num">Iznos</th></tr></thead>
+      <tbody>{% for r in by_office %}<tr><td>{{ r.0 }}</td><td class="num">{{ r.2 }}</td><td class="num">{{ r.1 }} €</td></tr>{% endfor %}
+      {% if by_office.is_empty() %}<tr><td colspan="3" class="muted">Nema podataka.</td></tr>{% endif %}</tbody>
+    </table>
+  </div>
+  <div class="card">
+    <h2>Po načinu plaćanja</h2>
+    <table class="data">
+      <thead><tr><th>Plaćanje</th><th class="num">Računa</th><th class="num">Iznos</th></tr></thead>
+      <tbody>{% for r in by_payment %}<tr><td>{{ r.0 }}</td><td class="num">{{ r.2 }}</td><td class="num">{{ r.1 }} €</td></tr>{% endfor %}
+      {% if by_payment.is_empty() %}<tr><td colspan="3" class="muted">Nema podataka.</td></tr>{% endif %}</tbody>
+    </table>
+  </div>
+  <div class="card">
+    <h2>Po satima</h2>
+    <table class="data">
+      <thead><tr><th>Sat</th><th></th><th class="num">Računa</th><th class="num">Iznos</th></tr></thead>
+      <tbody>
+        {% for r in by_hour %}
+        <tr><td style="white-space:nowrap">{{ r.0 }}</td><td class="bar-cell"><div class="mini-bar" style="width:{{ r.3 }}%"></div></td><td class="num">{{ r.2 }}</td><td class="num">{{ r.1 }} €</td></tr>
+        {% endfor %}
+        {% if by_hour.is_empty() %}<tr><td colspan="4" class="muted">Nema podataka.</td></tr>{% endif %}
+      </tbody>
+    </table>
+  </div>
+  <div class="card">
     <h2>Po mjesecima</h2>
     <table class="data">
       <thead><tr><th>Mjesec</th><th></th><th class="num">Računa</th><th class="num">Iznos</th></tr></thead>
       <tbody>
         {% for r in by_month %}
-        <tr>
-          <td style="white-space:nowrap">{{ r.0 }}</td>
-          <td class="bar-cell"><div class="mini-bar" style="width:{{ r.3 }}%"></div></td>
-          <td class="num">{{ r.2 }}</td>
-          <td class="num">{{ r.1 }} €</td>
-        </tr>
+        <tr><td style="white-space:nowrap">{{ r.0 }}</td><td class="bar-cell"><div class="mini-bar" style="width:{{ r.3 }}%"></div></td><td class="num">{{ r.2 }}</td><td class="num">{{ r.1 }} €</td></tr>
         {% endfor %}
-        {% if by_month.is_empty() %}<tr><td colspan="4" class="muted">Nema računa u razdoblju.</td></tr>{% endif %}
+        {% if by_month.is_empty() %}<tr><td colspan="4" class="muted">Nema podataka.</td></tr>{% endif %}
       </tbody>
     </table>
   </div>
@@ -90,29 +145,21 @@
     <h2>Po tvrtkama (pravnim osobama)</h2>
     <table class="data">
       <thead><tr><th>Tvrtka</th><th class="num">Računa</th><th class="num">Iznos</th></tr></thead>
-      <tbody>{% for r in by_company %}<tr><td>{{ r.0 }}</td><td class="num">{{ r.2 }}</td><td class="num">{{ r.1 }} €</td></tr>{% endfor %}</tbody>
+      <tbody>{% for r in by_company %}<tr><td>{{ r.0 }}</td><td class="num">{{ r.2 }}</td><td class="num">{{ r.1 }} €</td></tr>{% endfor %}
+      {% if by_company.is_empty() %}<tr><td colspan="3" class="muted">Nema podataka.</td></tr>{% endif %}</tbody>
     </table>
   </div>
   <div class="card">
-    <h2>Po poslovnicama</h2>
-    <table class="data">
-      <thead><tr><th>Poslovnica</th><th class="num">Računa</th><th class="num">Iznos</th></tr></thead>
-      <tbody>{% for r in by_office %}<tr><td>{{ r.0 }}</td><td class="num">{{ r.2 }}</td><td class="num">{{ r.1 }} €</td></tr>{% endfor %}</tbody>
-    </table>
+    <h2>Za knjigovođu</h2>
+    <div class="toolbar" style="margin-bottom:.6rem">
+      <a class="btn secondary sm" hx-boost="false" href="/reports/ira.csv?from={{ from }}&to={{ to }}"><svg class="ic"><use href="#i-download"/></svg> I-RA (CSV)</a>
+      <a class="btn secondary sm" href="/bonovi/izvjestaj"><svg class="ic"><use href="#i-gift"/></svg> Poklon bonovi</a>
+    </div>
+    <form class="form-row" method="get" action="/reports/naplata.csv" hx-boost="false" style="align-items:flex-end">
+      <label class="field" style="max-width:200px"><span>Naplata B2B za mjesec</span><input type="month" name="month" value="{{ naplata_month }}"></label>
+      <button class="btn secondary sm" type="submit" title="Naplaćeni B2B računi mjeseca — podloga za eIzvještavanje (rok: 20. u mjesecu)"><svg class="ic"><use href="#i-download"/></svg> Naplata B2B (CSV)</button>
+    </form>
   </div>
-  <div class="card">
-    <h2>Po načinu plaćanja</h2>
-    <table class="data">
-      <thead><tr><th>Plaćanje</th><th class="num">Računa</th><th class="num">Iznos</th></tr></thead>
-      <tbody>{% for r in by_payment %}<tr><td>{{ r.0 }}</td><td class="num">{{ r.2 }}</td><td class="num">{{ r.1 }} €</td></tr>{% endfor %}</tbody>
-    </table>
-  </div>
-  <div class="card">
-    <h2>Po djelatnicima</h2>
-    <table class="data">
-      <thead><tr><th>Djelatnik</th><th class="num">Računa</th><th class="num">Iznos</th></tr></thead>
-      <tbody>{% for r in by_user %}<tr><td>{{ r.0 }}</td><td class="num">{{ r.2 }}</td><td class="num">{{ r.1 }} €</td></tr>{% endfor %}</tbody>
-    </table>
-  </div>
+</div>
 </div>
 {% endblock %}

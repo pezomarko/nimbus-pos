@@ -1,27 +1,33 @@
 <tr id="prow-{{ p.id }}"{% if p.deleted %} style="opacity:.55"{% endif %}>
-  <td style="width:44px">
+  <td class="hide-sm" style="width:34px"><input type="checkbox" name="ids" value="{{ p.id }}" form="bulk-form" class="bulk-pick" onchange="nimbusBulkBar()" aria-label="Odaberi"></td>
+  <td class="hide-sm" style="width:44px">
     {% let pid = p.id %}
     {% let icon = p.icon.clone() %}
     {% let img_v = p.img_v %}
     {% let is_service = p.is_service %}
     {% include "partials/product_icon_cell.html" %}
   </td>
-  <td><strong{% if !p.original_name.is_empty() %} title="{{ p.original_name }}"{% endif %}>{{ p.name }}</strong> {% if p.deleted %}<span class="badge err">izbrisan</span>{% else if !p.active %}<span class="badge warn">neaktivan</span>{% endif %} {% if p.is_service %}<span class="badge info">usluga</span>{% endif %} {% if !p.deleted && p.kpd.is_empty() %}<span class="badge warn" title="Bez KPD šifre — eRačun s ovim proizvodom neće proći. Postavite je u uređivanju.">bez KPD</span>{% endif %}</td>
-  <td class="mono">{{ p.sku }}</td>
-  <td class="mono">{{ p.barcode }}</td>
-  <td class="num">{{ p.price }} €</td>
-  <td class="num">{{ p.vat }}%</td>
-  <td class="num">{% if !p.in_office %}<span class="muted">nije u poslovnici</span>{% else if p.is_service %}<span class="muted">usluga</span>{% else %}{{ p.stock }} / {{ p.desired }}{% endif %}</td>
-  <td style="white-space:nowrap;text-align:right">
+  <td>
+    <strong{% if !p.original_name.is_empty() %} title="{{ p.original_name }}"{% endif %}>{{ p.name }}</strong>
+    {% if p.deleted %}<span class="badge err">izbrisan</span>{% else if !p.active %}<span class="badge warn">neaktivan</span>{% endif %}
+    {% if !p.deleted && p.kpd.is_empty() %}<span class="badge warn" title="Bez KPD šifre — eRačun s ovim proizvodom neće proći. Postavite je u uređivanju.">bez KPD</span>{% endif %}
+    <br><span class="muted" style="font-size:.78rem">
+      {% if p.is_service %}usluga{% else %}proizvod{% endif %}
+      {% if !p.group_name.is_empty() %} · <span class="g-{{ p.group_color }}" style="color:var(--g)">●</span> {{ p.group_name }}{% else %} · <span class="badge warn">bez grupe</span>{% endif %}
+      {% if !p.sku.is_empty() %} · SKU {{ p.sku }}{% endif %}{% if !p.barcode.is_empty() %} · {{ p.barcode }}{% endif %}</span>
+  </td>
+  <td class="num"><strong>{{ p.price }} €</strong><br><span class="muted" style="font-size:.78rem">PDV {{ p.vat }} %</span></td>
+  <td class="num hide-sm">{% if p.is_service %}<span class="muted">—</span>{% else if !p.in_office %}<span class="muted">nije u poslovnici</span>{% else %}{{ p.stock }}{% if !p.desired.is_empty() && p.desired != "0" %} <span class="muted">/ {{ p.desired }}</span>{% endif %}{% endif %}</td>
+  <td class="actions" style="white-space:nowrap;text-align:right">
     {% if p.deleted %}
     <button class="btn secondary sm" type="button" title="Vrati izbrisani proizvod (kao neaktivan)"
             hx-post="/products/{{ p.id }}/restore" hx-target="closest tr" hx-swap="outerHTML">↩︎ Vrati</button>
     {% else %}
     <button class="btn secondary sm" type="button"
-            hx-get="/products/{{ p.id }}/edit" hx-target="#modal" hx-swap="innerHTML">Uredi</button>
-    <button class="btn danger sm" type="button" title="Izbriši (ostaje na starim računima)"
+            hx-get="/products/{{ p.id }}/edit" hx-target="#modal" hx-swap="innerHTML"><svg class="ic"><use href="#i-edit"/></svg><span class="hide-sm"> Uredi</span></button>
+    <button class="btn ghost sm icon" type="button" title="Izbriši (ostaje na starim računima)" style="margin-left:.4rem"
             hx-post="/products/{{ p.id }}/delete" hx-target="#modal" hx-swap="innerHTML"
-            hx-confirm="Izbrisati proizvod {{ p.name }}? Ostaje na starim računima, a možete ga vratiti iz filtera izbrisanih.">🗑</button>
+            hx-confirm="Izbrisati proizvod {{ p.name }}? Ostaje na starim računima, a možete ga vratiti iz filtera izbrisanih."><svg class="ic"><use href="#i-trash"/></svg></button>
     {% endif %}
   </td>
 </tr>

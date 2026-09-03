@@ -71,6 +71,8 @@ pub struct ListQuery {
     pub all_offices: bool,
     #[serde(default)]
     pub page: i64,
+    #[serde(default, deserialize_with = "super::empty_as_none")]
+    pub customer: Option<i64>,
 }
 
 fn fiscal_badge(zki: &Option<String>, jir: &Option<String>, reversal: &Option<i64>) -> &'static str {
@@ -93,6 +95,7 @@ struct ListFilters {
     user: i64,
     fiscal: String,
     all: bool,
+    customer: i64,
 }
 
 const LIST_WHERE: &str = "
@@ -109,7 +112,8 @@ const LIST_WHERE: &str = "
       AND ($8::bigint = 0 OR i.user_id = $8::bigint)
       AND ($9 = '' OR ($9 = 'pending' AND i.jir IS NULL AND i.zki IS NOT NULL)
            OR ($9 = 'storno' AND i.reversal_of IS NOT NULL) OR ($9 = 'ok' AND i.jir IS NOT NULL)
-           OR ($9 = 'tip' AND i.tip_amount <> 0))";
+           OR ($9 = 'tip' AND i.tip_amount <> 0))
+      AND ($12::bigint = 0 OR i.customer_id = $12::bigint)";
 
 fn filters(s: &Session, q: ListQuery) -> ListFilters {
     let today = Utc::now().with_timezone(&Zagreb).date_naive();
@@ -130,7 +134,8 @@ fn filters(s: &Session, q: ListQuery) -> ListFilters {
         pay,
         user: q.user.unwrap_or(0),
         fiscal,
-        all: q.all_offices && s.role.can_view_reports(),
+        all: (q.all_offices || q.customer.is_some()) && s.role.can_view_reports(),
+        customer: q.customer.unwrap_or(0),
     }
 }
 
@@ -144,7 +149,7 @@ async fn fetch_rows(state: &AppState, s: &Session, f: &ListFilters, limit: i64, 
          {LIST_WHERE} ORDER BY i.id DESC LIMIT $10 OFFSET $11"
     ))
     .bind(s.brand_id).bind(f.all).bind(s.office_id).bind(&f.from).bind(&f.to)
-    .bind(&f.q).bind(&f.pay).bind(f.user).bind(&f.fiscal).bind(limit).bind(offset)
+    .bind(&f.q).bind(&f.pay).bind(f.user).bind(&f.fiscal).bind(limit).bind(offset).bind(f.customer)
     .fetch_all(&state.pool)
     .await?;
     Ok(rows
@@ -186,7 +191,7 @@ pub async fn list(
              {LIST_WHERE}"
         ))
         .bind(s.brand_id).bind(f.all).bind(s.office_id).bind(&f.from).bind(&f.to)
-        .bind(&f.q).bind(&f.pay).bind(f.user).bind(&f.fiscal)
+        .bind(&f.q).bind(&f.pay).bind(f.user).bind(&f.fiscal).bind(0i64).bind(0i64).bind(f.customer)
         .fetch_one(&state.pool)
         .await?;
     let mut by_payment = vec![];
@@ -225,8 +230,9 @@ pub async fn list(
         ("Prošli mjesec", prev_month_start.to_string(), prev_month_end.to_string()),
     ];
     let qs = format!(
-        "from={}&to={}&q={}&pay={}&user={}&fiscal={}&all_offices={}",
-        f.from, f.to, urlenc(&f.q), f.pay, if f.user > 0 { f.user.to_string() } else { String::new() }, f.fiscal, f.all
+        "from={}&to={}&q={}&pay={}&user={}&fiscal={}&all_offices={}&customer={}",
+        f.from, f.to, urlenc(&f.q), f.pay, if f.user > 0 { f.user.to_string() } else { String::new() }, f.fiscal, f.all,
+        if f.customer > 0 { f.customer.to_string() } else { String::new() }
     );
     super::html(InvoicesPage {
         s,

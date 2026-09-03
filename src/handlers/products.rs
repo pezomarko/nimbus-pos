@@ -83,7 +83,21 @@ pub struct ProductRow {
     pub purchase_raw: String,
     pub sku: String,
     pub original_name: String,
+    pub group_id: Option<i64>,
+    pub group_name: String,
+    pub group_color: String,
 }
+
+pub struct GroupRow {
+    pub id: i64,
+    pub name: String,
+    pub color: String,
+    pub kind: String,
+    pub sort_key: i32,
+    pub count: i64,
+}
+
+pub const GROUP_COLORS: &[&str] = &["slate", "blue", "violet", "pink", "amber", "teal", "indigo", "red", "orange", "green"];
 
 #[derive(Template)]
 #[template(path = "pages/products.html")]
@@ -94,6 +108,14 @@ struct ProductsPage {
     q: String,
     t: String,
     st: String,
+    g: i64,
+    groups: Vec<GroupRow>,
+    colors: Vec<String>,
+    count: i64,
+    page: i64,
+    pages: i64,
+    qs: String,
+    open_new: bool,
 }
 
 #[derive(Deserialize)]
@@ -106,6 +128,13 @@ pub struct ListQuery {
     /// "" = all non-deleted, "active" | "inactive" | "deleted".
     #[serde(default)]
     pub st: String,
+    /// Group id; 0 = all, -1 = ungrouped.
+    #[serde(default)]
+    pub g: i64,
+    #[serde(default)]
+    pub page: i64,
+    #[serde(default)]
+    pub new: String,
 }
 
 #[derive(sqlx::FromRow)]
@@ -128,6 +157,9 @@ struct DbRow {
     purchase_price: Option<Decimal>,
     sku: String,
     original_name: String,
+    group_id: Option<i64>,
+    group_name: Option<String>,
+    group_color: Option<String>,
 }
 
 /// Shared row projection: the list and the single-row htmx endpoints must
@@ -137,10 +169,12 @@ const ROW_SELECT: &str =
             p.is_service, p.active, (p.deleted_at IS NOT NULL) AS deleted, p.icon,
             op.stock, op.desired_stock,
             extract(epoch FROM pi.updated_at)::bigint AS img_v,
-            p.kpd, p.unit, p.purpose, p.purchase_price, p.sku, p.original_name
+            p.kpd, p.unit, p.purpose, p.purchase_price, p.sku, p.original_name,
+            p.group_id, g.name AS group_name, g.color AS group_color
      FROM products p
      LEFT JOIN office_products op ON op.product_id = p.id AND op.office_id = $2
      LEFT JOIN product_images pi ON pi.product_id = p.id
+     LEFT JOIN product_groups g ON g.id = p.group_id
      WHERE p.brand_id = $1";
 
 impl From<DbRow> for ProductRow {
@@ -166,8 +200,23 @@ impl From<DbRow> for ProductRow {
             purchase_raw: r.purchase_price.map(|v| format!("{v:.2}")).unwrap_or_default(),
             sku: r.sku,
             original_name: r.original_name,
+            group_id: r.group_id,
+            group_name: r.group_name.unwrap_or_default(),
+            group_color: r.group_color.unwrap_or_else(|| "slate".into()),
         }
     }
+}
+
+pub async fn load_groups(pool: &sqlx::PgPool, brand_id: i64) -> AppResult<Vec<GroupRow>> {
+    let rows: Vec<(i64, String, String, String, i32, i64)> = sqlx::query_as(
+        "SELECT g.id, g.name, g.color, g.kind, g.sort_key,
+                (SELECT COUNT(*) FROM products p WHERE p.group_id = g.id AND p.deleted_at IS NULL)
+         FROM product_groups g WHERE g.brand_id = $1 ORDER BY g.sort_key, g.name",
+    )
+    .bind(brand_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(|(id, name, color, kind, sort_key, count)| GroupRow { id, name, color, kind, sort_key, count }).collect())
 }
 
 pub async fn list(
@@ -184,33 +233,149 @@ pub async fn list(
         "active" | "inactive" | "deleted" => q.st.as_str(),
         _ => "",
     };
-    let rows: Vec<DbRow> = sqlx::query_as(&format!(
-        "{ROW_SELECT} AND ($3 = '' OR p.name ILIKE '%' || $3 || '%' OR p.barcode = $3
+    let qq = q.q.trim();
+    const PAGE: i64 = 50;
+    let page = q.page.max(1);
+    let filter = "AND ($3 = '' OR p.name ILIKE '%' || $3 || '%' OR p.barcode = $3
                            OR p.sku ILIKE $3 || '%' OR p.original_name ILIKE '%' || $3 || '%')
            AND ($4 = '' OR ($4 = 'services') = p.is_service)
            AND CASE $5 WHEN 'deleted' THEN p.deleted_at IS NOT NULL
                        WHEN 'active' THEN p.active AND p.deleted_at IS NULL
                        WHEN 'inactive' THEN NOT p.active AND p.deleted_at IS NULL
                        ELSE p.deleted_at IS NULL END
-         ORDER BY p.sort_key, p.name LIMIT 500",
+           AND ($6::bigint = 0 OR ($6::bigint = -1 AND p.group_id IS NULL) OR p.group_id = $6::bigint)";
+    let (count,): (i64,) = sqlx::query_as(&format!(
+        "SELECT COUNT(*) FROM products p WHERE p.brand_id = $1 AND $2::bigint = $2::bigint {filter}"
     ))
-    .bind(s.brand_id)
-    .bind(s.office_id)
-    .bind(q.q.trim())
-    .bind(t)
-    .bind(st)
+    .bind(s.brand_id).bind(s.office_id).bind(qq).bind(t).bind(st).bind(q.g)
+    .fetch_one(&state.pool)
+    .await?;
+    let pages = ((count + PAGE - 1) / PAGE).max(1);
+    let page = page.min(pages);
+    let rows: Vec<DbRow> = sqlx::query_as(&format!(
+        "{ROW_SELECT} {filter}
+         ORDER BY COALESCE(g.sort_key, 999), p.sort_key, p.name LIMIT $7 OFFSET $8",
+    ))
+    .bind(s.brand_id).bind(s.office_id).bind(qq).bind(t).bind(st).bind(q.g).bind(PAGE).bind((page - 1) * PAGE)
     .fetch_all(&state.pool)
     .await?;
     let rows = rows.into_iter().map(ProductRow::from).collect();
-
+    let groups = load_groups(&state.pool, s.brand_id).await?;
+    let qs = format!("q={}&t={}&st={}&g={}", super::invoices::urlenc(qq), t, st, q.g);
     super::html(ProductsPage {
         s,
         active: "products",
         rows,
-        q: q.q,
+        q: qq.to_string(),
         t: t.into(),
         st: st.into(),
+        g: q.g,
+        groups,
+        colors: GROUP_COLORS.iter().map(|c| c.to_string()).collect(),
+        count,
+        page,
+        pages,
+        qs,
+        open_new: q.new == "1",
     })
+}
+
+// ---------- product groups (POS chips) ----------
+
+#[derive(Template)]
+#[template(path = "partials/product_groups.html")]
+struct GroupsCard {
+    groups: Vec<GroupRow>,
+    colors: Vec<String>,
+}
+
+#[derive(Deserialize)]
+pub struct GroupForm {
+    #[serde(default, deserialize_with = "super::empty_as_none")]
+    pub id: Option<i64>,
+    pub name: String,
+    #[serde(default)]
+    pub color: String,
+    #[serde(default)]
+    pub sort_key: String,
+    #[serde(default)]
+    pub kind: String,
+}
+
+async fn groups_card(state: &AppState, brand_id: i64, msg: &str) -> AppResult<Response> {
+    let groups = load_groups(&state.pool, brand_id).await?;
+    Ok((super::toast(msg), super::html(GroupsCard { groups, colors: GROUP_COLORS.iter().map(|c| c.to_string()).collect() })?).into_response())
+}
+
+pub async fn save_group(
+    State(state): State<AppState>,
+    s: Session,
+    Form(f): Form<GroupForm>,
+) -> AppResult<Response> {
+    s.require(s.role.can_manage_catalog())?;
+    let name = f.name.trim();
+    if name.is_empty() {
+        return Err(AppError::Bad("Naziv grupe je obavezan.".into()));
+    }
+    let color = if GROUP_COLORS.contains(&f.color.as_str()) { f.color.as_str() } else { "slate" };
+    let kind = if f.kind == "product" { "product" } else { "service" };
+    let sort_key: i32 = f.sort_key.trim().parse().unwrap_or(100);
+    match f.id {
+        Some(id) => {
+            sqlx::query("UPDATE product_groups SET name = $3, color = $4, sort_key = $5, kind = $6 WHERE id = $1 AND brand_id = $2")
+                .bind(id).bind(s.brand_id).bind(name).bind(color).bind(sort_key).bind(kind)
+                .execute(&state.pool)
+                .await?;
+        }
+        None => {
+            sqlx::query("INSERT INTO product_groups (brand_id, name, color, sort_key, kind) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (brand_id, name) DO UPDATE SET color = $3, sort_key = $4, kind = $5")
+                .bind(s.brand_id).bind(name).bind(color).bind(sort_key).bind(kind)
+                .execute(&state.pool)
+                .await?;
+        }
+    }
+    groups_card(&state, s.brand_id, "Grupa je spremljena.").await
+}
+
+pub async fn delete_group(
+    State(state): State<AppState>,
+    s: Session,
+    Path(id): Path<i64>,
+) -> AppResult<Response> {
+    s.require(s.role.can_manage_catalog())?;
+    let mut tx = state.pool.begin().await?;
+    sqlx::query("UPDATE products SET group_id = NULL WHERE group_id = $1 AND brand_id = $2")
+        .bind(id).bind(s.brand_id).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM product_groups WHERE id = $1 AND brand_id = $2")
+        .bind(id).bind(s.brand_id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    groups_card(&state, s.brand_id, "Grupa je obrisana — proizvodi su bez grupe.").await
+}
+
+#[derive(Deserialize)]
+pub struct BulkGroupForm {
+    #[serde(default)]
+    pub ids: Vec<i64>,
+    #[serde(default, deserialize_with = "super::empty_as_none")]
+    pub group_id: Option<i64>,
+}
+
+/// Assign a group to the checked rows (products list bulk bar).
+pub async fn bulk_group(
+    State(state): State<AppState>,
+    s: Session,
+    axum_extra::extract::Form(f): axum_extra::extract::Form<BulkGroupForm>,
+) -> AppResult<Response> {
+    s.require(s.role.can_manage_catalog())?;
+    if f.ids.is_empty() {
+        return Err(AppError::Bad("Odaberite barem jedan proizvod.".into()));
+    }
+    let n = sqlx::query("UPDATE products SET group_id = $3 WHERE brand_id = $1 AND id = ANY($2)")
+        .bind(s.brand_id).bind(&f.ids).bind(f.group_id)
+        .execute(&state.pool)
+        .await?
+        .rows_affected();
+    Ok((super::toast(&format!("Grupa dodijeljena ({n}).")), super::hx_redirect("/products")).into_response())
 }
 
 /// One `<tr>` of the products table; htmx endpoints re-render just this row so
@@ -261,6 +426,7 @@ fn row_retarget(id: i64, msg: &str, body: String) -> Response {
 struct EditDialog {
     p: ProductRow,
     office_name: String,
+    groups: Vec<GroupRow>,
 }
 
 pub async fn edit_dialog(
@@ -270,7 +436,8 @@ pub async fn edit_dialog(
 ) -> AppResult<Html<String>> {
     s.require(s.role.can_manage_catalog())?;
     let p = load_row(&state, &s, id).await?;
-    super::html(EditDialog { p, office_name: s.office_name.clone() })
+    let groups = load_groups(&state.pool, s.brand_id).await?;
+    super::html(EditDialog { p, office_name: s.office_name.clone(), groups })
 }
 
 fn parse_dec(v: &str, field: &str) -> AppResult<Decimal> {
@@ -314,6 +481,8 @@ pub struct ProductForm {
     /// Dobavljačev originalni naziv artikla.
     #[serde(default)]
     pub original_name: String,
+    #[serde(default, deserialize_with = "super::empty_as_none")]
+    pub group_id: Option<i64>,
 }
 fn default_vat() -> String { "25".into() }
 fn default_unit() -> String { "kom".into() }
@@ -349,8 +518,9 @@ pub async fn create(
 
     let (pid,): (i64,) = sqlx::query_as(
         "INSERT INTO products (brand_id, name, barcode, price, vat_rate, is_service,
-                               kpd, unit, purpose, purchase_price, sku, original_name)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id",
+                               kpd, unit, purpose, purchase_price, sku, original_name, group_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,
+                 (SELECT id FROM product_groups WHERE id = $13 AND brand_id = $1)) RETURNING id",
     )
     .bind(s.brand_id)
     .bind(f.name.trim())
@@ -368,6 +538,7 @@ pub async fn create(
     .bind(parse_opt_dec(&f.purchase_price, "nabavna cijena")?)
     .bind(f.sku.trim())
     .bind(f.original_name.trim())
+    .bind(f.group_id)
     .fetch_one(&state.pool)
     .await?;
 
@@ -412,7 +583,7 @@ pub async fn create(
             .await?;
         }
     }
-    Ok(Redirect::to("/products"))
+    Ok(Redirect::to(&format!("/products?q={}", super::invoices::urlenc(f.name.trim()))))
 }
 
 #[derive(Deserialize)]
@@ -436,6 +607,8 @@ pub struct UpdateForm {
     pub sku: String,
     #[serde(default)]
     pub original_name: String,
+    #[serde(default, deserialize_with = "super::empty_as_none")]
+    pub group_id: Option<i64>,
 }
 
 pub async fn update(
@@ -462,7 +635,8 @@ pub async fn update(
     };
     sqlx::query(
         "UPDATE products SET name=$3, barcode=$4, price=$5, vat_rate=$6, active=$7,
-                kpd=$8, unit=$9, purpose=$10, purchase_price=$11, sku=$12, original_name=$13
+                kpd=$8, unit=$9, purpose=$10, purchase_price=$11, sku=$12, original_name=$13,
+                group_id = (SELECT id FROM product_groups WHERE id = $14 AND brand_id = $2)
          WHERE id = $1 AND brand_id = $2",
     )
     .bind(id)
@@ -478,6 +652,7 @@ pub async fn update(
     .bind(parse_opt_dec(&f.purchase_price, "nabavna cijena")?)
     .bind(f.sku.trim())
     .bind(f.original_name.trim())
+    .bind(f.group_id)
     .execute(&state.pool)
     .await?;
     row_response(&state, &s, id, "Spremljeno.").await

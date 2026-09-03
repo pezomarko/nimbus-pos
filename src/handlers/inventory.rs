@@ -52,6 +52,7 @@ struct MainFragment {
     low_count: i64,
     stock_value: String,
     can_adjust: bool,
+    low_only: bool,
 }
 
 #[derive(Template)]
@@ -68,6 +69,7 @@ struct InventoryPage {
     low_count: i64,
     stock_value: String,
     can_adjust: bool,
+    low_only: bool,
 }
 
 #[derive(Deserialize)]
@@ -76,6 +78,9 @@ pub struct ListQuery {
     pub q: String,
     #[serde(default, deserialize_with = "super::empty_as_none")]
     pub product_id: Option<i64>,
+    /// Only rows below desired stock.
+    #[serde(default)]
+    pub low: bool,
 }
 
 fn kind_hr(kind: &str) -> &'static str {
@@ -102,10 +107,12 @@ async fn main_fragment(state: &AppState, s: &Session, q: ListQuery) -> AppResult
          LEFT JOIN price_list_items pli ON pli.price_list_id = o.price_list_id AND pli.product_id = p.id
          WHERE op.office_id = $1 AND op.active AND p.active AND NOT p.is_service
            AND ($2 = '' OR p.name ILIKE '%' || $2 || '%' OR p.barcode = $2)
+           AND (NOT $3 OR (op.desired_stock > 0 AND op.stock < op.desired_stock))
          ORDER BY p.name LIMIT 500",
     )
     .bind(s.office_id)
     .bind(q.q.trim())
+    .bind(q.low)
     .fetch_all(&state.pool)
     .await?;
 
@@ -157,6 +164,7 @@ async fn main_fragment(state: &AppState, s: &Session, q: ListQuery) -> AppResult
         .collect();
 
     Ok(MainFragment {
+        low_only: q.low,
         can_adjust: s.role.can_manage_catalog(),
         rows: rows
             .into_iter()
@@ -195,6 +203,7 @@ pub async fn overview(
         low_count,
         stock_value,
         can_adjust,
+        low_only,
     } = main_fragment(&state, &s, q).await?;
     super::html(InventoryPage {
         s,
@@ -208,6 +217,7 @@ pub async fn overview(
         low_count,
         stock_value,
         can_adjust,
+        low_only,
     })
 }
 
@@ -326,6 +336,6 @@ pub async fn adjust(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    let frag = main_fragment(&state, &s, ListQuery { q: f.q, product_id: f.filter_id }).await?;
+    let frag = main_fragment(&state, &s, ListQuery { q: f.q, product_id: f.filter_id, low: false }).await?;
     Ok((super::toast("Proknjiženo."), super::html(frag)?))
 }

@@ -1,84 +1,116 @@
 {% extends "shell.html" %}
 {% block title %}Proizvodi — Nimbus POS{% endblock %}
 {% block content %}
-<h1>Proizvodi — {{ s.company_name }}</h1>
-
-<div class="card">
-  <details>
-    <summary class="btn" style="list-style:none;cursor:pointer;display:inline-flex">＋ Novi proizvod</summary>
-      <form method="post" action="/products" style="margin-top:.8rem">
-        <div class="form-row">
-          <label class="field"><span>Naziv *</span><input name="name" required></label>
-          <label class="field"><span>Barkod</span><input name="barcode"></label>
-        </div>
-        <div class="form-row">
-          <label class="field" style="max-width:170px"><span>SKU (dobavljač)</span><input name="sku" placeholder="npr. TSINN774"></label>
-          <label class="field"><span>Originalni naziv (dobavljač)</span><input name="original_name"></label>
-        </div>
-        <div class="form-row">
-          <label class="field"><span>Cijena € (s PDV-om)</span><input name="price" inputmode="decimal" required placeholder="0,00"></label>
-          <label class="field"><span>PDV %</span>
-            <select name="vat_rate"><option value="25">25</option><option value="13">13</option><option value="5">5</option><option value="0">0</option></select>
-          </label>
-        </div>
-        <div class="form-row">
-          <div class="field kpd-picker" style="max-width:320px"><span>KPD šifra (eRačun)</span>
-            <input name="kpd" placeholder="npr. 96.21.11 — prazno = automatski" autocomplete="off"
-                   hx-get="/kpd/search" hx-trigger="focus, input changed delay:250ms"
-                   hx-target="next .kpd-results" hx-include="closest form" hx-sync="this:replace">
-            <div class="kpd-results"></div>
-          </div>
-          <label class="field" style="max-width:100px"><span>Jed. mjere</span><input name="unit" value="kom" maxlength="10"></label>
-          <label class="field" style="max-width:170px"><span>Namjena</span>
-            <select name="purpose">
-              <option value="both">maloprodaja + salon</option>
-              <option value="retail">samo maloprodaja</option>
-              <option value="salon">samo salonska upotreba</option>
-            </select>
-          </label>
-          <label class="field" style="max-width:150px"><span>Nabavna € (neto)</span><input name="purchase_price" inputmode="decimal" placeholder="—"></label>
-        </div>
-        <div class="form-row">
-          <label style="display:flex;gap:.4rem;align-items:center"><input style="width:auto" type="checkbox" name="is_service" value="true"> usluga (bez zalihe)</label>
-          <label style="display:flex;gap:.4rem;align-items:center"><input style="width:auto" type="checkbox" name="add_to_office" value="true" checked> dodaj u ovu poslovnicu</label>
-          <label class="field" style="max-width:120px"><span>Početna zaliha</span><input name="stock" inputmode="decimal" placeholder="0"></label>
-        </div>
-        <p class="muted">KPD šifra (Klasifikacija proizvoda po djelatnostima 2025.) obavezna je na svakoj stavci
-        eRačuna od 1.1.2026. — npr. frizerske usluge 96.02.1, preparati za kosu 20.42.1. Namjena „samo salonska
-        upotreba" skriva proizvod s kase (potrošni materijal).</p>
-        <button class="btn" type="submit">Spremi</button>
-      </form>
-  </details>
+<div class="page-head">
+  <div><h1>Proizvodi i usluge</h1><div class="sub">{{ s.brand_name }} · {{ count }} stavki{% if !q.is_empty() %} za „{{ q }}”{% endif %}</div></div>
+  <div class="actions">
+    <a class="btn secondary sm" href="#groups-card">Grupe za kasu</a>
+    <button class="btn" type="button" onclick="document.getElementById('new-product-dlg').showModal()"><svg class="ic"><use href="#i-plus"/></svg> Novi proizvod</button>
+  </div>
 </div>
 
-<div class="card">
-  <form class="toolbar" method="get" action="/products">
-    <input type="search" name="q" value="{{ q }}" placeholder="Traži naziv ili barkod…" style="max-width:320px">
-    <select name="t" style="max-width:210px" onchange="this.form.requestSubmit()">
-      <option value="">proizvodi i usluge</option>
-      <option value="products" {% if t == "products" %}selected{% endif %}>samo proizvodi</option>
-      <option value="services" {% if t == "services" %}selected{% endif %}>samo usluge</option>
+<form class="card filter-bar" method="get" action="/products"
+      hx-get="/products" hx-trigger="change, submit, input changed delay:350ms from:input[name='q']" hx-target="#prod-list" hx-select="#prod-list" hx-swap="outerHTML" hx-push-url="true">
+  <div class="filter-row">
+    <label class="search-field"><svg class="ic"><use href="#i-search"/></svg>
+      <input type="search" name="q" value="{{ q }}" placeholder="Naziv, barkod, SKU…" autocomplete="off"></label>
+    <label class="field compact"><span>Grupa</span>
+      <select name="g">
+        <option value="0">sve grupe</option>
+        {% for gr in groups %}<option value="{{ gr.id }}" {% if g == gr.id %}selected{% endif %}>{{ gr.name }} ({{ gr.count }})</option>{% endfor %}
+        <option value="-1" {% if g == -1 %}selected{% endif %}>— bez grupe —</option>
+      </select></label>
+    <label class="field compact"><span>Vrsta</span>
+      <select name="t">
+        <option value="">proizvodi i usluge</option>
+        <option value="products" {% if t == "products" %}selected{% endif %}>samo proizvodi</option>
+        <option value="services" {% if t == "services" %}selected{% endif %}>samo usluge</option>
+      </select></label>
+    <label class="field compact"><span>Status</span>
+      <select name="st">
+        <option value="">aktivni i neaktivni</option>
+        <option value="active" {% if st == "active" %}selected{% endif %}>samo aktivni</option>
+        <option value="inactive" {% if st == "inactive" %}selected{% endif %}>samo neaktivni</option>
+        <option value="deleted" {% if st == "deleted" %}selected{% endif %}>izbrisani</option>
+      </select></label>
+  </div>
+</form>
+
+<div id="prod-list">
+  <form id="bulk-form" hx-post="/products/bulk-group" hx-swap="none" class="bulk-bar" hidden>
+    <span><strong id="bulk-count">0</strong> odabrano →</span>
+    <select name="group_id" style="width:auto">
+      <option value="">bez grupe</option>
+      {% for gr in groups %}<option value="{{ gr.id }}">{{ gr.name }}</option>{% endfor %}
     </select>
-    <select name="st" style="max-width:210px" onchange="this.form.requestSubmit()">
-      <option value="">svi (bez izbrisanih)</option>
-      <option value="active" {% if st == "active" %}selected{% endif %}>samo aktivni</option>
-      <option value="inactive" {% if st == "inactive" %}selected{% endif %}>samo neaktivni</option>
-      <option value="deleted" {% if st == "deleted" %}selected{% endif %}>🗑 izbrisani</option>
-    </select>
-    <button class="btn secondary" type="submit">Traži</button>
+    <button class="btn sm" type="submit">Dodijeli grupu</button>
+    <button class="btn ghost sm" type="button" onclick="document.querySelectorAll('.bulk-pick').forEach(c=>c.checked=false);nimbusBulkBar()">Poništi</button>
   </form>
-  <p class="muted">Klik na sličicu otvara izbor ikone za POS karticu, „Uredi“ otvara sve podatke proizvoda.
-  Proizvod s robom na zalihi prvo deaktivirajte; kad zaliha padne na 0, može se izbrisati.</p>
-  <div class="table-wrap">
+  <div class="card table-wrap">
     <table class="data">
-      <thead><tr><th></th><th>Naziv</th><th>SKU</th><th>Barkod</th><th class="num">Cijena</th><th class="num">PDV</th><th class="num">Zaliha ({{ s.office_name }})</th><th></th></tr></thead>
+      <thead><tr><th class="hide-sm"><input type="checkbox" onchange="document.querySelectorAll('.bulk-pick').forEach(c=>c.checked=this.checked);nimbusBulkBar()" aria-label="Odaberi sve"></th><th class="hide-sm"></th><th>Naziv</th><th class="num">Cijena</th><th class="num hide-sm">Zaliha</th><th></th></tr></thead>
       <tbody>
         {% for p in rows %}
         {% include "partials/product_row.html" %}
         {% endfor %}
-        {% if rows.is_empty() %}<tr><td colspan="8" class="muted">Nema proizvoda.</td></tr>{% endif %}
+        {% if rows.is_empty() %}<tr><td colspan="6"><div class="empty"><svg class="ic"><use href="#i-package"/></svg><strong>Nema proizvoda</strong>{% if q.is_empty() %}Dodajte prvi proizvod gumbom „Novi proizvod”.{% else %}Nema rezultata za „{{ q }}”.{% endif %}</div></td></tr>{% endif %}
       </tbody>
     </table>
+    {% include "partials/pager.html" %}
   </div>
 </div>
+
+{% include "partials/product_groups.html" %}
+
+<dialog id="new-product-dlg" class="dlg-dismiss ctx-dlg dlg-wide">
+  <div class="dlg-head"><h3>Novi proizvod / usluga</h3></div>
+  <button class="dlg-close" type="button" onclick="this.closest('dialog').close()" aria-label="Zatvori">×</button>
+  <form class="dlg-body" method="post" action="/products" tabindex="-1">
+    <div class="form-row">
+      <label class="field"><span>Naziv *</span><input name="name" required autofocus></label>
+      <label class="field" style="max-width:220px"><span>Grupa (kartica na kasi)</span>
+        <select name="group_id"><option value="">— bez grupe —</option>{% for gr in groups %}<option value="{{ gr.id }}">{{ gr.name }}</option>{% endfor %}</select></label>
+    </div>
+    <div class="form-row">
+      <label class="field" style="max-width:160px"><span>Cijena € (s PDV-om)</span><input name="price" inputmode="decimal" required placeholder="0,00"></label>
+      <label class="field" style="max-width:110px"><span>PDV %</span>
+        <select name="vat_rate"><option value="25">25</option><option value="13">13</option><option value="5">5</option><option value="0">0</option></select></label>
+      <label class="check" style="align-self:end;flex:1 1 auto"><input type="checkbox" name="is_service" value="true"> usluga (bez zalihe)</label>
+    </div>
+    <details>
+      <summary class="muted" style="cursor:pointer;margin-bottom:.6rem">Više podataka (barkod, SKU, KPD, nabavna cijena, zaliha)</summary>
+      <div class="form-row">
+        <label class="field"><span>Barkod</span><input name="barcode"></label>
+        <label class="field" style="max-width:170px"><span>SKU (dobavljač)</span><input name="sku" placeholder="npr. TSINN774"></label>
+        <label class="field"><span>Originalni naziv (dobavljač)</span><input name="original_name"></label>
+      </div>
+      <div class="form-row">
+        <div class="field kpd-picker" style="max-width:320px"><span>KPD šifra (eRačun)</span>
+          <input name="kpd" placeholder="prazno = automatski" autocomplete="off"
+                 hx-get="/kpd/search" hx-trigger="focus, input changed delay:250ms"
+                 hx-target="next .kpd-results" hx-include="closest form" hx-sync="this:replace">
+          <div class="kpd-results"></div>
+        </div>
+        <label class="field" style="max-width:100px"><span>Jed. mjere</span><input name="unit" value="kom" maxlength="10"></label>
+        <label class="field" style="max-width:190px"><span>Namjena</span>
+          <select name="purpose">
+            <option value="both">maloprodaja + salon</option>
+            <option value="retail">samo maloprodaja</option>
+            <option value="salon">samo salonska upotreba</option>
+          </select></label>
+        <label class="field" style="max-width:150px"><span>Nabavna € (neto)</span><input name="purchase_price" inputmode="decimal" placeholder="—"></label>
+      </div>
+      <div class="form-row">
+        <label class="check"><input type="checkbox" name="add_to_office" value="true" checked> dodaj u ovu poslovnicu ({{ s.office_name }})</label>
+        <label class="field" style="max-width:140px"><span>Početna zaliha</span><input name="stock" inputmode="decimal" placeholder="0"></label>
+      </div>
+      <p class="muted">KPD šifra je obavezna na eRačunu od 1.1.2026. (npr. frizerske usluge 96.02.1) — bez unosa predlaže se automatski. „Samo salonska upotreba” skriva proizvod s kase.</p>
+    </details>
+    <div style="display:flex;gap:.5rem;justify-content:flex-end;margin-top:.6rem">
+      <button class="btn secondary" type="button" onclick="this.closest('dialog').close()">Odustani</button>
+      <button class="btn" type="submit">Spremi</button>
+    </div>
+  </form>
+</dialog>
+{% if open_new %}<script>document.getElementById('new-product-dlg').showModal()</script>{% endif %}
 {% endblock %}

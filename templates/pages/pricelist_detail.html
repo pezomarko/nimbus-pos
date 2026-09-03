@@ -1,82 +1,92 @@
 {% extends "shell.html" %}
 {% block title %}Cjenik {{ name }} — Nimbus POS{% endblock %}
 {% block content %}
-<h1>Cjenik: {{ name }}</h1>
-<p class="muted">
-  {% if offices.is_empty() %}Ne koristi ga nijedna poslovnica.{% else %}Koriste: <strong>{{ offices }}</strong> — promjene vrijede odmah.{% endif %}
-  · U ponudi je {{ priced }} od {{ total }} proizvoda — proizvod izvan cjenika ne prikazuje se u POS-u tih poslovnica.
-</p>
-
-<div class="grid cols-2">
-  <div class="card">
-    <h2>Uredi</h2>
-    <form method="post" action="/pricelists/{{ id }}/rename" class="form-row">
-      <label class="field"><span>Naziv</span><input name="name" value="{{ name }}"></label>
-      <button class="btn secondary sm" style="align-self:end" type="submit">Preimenuj</button>
+<a class="back" href="/pricelists"><svg class="ic"><use href="#i-arrow-left"/></svg> Cjenici</a>
+<div class="page-head">
+  <div><h1>{{ name }}</h1>
+    <div class="sub">{% if offices.is_empty() %}Ne koristi ga nijedna poslovnica.{% else %}Koriste: <strong>{{ offices }}</strong> — promjene vrijede odmah.{% endif %} · u ponudi {{ priced }} od {{ total }} proizvoda</div></div>
+  <div class="actions">
+    <form method="get" action="/pricelists/{{ id }}/print" target="_blank" hx-boost="false" class="form-row" style="gap:.4rem;align-items:center">
+      <select name="company_id" style="width:auto;min-height:44px" title="Podaci tvrtke na ispisu">
+        {% for c in companies %}<option value="{{ c.0 }}">{{ c.1 }}</option>{% endfor %}
+      </select>
+      <button class="btn secondary" type="submit"><svg class="ic"><use href="#i-printer"/></svg> Ispis cjenika</button>
     </form>
-    <form method="post" action="/pricelists/{{ id }}/adjust" class="form-row"
-          hx-confirm="Promijeniti SVE cijene u cjeniku za uneseni postotak? Stavke koje prate osnovnu cijenu postaju fiksne.">
-      <label class="field" style="max-width:140px"><span>Sve cijene ±%</span><input name="percent" placeholder="npr. 5 ili -10" required></label>
-      <button class="btn secondary sm" style="align-self:end" type="submit">Primijeni</button>
-    </form>
+    <button class="btn secondary" type="button" onclick="document.getElementById('pl-settings').showModal()"><svg class="ic"><use href="#i-settings"/></svg> Postavke</button>
   </div>
-  <div class="card">
-    <h2>Ispis cjenika</h2>
-    <form method="get" action="/pricelists/{{ id }}/print" target="_blank" hx-boost="false" class="form-row">
-      <label class="field"><span>Podaci tvrtke na ispisu</span>
-        <select name="company_id">
-          {% for c in companies %}<option value="{{ c.0 }}">{{ c.1 }}</option>{% endfor %}
-        </select>
-      </label>
-      <button class="btn secondary sm" style="align-self:end" type="submit">🖨️ Ispis</button>
+</div>
+
+<form class="card filter-bar" method="get" action="/pricelists/{{ id }}"
+      hx-get="/pricelists/{{ id }}" hx-trigger="change, submit, input changed delay:350ms from:input[name='q']" hx-target="#pl-list" hx-select="#pl-list" hx-swap="outerHTML" hx-push-url="true">
+  <div class="filter-row">
+    <label class="search-field"><svg class="ic"><use href="#i-search"/></svg>
+      <input type="search" name="q" value="{{ q }}" placeholder="Traži proizvod ili barkod…" autocomplete="off"></label>
+    <label class="field compact"><span>Grupa</span>
+      <select name="g">
+        <option value="0">sve grupe</option>
+        {% for gr in groups %}<option value="{{ gr.id }}" {% if g == gr.id %}selected{% endif %}>{{ gr.name }}</option>{% endfor %}
+        <option value="-1" {% if g == -1 %}selected{% endif %}>— bez grupe —</option>
+      </select></label>
+    <div class="seg">
+      <label><input type="radio" name="show" value="" {% if show == "" %}checked{% endif %}>Svi</label>
+      <label><input type="radio" name="show" value="in" {% if show == "in" %}checked{% endif %}>U cjeniku</label>
+      <label><input type="radio" name="show" value="out" {% if show == "out" %}checked{% endif %}>Izvan cjenika</label>
+    </div>
+  </div>
+</form>
+
+<div id="pl-list">
+  <div class="card table-wrap">
+    <p class="muted" style="margin:0 0 .5rem">{{ count }} proizvoda. Cijena se sprema čim izađete iz polja (prazno = prati osnovnu cijenu). Naziv vrijedi svugdje, ne samo u ovom cjeniku.</p>
+    <table class="data">
+      <thead><tr><th class="hide-sm"></th><th>Proizvod</th><th class="num hide-sm">Osnovna</th><th class="price-col">Cijena u cjeniku €</th><th class="hide-sm"></th><th></th></tr></thead>
+      <tbody>
+        {% for r in rows %}
+        {% include "partials/pricelist_row.html" %}
+        {% endfor %}
+        {% if rows.is_empty() %}<tr><td colspan="6"><div class="empty"><svg class="ic"><use href="#i-tag"/></svg><strong>Nema proizvoda</strong>Promijenite filter ili pretragu.</div></td></tr>{% endif %}
+      </tbody>
+    </table>
+    {% include "partials/pager.html" %}
+  </div>
+</div>
+
+<dialog id="pl-settings" class="dlg-dismiss ctx-dlg dlg-wide">
+  <div class="dlg-head"><h3>Postavke cjenika</h3></div>
+  <button class="dlg-close" type="button" onclick="this.closest('dialog').close()" aria-label="Zatvori">×</button>
+  <div class="dlg-body" tabindex="-1">
+    <form method="post" action="/pricelists/{{ id }}/rename" class="form-row" style="align-items:flex-end">
+      <label class="field"><span>Naziv cjenika</span><input name="name" value="{{ name }}"></label>
+      <button class="btn secondary sm" type="submit">Preimenuj</button>
     </form>
-    <p class="muted">Ispisani cjenik uvijek završava klauzulom „Specijalni zahtjevi i nestandardne
-    usluge: cijena po dogovoru (prije početka usluge)" — takve se stavke naplaćuju na kasi
-    gumbom „Nova stavka".</p>
-    <h2 style="margin-top:.8rem">Popuni / kopiraj</h2>
+    <h4 class="dlg-section">Sve cijene odjednom</h4>
+    <form method="post" action="/pricelists/{{ id }}/adjust" class="form-row" style="align-items:flex-end"
+          onsubmit="return confirm('Promijeniti SVE cijene u cjeniku (' + '{{ priced }}' + ' stavki) za uneseni postotak? Stavke koje prate osnovnu cijenu postaju fiksne.')">
+      <label class="field" style="max-width:160px"><span>Sve cijene ±%</span><input name="percent" placeholder="npr. 5 ili -10" required></label>
+      <button class="btn secondary sm" type="submit">Primijeni</button>
+    </form>
+    <h4 class="dlg-section">Popuni / kopiraj</h4>
     <form method="post" action="/pricelists/{{ id }}/fill" style="margin-bottom:.6rem">
       <button class="btn secondary sm" type="submit">Dodaj sve proizvode u cjenik (prate osnovnu cijenu)</button>
     </form>
     {% if !other_lists.is_empty() %}
-    <form method="post" action="/pricelists/{{ id }}/copy" class="form-row"
-          hx-confirm="Prepisati cijene iz odabranog cjenika preko postojećih?">
+    <form method="post" action="/pricelists/{{ id }}/copy" class="form-row" style="align-items:flex-end"
+          onsubmit="return confirm('Prepisati cijene iz odabranog cjenika preko postojećih?')">
       <label class="field"><span>Kopiraj cijene iz</span>
         <select name="source_id">
           {% for l in other_lists %}<option value="{{ l.0 }}">{{ l.1 }}</option>{% endfor %}
         </select>
       </label>
-      <button class="btn secondary sm" style="align-self:end" type="submit">Kopiraj</button>
+      <button class="btn secondary sm" type="submit">Kopiraj</button>
     </form>
     {% endif %}
+    <p class="muted">Ispisani cjenik uvijek završava klauzulom „Specijalni zahtjevi i nestandardne usluge: cijena po dogovoru (prije početka usluge)”.</p>
     {% if offices.is_empty() %}
-    <form method="post" action="/pricelists/{{ id }}/delete" hx-confirm="Obrisati cjenik {{ name }}?">
-      <button class="btn danger sm" type="submit">Obriši cjenik</button>
+    <h4 class="dlg-section">Brisanje</h4>
+    <form method="post" action="/pricelists/{{ id }}/delete" onsubmit="return confirm('Obrisati cjenik {{ name }}?')">
+      <button class="btn danger sm" type="submit"><svg class="ic"><use href="#i-trash"/></svg> Obriši cjenik</button>
     </form>
     {% endif %}
   </div>
-</div>
-
-<div class="card">
-  <form class="toolbar" method="get" action="/pricelists/{{ id }}">
-    <input type="search" name="q" value="{{ q }}" placeholder="Traži proizvod ili barkod…" style="max-width:320px">
-    <select name="show">
-      <option value="">svi proizvodi</option>
-      <option value="in" {% if show == "in" %}selected{% endif %}>samo u cjeniku</option>
-      <option value="out" {% if show == "out" %}selected{% endif %}>samo izvan cjenika</option>
-    </select>
-    <button class="btn secondary sm" type="submit">Traži</button>
-  </form>
-  <p class="muted">Naziv i cijena spremaju se čim izađete iz polja (naziv proizvoda vrijedi svugdje). Prazna cijena = stavka prati osnovnu cijenu. „Izbaci" miče proizvod iz ponude poslovnica koje koriste ovaj cjenik.</p>
-  <div class="table-wrap">
-    <table class="data">
-      <thead><tr><th></th><th>Proizvod</th><th class="num">Osnovna</th><th style="width:170px">Cijena u cjeniku €</th><th></th><th></th></tr></thead>
-      <tbody>
-        {% for r in rows %}
-        {% include "partials/pricelist_row.html" %}
-        {% endfor %}
-        {% if rows.is_empty() %}<tr><td colspan="6" class="muted">Nema proizvoda za prikaz.</td></tr>{% endif %}
-      </tbody>
-    </table>
-  </div>
-</div>
+</dialog>
 {% endblock %}

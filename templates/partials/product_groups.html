@@ -1,0 +1,43 @@
+<div class="card" id="groups-card">
+  <h2>Grupe za kasu</h2>
+  <p class="muted" style="margin-top:-.4rem">Grupe su „kartice” na kasi (Šišanje, Bojanje, Njega…). Redoslijed određuje redoslijed kartica; boja označava pločice.</p>
+  <div class="table-wrap">
+    <table class="data">
+      <thead><tr><th>Grupa</th><th>Vrsta</th><th class="num">Redoslijed</th><th class="num">Proizvoda</th><th></th></tr></thead>
+      <tbody>
+        {% for g in groups %}
+        <tr>
+          <td colspan="5" style="padding:.3rem 0">
+            <form class="group-row g-{{ g.color }}" hx-post="/products/groups" hx-target="#groups-card" hx-swap="outerHTML">
+              <input type="hidden" name="id" value="{{ g.id }}">
+              <span class="chip-dot"></span>
+              <input name="name" value="{{ g.name }}" required>
+              <select name="color" title="Boja">
+                {% for c in colors %}<option value="{{ c }}" {% if g.color == c.as_str() %}selected{% endif %}>{{ c }}</option>{% endfor %}
+              </select>
+              <select name="kind" title="Vrsta">
+                <option value="service" {% if g.kind == "service" %}selected{% endif %}>usluge</option>
+                <option value="product" {% if g.kind == "product" %}selected{% endif %}>proizvodi</option>
+              </select>
+              <input name="sort_key" value="{{ g.sort_key }}" inputmode="numeric" title="Redoslijed" style="max-width:80px">
+              <a class="muted" href="/products?g={{ g.id }}" style="white-space:nowrap">{{ g.count }} kom</a>
+              <button class="btn secondary sm" type="submit">Spremi</button>
+              <button class="btn ghost sm icon" type="button" title="Obriši grupu (proizvodi ostaju bez grupe)"
+                      hx-post="/products/groups/{{ g.id }}/delete" hx-target="#groups-card" hx-swap="outerHTML"
+                      hx-confirm="Obrisati grupu {{ g.name }}? Proizvodi ostaju, bez grupe."><svg class="ic"><use href="#i-trash"/></svg></button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <form class="group-row" style="margin-top:.6rem" hx-post="/products/groups" hx-target="#groups-card" hx-swap="outerHTML">
+    <span class="chip-dot" style="visibility:hidden"></span>
+    <input name="name" placeholder="Nova grupa…" required>
+    <select name="color">{% for c in colors %}<option value="{{ c }}">{{ c }}</option>{% endfor %}</select>
+    <select name="kind"><option value="service">usluge</option><option value="product">proizvodi</option></select>
+    <input name="sort_key" value="100" inputmode="numeric" style="max-width:80px">
+    <button class="btn sm" type="submit"><svg class="ic"><use href="#i-plus"/></svg> Dodaj</button>
+  </form>
+</div>

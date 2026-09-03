@@ -8,8 +8,9 @@
 <div class="grid cols-2">
   <div class="card">
     <form class="toolbar" method="get" action="/inventory">
-      <input id="inv-q" type="search" name="q" value="{{ q }}" placeholder="Traži naziv ili barkod…" style="max-width:280px">
-      <button class="btn secondary" type="submit">Traži</button>
+      <label class="search-field" style="max-width:300px"><svg class="ic"><use href="#i-search"/></svg><input id="inv-q" type="search" name="q" value="{{ q }}" placeholder="Traži naziv ili barkod…"></label>
+      <label class="check"><input type="checkbox" name="low" value="true" {% if low_only %}checked{% endif %} onchange="this.form.requestSubmit()"> samo ispod željene</label>
+      <button class="btn secondary sm" type="submit">Traži</button>
     </form>
     <input type="hidden" id="inv-filter" name="filter_id" value="{{ filter_id }}">
     <div class="table-wrap" style="max-height:60vh;overflow-y:auto">
@@ -19,7 +20,7 @@
           {% for r in rows %}
           <tr>
             <td>{{ r.name }} {% if r.low %}<span class="badge warn">nisko</span>{% endif %}</td>
-            <td class="num">{{ r.stock }}</td>
+            <td class="num"{% if r.low %} style="color:var(--danger);font-weight:700"{% endif %}>{{ r.stock }}</td>
             <td class="num">{{ r.desired }}</td>
             <td class="num">{{ r.value }} €</td>
             <td style="white-space:nowrap;text-align:right">

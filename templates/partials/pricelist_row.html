@@ -1,5 +1,5 @@
 <tr {% if !r.in_list %}style="opacity:.55"{% endif %}>
-  <td style="width:44px">
+  <td class="hide-sm" style="width:44px">
     {% let pid = r.product_id %}
     {% let icon = r.icon.clone() %}
     {% let img_v = r.img_v %}
@@ -7,34 +7,37 @@
     {% include "partials/product_icon_cell.html" %}
   </td>
   <td>
-    <form>
-      <input name="name" value="{{ r.name }}" title="Naziv proizvoda — vrijedi svugdje, ne samo u ovom cjeniku"
+    <form class="hide-sm">
+      <input name="name" value="{{ r.name }}" title="Naziv proizvoda — vrijedi svugdje, ne samo u ovom cjeniku" class="inline-edit"
              hx-post="/pricelists/{{ id }}/product-name" hx-vals='{"product_id":{{ r.product_id }}}'
              hx-include="this" hx-trigger="change" hx-target="closest tr" hx-swap="outerHTML">
     </form>
+    <span class="hide-lg" style="font-weight:600;font-size:.85rem">{{ r.name }}</span>
+    <span class="muted hide-lg" style="font-size:.78rem;display:block">osnovna {{ r.base }} €</span>
   </td>
-  <td class="num">{{ r.base }} €</td>
+  <td class="num hide-sm">{{ r.base }} €</td>
   {% if r.in_list %}
   <td>
     <form>
-      <input name="price" value="{{ r.list_price }}" inputmode="decimal" placeholder="osnovna"
+      <input name="price" value="{{ r.list_price }}" inputmode="decimal" placeholder="prati osnovnu" class="inline-edit price-edit"
              hx-post="/pricelists/{{ id }}" hx-vals='{"product_id":{{ r.product_id }}}'
              hx-include="this" hx-trigger="change" hx-target="closest tr" hx-swap="outerHTML">
     </form>
   </td>
-  <td>{% if r.list_price.is_empty() %}<span class="badge info">osnovna</span>{% else %}<span class="badge ok">fiksna</span>{% endif %}</td>
-  <td>
-    <button class="btn secondary sm" type="button" title="Izbaci iz cjenika — proizvod se više neće nuditi u POS-u"
+  <td class="hide-sm">{% if r.list_price.is_empty() %}<span class="badge info">osnovna</span>{% else %}<span class="badge ok">fiksna</span>{% endif %}</td>
+  <td style="text-align:right">
+    <button class="btn ghost sm icon" type="button" title="Izbaci iz cjenika — proizvod se više neće nuditi u POS-u"
             hx-post="/pricelists/{{ id }}/remove" hx-vals='{"product_id":{{ r.product_id }}}'
-            hx-target="closest tr" hx-swap="outerHTML">✕ Izbaci</button>
+            hx-confirm="Izbaciti {{ r.name }} iz cjenika? Više se neće nuditi na kasi poslovnica koje koriste ovaj cjenik."
+            hx-target="closest tr" hx-swap="outerHTML"><svg class="ic"><use href="#i-x"/></svg></button>
   </td>
   {% else %}
   <td class="muted">—</td>
-  <td><span class="badge warn">nije u ponudi</span></td>
-  <td>
+  <td class="hide-sm"><span class="badge warn">nije u ponudi</span></td>
+  <td style="text-align:right">
     <button class="btn secondary sm" type="button"
             hx-post="/pricelists/{{ id }}/add" hx-vals='{"product_id":{{ r.product_id }}}'
-            hx-target="closest tr" hx-swap="outerHTML">＋ Dodaj</button>
+            hx-target="closest tr" hx-swap="outerHTML"><svg class="ic"><use href="#i-plus"/></svg> Dodaj</button>
   </td>
   {% endif %}
 </tr>
