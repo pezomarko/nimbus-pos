@@ -263,7 +263,9 @@ The cargo cache volume makes incremental rebuilds take ~2 min.
 | DB | `nimbus_pos`, owner `app`, PG 15 | `nimbus_pos`, role `nimbus`, PG 17 |
 | DNS | Route 53 (A + AAAA) | Hetzner Cloud API, token in `~/nimbus-dns-token` |
 
-**Redeploy** (either server — substitute SSH host and dir):
+**Redeploy** — `deploy/deploy.sh test` or `deploy/deploy.sh prod` (rsync of the
+two binaries + `static/`, then a service restart; migrations apply on start).
+Manually, either server (substitute SSH host and dir):
 
 ```sh
 rsync -az target-deploy/release/nimbus-pos target-deploy/release/migrate_legacy \
