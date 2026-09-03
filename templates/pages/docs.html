@@ -1,16 +1,19 @@
 {% extends "shell.html" %}
 {% block title %}Dokumenti — Nimbus POS{% endblock %}
 {% block content %}
-<h1>Robni dokumenti</h1>
-<div class="toolbar">
-  <a class="btn {% if kind != "" %}secondary{% endif %}" href="/docs">Svi</a>
-  <a class="btn {% if kind != "primka" %}secondary{% endif %}" href="/docs?kind=primka">Primke</a>
-  <a class="btn {% if kind != "otpremnica" %}secondary{% endif %}" href="/docs?kind=otpremnica">Otpremnice</a>
-  <a class="btn {% if kind != "medjuskladisnica" %}secondary{% endif %}" href="/docs?kind=medjuskladisnica">Međuskladišnice</a>
-  <a class="btn {% if kind != "inventura" %}secondary{% endif %}" href="/docs?kind=inventura">Inventure</a>
-  <div class="grow"></div>
-  <a class="btn success" href="/inventory/count">📋 Nova inventura</a>
-  <a class="btn secondary" href="/inventory/knjiga">📖 Knjiga popisa</a>
+<div class="page-head">
+  <div><h1>Robni dokumenti</h1><div class="sub">{{ s.company_name }}</div></div>
+  <div class="actions">
+    <a class="btn secondary" href="/inventory/knjiga"><svg class="ic"><use href="#i-file"/></svg> Knjiga popisa</a>
+    <a class="btn" href="/inventory/count"><svg class="ic"><use href="#i-clipboard"/></svg> Nova inventura</a>
+  </div>
+</div>
+<div class="seg" style="margin-bottom:1rem">
+  <a class="{% if kind == "" %}sel{% endif %}" href="/docs">Svi</a>
+  <a class="{% if kind == "primka" %}sel{% endif %}" href="/docs?kind=primka">Primke</a>
+  <a class="{% if kind == "otpremnica" %}sel{% endif %}" href="/docs?kind=otpremnica">Otpremnice</a>
+  <a class="{% if kind == "medjuskladisnica" %}sel{% endif %}" href="/docs?kind=medjuskladisnica">Međuskladišnice</a>
+  <a class="{% if kind == "inventura" %}sel{% endif %}" href="/docs?kind=inventura">Inventure</a>
 </div>
 <p class="muted">Primke nastaju zaprimanjem narudžbe od dobavljača, otpremnice i međuskladišnice isporukom internih narudžbi (Narudžbe → izvor iz skladišta), inventure popisom robe.</p>
 <div class="card table-wrap">
@@ -26,7 +29,7 @@
         <td class="num">{% if !r.5.is_empty() %}{{ r.5 }} €{% endif %}</td>
       </tr>
       {% endfor %}
-      {% if rows.is_empty() %}<tr><td colspan="5" class="muted">Nema dokumenata.</td></tr>{% endif %}
+      {% if rows.is_empty() %}<tr><td colspan="5"><div class="empty"><svg class="ic"><use href="#i-file"/></svg><strong>Nema dokumenata</strong>Primke nastaju zaprimanjem narudžbe, otpremnice isporukom, inventure popisom.</div></td></tr>{% endif %}
     </tbody>
   </table>
 </div>

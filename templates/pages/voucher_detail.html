@@ -1,7 +1,8 @@
 {% extends "shell.html" %}
 {% block title %}Poklon bon {{ v.display_number }} — Nimbus POS{% endblock %}
 {% block content %}
-<h1>🎁 Poklon bon {{ v.display_number }} <span class="badge {% if v.status == "active" %}ok{% else if v.status == "expired" || v.status == "pending" %}warn{% else %}info{% endif %}">{{ status }}</span></h1>
+<a class="back" href="/bonovi"><svg class="ic"><use href="#i-arrow-left"/></svg> Poklon bonovi</a>
+<h1>Poklon bon {{ v.display_number }} <span class="badge {% if v.status == "active" %}ok{% else if v.status == "expired" || v.status == "pending" %}warn{% else %}info{% endif %}">{{ status }}</span></h1>
 <div class="grid cols-2">
   <div>
     <div class="card">

@@ -1,6 +1,7 @@
 {% extends "shell.html" %}
 {% block title %}{{ d.kind_label }} {{ d.display_number }} — Nimbus POS{% endblock %}
 {% block content %}
+<a class="back" href="/docs"><svg class="ic"><use href="#i-arrow-left"/></svg> Dokumenti</a>
 <h1>{{ d.kind_label }} {{ d.display_number }}</h1>
 <p class="muted">
   {{ d.company }} · {{ d.created }}
@@ -10,14 +11,14 @@
   {% if !d.created_by.is_empty() %} · izradio: {{ d.created_by }}{% endif %}
 </p>
 <div class="toolbar">
-  <a class="btn secondary" href="/docs/{{ d.id }}/print" target="_blank">🖨️ Ispis A4</a>
-  <a class="btn secondary" href="/docs/{{ d.id }}/pdf" target="_blank">📄 PDF</a>
-  <button class="btn secondary" type="button" hx-post="/docs/{{ d.id }}/thermal" hx-swap="none">🧾 Termalni ispis</button>
+  <a class="btn secondary" href="/docs/{{ d.id }}/print" target="_blank"><svg class="ic"><use href="#i-printer"/></svg> Ispis A4</a>
+  <a class="btn secondary" href="/docs/{{ d.id }}/pdf" target="_blank"><svg class="ic"><use href="#i-file"/></svg> PDF</a>
+  <button class="btn secondary" type="button" hx-post="/docs/{{ d.id }}/thermal" hx-swap="none"><svg class="ic"><use href="#i-printer"/></svg> Termalni ispis</button>
   {% if let Some(oid) = d.order_id %}
   <a class="btn secondary" href="/orders/{{ oid }}">Narudžba #{{ oid }}</a>
   {% endif %}
   {% if let Some(inv) = d.invoice %}
-  <a class="btn" href="/invoices/{{ inv.0 }}">🧾 Račun {{ inv.1 }}</a>
+  <a class="btn" href="/invoices/{{ inv.0 }}"><svg class="ic"><use href="#i-receipt"/></svg> Račun {{ inv.1 }}</a>
   {% endif %}
 </div>
 <div class="card table-wrap">

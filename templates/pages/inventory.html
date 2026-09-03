@@ -1,6 +1,9 @@
 {% extends "shell.html" %}
 {% block title %}Zalihe — Nimbus POS{% endblock %}
 {% block content %}
-<h1>Zalihe — {{ s.office_name }}</h1>
+<div class="page-head">
+  <div><h1>Zalihe</h1><div class="sub">{{ s.office_name }}</div></div>
+  <div class="actions"><a class="btn secondary" href="/docs"><svg class="ic"><use href="#i-file"/></svg> Dokumenti</a><a class="btn secondary" href="/inventory/count"><svg class="ic"><use href="#i-clipboard"/></svg> Inventura</a><a class="btn" href="/orders"><svg class="ic"><use href="#i-truck"/></svg> Naruči robu</a></div>
+</div>
 {% include "partials/inventory_main.html" %}
 {% endblock %}

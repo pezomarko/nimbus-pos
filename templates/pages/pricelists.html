@@ -1,7 +1,7 @@
 {% extends "shell.html" %}
 {% block title %}Cjenici — Nimbus POS{% endblock %}
 {% block content %}
-<h1>Cjenici</h1>
+<div class="page-head"><div><h1>Cjenici</h1><div class="sub">{{ s.brand_name }}</div></div></div>
 <p class="muted">Cjenik određuje ponudu i cijene: u POS-u poslovnice prikazuju se samo proizvodi koji su u njezinu cjeniku. Više poslovnica može dijeliti isti cjenik — promjena vrijedi za sve njih odmah. Poslovnica bez cjenika nudi sve proizvode po osnovnim cijenama.{% if is_admin %} Kao administrator ovdje upravljate svim brandovima — nije potrebno mijenjati poslovnicu.{% endif %}</p>
 
 {% for sec in sections %}

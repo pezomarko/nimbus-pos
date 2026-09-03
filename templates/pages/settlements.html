@@ -1,7 +1,8 @@
 {% extends "shell.html" %}
 {% block title %}Namire poklon bonova — Nimbus POS{% endblock %}
 {% block content %}
-<h1>🤝 Namire — međufirmina iskorištenja bonova</h1>
+<a class="back" href="/bonovi"><svg class="ic"><use href="#i-arrow-left"/></svg> Poklon bonovi</a>
+<div class="page-head"><div><h1>Namire</h1><div class="sub">Mjesečni obračuni međufirminih iskorištenja bonova</div></div></div>
 <div class="card">
   <form class="toolbar" method="get" action="/bonovi/namire" style="margin-bottom:.4rem">
     <label class="field" style="margin:0"><span>Mjesec</span><input type="month" name="month" value="{{ month }}"></label>

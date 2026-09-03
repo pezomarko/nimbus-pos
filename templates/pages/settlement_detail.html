@@ -1,6 +1,7 @@
 {% extends "shell.html" %}
 {% block title %}Obračun {{ number }} — Nimbus POS{% endblock %}
 {% block content %}
+<a class="back" href="/bonovi/namire"><svg class="ic"><use href="#i-arrow-left"/></svg> Namire</a>
 <h1>Obračun {{ number }} <span class="badge {% if h.status == "paid" %}ok{% else if h.status == "locked" %}warn{% else %}info{% endif %}">{{ status }}</span></h1>
 <div class="grid cols-2">
   <div>

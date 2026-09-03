@@ -1,7 +1,10 @@
 {% extends "shell.html" %}
 {% block title %}Poklon bonovi — Nimbus POS{% endblock %}
 {% block content %}
-<h1>🎁 Poklon bonovi — {{ s.brand_name }}</h1>
+<div class="page-head">
+  <div><h1>Poklon bonovi</h1><div class="sub">{{ s.brand_name }} — višenamjenski vrijednosni kuponi, prihvaćaju se u svim salonima</div></div>
+  <div class="actions">{% if s.role.can_admin_company() %}<button class="btn" type="button" onclick="document.getElementById('voucher-transfer-dialog').showModal()"><svg class="ic"><use href="#i-plus"/></svg> Novi bon (uplata na račun)</button>{% endif %}</div>
+</div>
 
 <div class="grid cols-4" style="margin-bottom:1rem">
   {% for l in liability %}
@@ -31,14 +34,13 @@
   </form>
   <div class="toolbar" style="margin-bottom:0">
     {% if s.role.can_view_reports() %}
-    <a class="btn secondary" href="/bonovi/izvjestaj">📊 Mjesečni izvještaj</a>
-    <a class="btn secondary" href="/bonovi/promet">🔁 Promet i dugovi među firmama</a>
-    <a class="btn secondary" href="/bonovi/namire">🤝 Namire (obračuni)</a>
-    <a class="btn secondary" hx-boost="false" href="/bonovi/saldo.csv">⬇ Saldo obveza (CSV)</a>
+    <a class="btn secondary" href="/bonovi/izvjestaj"><svg class="ic"><use href="#i-chart"/></svg> Mjesečni izvještaj</a>
+    <a class="btn secondary" href="/bonovi/promet"><svg class="ic"><use href="#i-switch"/></svg> Promet među firmama</a>
+    <a class="btn secondary" href="/bonovi/namire"><svg class="ic"><use href="#i-file"/></svg> Namire (obračuni)</a>
+    <a class="btn secondary" hx-boost="false" href="/bonovi/saldo.csv"><svg class="ic"><use href="#i-download"/></svg> Saldo obveza (CSV)</a>
     {% endif %}
     {% if s.role.can_admin_company() %}
-    <button class="btn" type="button" onclick="document.getElementById('voucher-transfer-dialog').showModal()">➕ Novi bon (uplata na račun)</button>
-    <form method="post" action="/bonovi/sweep" style="margin:0"><button class="btn secondary" type="submit" title="Označi istekle bonove, knjiži istek nakon reaktivacijskog roka i pripremi nacrte obračuna">♻️ Osvježi istek/obračune</button></form>
+    <form method="post" action="/bonovi/sweep" style="margin:0"><button class="btn secondary" type="submit" title="Označi istekle bonove, knjiži istek nakon reaktivacijskog roka i pripremi nacrte obračuna"><svg class="ic"><use href="#i-refresh"/></svg> Osvježi istek/obračune</button></form>
     {% endif %}
   </div>
 </div>
@@ -61,7 +63,7 @@
           <td>{{ r.recipient }}</td>
         </tr>
         {% endfor %}
-        {% if rows.is_empty() %}<tr><td colspan="9" class="muted">Nema bonova.</td></tr>{% endif %}
+        {% if rows.is_empty() %}<tr><td colspan="9"><div class="empty"><svg class="ic"><use href="#i-gift"/></svg><strong>Nema bonova</strong>Bonovi se prodaju na kasi (Prodaja bona) ili ovdje uplatom na račun.</div></td></tr>{% endif %}
       </tbody>
     </table>
   </div>

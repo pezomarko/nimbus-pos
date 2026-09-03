@@ -1,14 +1,9 @@
 {% extends "shell.html" %}
 {% block title %}Ulazni eRačuni — Nimbus POS{% endblock %}
 {% block content %}
-<h1>Ulazni eRačuni</h1>
-<p class="muted">Od 1.1.2026. svi poslovni subjekti moraju zaprimati eRačune. Lista se povlači s
-ePoslovanje računa svake tvrtke (API ključ u Postavkama ili .env); dokumenti se otvaraju i
-odobravaju/odbijaju na portalu ePoslovanje.</p>
-<div class="toolbar">
-  <form method="post" action="/eracuni/refresh">
-    <button class="btn" type="submit">🔄 Dohvati nove (zadnjih 90 dana)</button>
-  </form>
+<div class="page-head">
+  <div><h1>Ulazni eRačuni</h1><div class="sub">Zaprimljeni računi dobavljača (ePoslovanje) — odobravaju se na portalu ePoslovanje.</div></div>
+  <div class="actions"><form method="post" action="/eracuni/refresh"><button class="btn" type="submit"><svg class="ic"><use href="#i-refresh"/></svg> Dohvati eRačune</button></form></div>
 </div>
 {% if !error.is_empty() %}
 <div class="alert err">Dohvat nije uspio: {{ error }}<br>
@@ -30,7 +25,7 @@ odobravaju/odbijaju na portalu ePoslovanje.</p>
         <td class="muted">{{ r.fetched }}</td>
       </tr>
       {% endfor %}
-      {% if rows.is_empty() %}<tr><td colspan="8" class="muted">Nema zaprimljenih eRačuna. Kliknite „Dohvati nove".</td></tr>{% endif %}
+      {% if rows.is_empty() %}<tr><td colspan="8"><div class="empty"><svg class="ic"><use href="#i-inbox"/></svg><strong>Nema zaprimljenih eRačuna</strong>Dohvat provjerava zadnjih 90 dana na ePoslovanje računima svih tvrtki.</div></td></tr>{% endif %}
     </tbody>
   </table>
 </div>

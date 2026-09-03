@@ -1,7 +1,8 @@
 {% extends "shell.html" %}
 {% block title %}Knjiga popisa — Nimbus POS{% endblock %}
 {% block content %}
-<h1>Knjiga popisa robe — {{ s.office_name }}</h1>
+<a class="back" href="/docs"><svg class="ic"><use href="#i-arrow-left"/></svg> Dokumenti</a>
+<div class="page-head"><div><h1>Knjiga popisa robe</h1><div class="sub">{{ s.office_name }}</div></div></div>
 <p class="muted">Evidencija o nabavi i prodaji robe (maloprodaja, Zakon o trgovini): zaduženje po
 maloprodajnim cijenama iz robnih dokumenata, razduženje iz izdanih računa (usluge isključene).
 Saldo teče od početka evidencije u sustavu.</p>
@@ -9,7 +10,7 @@ Saldo teče od početka evidencije u sustavu.</p>
   <label class="field" style="margin:0"><span>Od</span><input type="date" name="from" value="{{ from }}"></label>
   <label class="field" style="margin:0"><span>Do</span><input type="date" name="to" value="{{ to }}"></label>
   <button class="btn secondary" style="align-self:end" type="submit">Prikaži</button>
-  <button class="btn" style="align-self:end" type="button" onclick="window.print()">🖨️ Ispis</button>
+  <button class="btn" style="align-self:end" type="button" onclick="window.print()"><svg class="ic"><use href="#i-printer"/></svg> Ispis</button>
 </form>
 <div class="card table-wrap printable">
   <table class="data">

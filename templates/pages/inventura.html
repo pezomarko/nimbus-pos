@@ -1,7 +1,8 @@
 {% extends "shell.html" %}
 {% block title %}Inventura — Nimbus POS{% endblock %}
 {% block content %}
-<h1>Inventura — {{ s.office_name }}</h1>
+<a class="back" href="/docs"><svg class="ic"><use href="#i-arrow-left"/></svg> Dokumenti</a>
+<div class="page-head"><div><h1>Inventura</h1><div class="sub">{{ s.office_name }}</div></div></div>
 <p class="muted">Unesite stvarno izbrojene količine. Prazno polje = artikl se preskače.
 Razlike se knjiže kao korekcije zalihe, a cijeli popis se arhivira kao dokument Inventura.</p>
 <form method="post" action="/inventory/count">
@@ -23,7 +24,7 @@ Razlike se knjiže kao korekcije zalihe, a cijeli popis se arhivira kao dokument
   <div class="card">
     <label class="field"><span>Napomena</span><input name="note" placeholder="npr. godišnja inventura"></label>
     <button class="btn success lg" type="submit"
-            onclick="return confirm('Proknjižiti inventuru? Razlike će korigirati zalihu.')">✅ Zaključi inventuru</button>
+            onclick="return confirm('Proknjižiti inventuru? Razlike će korigirati zalihu.')"><svg class="ic"><use href="#i-check"/></svg> Zaključi inventuru</button>
   </div>
 </form>
 {% endblock %}

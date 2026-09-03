@@ -1,6 +1,7 @@
 {% extends "shell.html" %}
 {% block title %}Narudžba #{{ id }} — Nimbus POS{% endblock %}
 {% block content %}
+<a class="back" href="/orders"><svg class="ic"><use href="#i-arrow-left"/></svg> Narudžbe</a>
 <h1>Narudžba #{{ id }} <span class="badge info">{{ status_label }}</span></h1>
 <p class="muted">{{ office }}{% if !supplier.is_empty() %} · dobavljač: {{ supplier }}{% endif %}{% if is_internal %} · interno iz: 🏬 {{ source }}{% endif %} · {{ created }}{% if !note.is_empty() %} · {{ note }}{% endif %}
 {% if let Some(inv) = invoice %} · B2B račun: <a href="/invoices/{{ inv.0 }}">{{ inv.1 }}</a>{% endif %}</p>
@@ -8,13 +9,13 @@
 <div class="card">
   <div class="toolbar">
     {% if status == "draft" %}
-    <form method="post" action="/orders/{{ id }}/status"><input type="hidden" name="action" value="order"><button class="btn" type="submit">📤 Pošalji narudžbu</button></form>
+    <form method="post" action="/orders/{{ id }}/status"><input type="hidden" name="action" value="order"><button class="btn" type="submit"><svg class="ic"><use href="#i-mail"/></svg> Pošalji narudžbu</button></form>
     {% endif %}
     {% if status == "ordered" && can_approve %}
-    <form method="post" action="/orders/{{ id }}/status"><input type="hidden" name="action" value="approve"><button class="btn" type="submit">✅ Odobri</button></form>
+    <form method="post" action="/orders/{{ id }}/status"><input type="hidden" name="action" value="approve"><button class="btn" type="submit"><svg class="ic"><use href="#i-check"/></svg> Odobri</button></form>
     {% endif %}
-    <a class="btn secondary" href="/orders/{{ id }}/print" target="_blank">🖨️ Narudžbenica</a>
-    <a class="btn secondary" href="/orders/{{ id }}/pdf" target="_blank">📄 PDF</a>
+    <a class="btn secondary" href="/orders/{{ id }}/print" target="_blank"><svg class="ic"><use href="#i-printer"/></svg> Narudžbenica</a>
+    <a class="btn secondary" href="/orders/{{ id }}/pdf" target="_blank"><svg class="ic"><use href="#i-file"/></svg> PDF</a>
     {% if status != "delivered" && status != "cancelled" %}
     <form method="post" action="/orders/{{ id }}/status" hx-confirm="Otkazati narudžbu?"><input type="hidden" name="action" value="cancel"><button class="btn danger" type="submit">Otkaži</button></form>
     {% endif %}
@@ -46,11 +47,11 @@
     {% if is_internal %}
     <p class="muted" style="margin-top:.5rem">Isporuka razdužuje {{ source }} i zadužuje {{ office }}.
     Ako su tvrtke različite, automatski se izdaje B2B račun (eRačun) po cjeniku izvora.</p>
-    <button class="btn success lg" type="submit">🚚 Isporuči (izvor − / ovdje +)</button>
+    <button class="btn success lg" type="submit"><svg class="ic"><use href="#i-truck"/></svg> Isporuči (izvor − / ovdje +)</button>
     {% else %}
     <p class="muted" style="margin-top:.5rem">Korigirajte količine ako je isporuka nepotpuna — zaliha se povećava za stvarno primljeno.
     Nabavne cijene ulaze u primku i knjigu popisa (prazno = bez cijene).</p>
-    <button class="btn success lg" type="submit">📦 Zaprimi robu (primka + zaliha)</button>
+    <button class="btn success lg" type="submit"><svg class="ic"><use href="#i-package"/></svg> Zaprimi robu (primka + zaliha)</button>
     {% endif %}
   </form>
   {% else %}

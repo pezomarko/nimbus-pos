@@ -540,7 +540,7 @@ img.product-thumb { background: #fff; }
   .pos-cart.open ~ .cart-backdrop, .cart-backdrop.open { opacity: 1; pointer-events: auto; }
   main.content:has(.pos-layout) { padding-bottom: 8.5rem; }
   .pos-actions { width: 100%; margin-left: 0; }
-  .pos-actions .btn { flex: 1; }
+  .pos-actions .btn { flex: 1; white-space: nowrap; font-size: .82rem; padding-left: .5rem; padding-right: .5rem; }
 }
 /* In-flight spinner: visible feedback for every cart round-trip. */
 .spinner {

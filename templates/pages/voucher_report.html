@@ -1,7 +1,8 @@
 {% extends "shell.html" %}
 {% block title %}Poklon bonovi — izvještaj — Nimbus POS{% endblock %}
 {% block content %}
-<h1>🎁 Poklon bonovi — mjesečni izvještaj</h1>
+<a class="back" href="/bonovi"><svg class="ic"><use href="#i-arrow-left"/></svg> Poklon bonovi</a>
+<div class="page-head"><div><h1>Poklon bonovi — mjesečni izvještaj</h1><div class="sub">Za knjigovođu: prodaja, iskorištenja, istek, obveza po izdavatelju</div></div></div>
 <div class="card">
   <form class="toolbar" method="get" action="/bonovi/izvjestaj" style="margin-bottom:.4rem">
     <label class="field" style="margin:0"><span>Mjesec</span><input type="month" name="month" value="{{ month }}"></label>
