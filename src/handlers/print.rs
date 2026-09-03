@@ -96,7 +96,7 @@ struct PrintButtons {
     browser_fallback: bool,
 }
 
-const PRINT_LABEL: &str = "🖨️ Ispis";
+const PRINT_LABEL: &str = "Ispiši račun";
 
 /// Print controls for a pre-rendered job (test slip, drawer kick): server-side
 /// modes post to `print_path`, browser-side modes fetch `escpos_path`; the
@@ -316,7 +316,7 @@ pub async fn buttons_for_register(state: &AppState, s: &Session) -> AppResult<St
     };
     let tpl = PrintButtons {
         auto: false,
-        label: PRINT_LABEL.into(),
+        label: "Ispiši stanje blagajne".into(),
         epos_addr: cfg.addr.clone().unwrap_or_default(),
         mode: cfg.mode,
         print_path: "/register/print".into(),

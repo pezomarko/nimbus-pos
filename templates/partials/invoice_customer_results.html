@@ -1,0 +1,10 @@
+{% if !results.is_empty() %}
+<div class="op-list" style="margin-top:.4rem">
+  {% for r in results %}
+  <button class="op-row" type="button" hx-post="/invoices/{{ invoice_id }}/customer" hx-vals='{"customer_id":{{ r.0 }}}' hx-swap="none">
+    <span class="op-text"><span class="op-name">{{ r.1 }}</span>{% if !r.2.is_empty() %}<span class="muted op-hint">{{ r.2 }}</span>{% endif %}</span>
+    <span class="op-go">›</span>
+  </button>
+  {% endfor %}
+</div>
+{% endif %}

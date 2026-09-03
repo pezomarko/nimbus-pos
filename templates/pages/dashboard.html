@@ -1,38 +1,79 @@
 {% extends "shell.html" %}
 {% block title %}Pregled — Nimbus POS{% endblock %}
 {% block content %}
-<h1>Pregled — {{ s.office_name }}</h1>
-{% for a in alerts %}
-<div class="alert {{ a.0 }}">{{ a.1 }}</div>
-{% endfor %}
-<div class="grid cols-4">
-  <div class="card stat">
-    <div class="label">Danas promet</div>
-    <div class="value">{{ today_total }} €</div>
-    <div class="sub">{{ today_count }} računa</div>
-  </div>
-  <div class="card stat">
-    <div class="label">Gotovina u blagajni</div>
-    <div class="value">{{ cash_in_drawer }} €</div>
-    <div class="sub"><a href="/register">detalji →</a></div>
-  </div>
-  <div class="card stat">
-    <div class="label">Mjesečni promet</div>
-    <div class="value">{{ month_total }} €</div>
-    <div class="sub"><a href="/reports">izvještaji →</a></div>
-  </div>
-  <div class="card stat">
-    <div class="label">Nefiskalizirano</div>
-    <div class="value">{{ unfiscalized }}</div>
-    <div class="sub">{% if unfiscalized > 0 %}<span class="badge warn">čeka CIS</span>{% else %}<span class="badge ok">sve u redu</span>{% endif %}</div>
+<div class="page-head">
+  <div><h1>Dobar dan, {{ s.name }}</h1><div class="sub">{{ s.office_name }} · {{ today }}</div></div>
+  <div class="actions">
+    {% if s.role.can_sell() %}<a class="btn lg" href="/pos"><svg class="ic"><use href="#i-cart"/></svg> Kasa</a>{% endif %}
   </div>
 </div>
-<div class="card">
-  <h2>Brze radnje</h2>
-  <div class="toolbar">
-    {% if s.role.can_sell() %}<a class="btn lg" href="/pos">🛒 Nova prodaja</a>{% endif %}
-    <a class="btn secondary" href="/invoices">Računi</a>
-    <a class="btn secondary" href="/orders">Naruči robu</a>
+{% for a in alerts %}
+<div class="alert {{ a.0 }}"><svg class="ic"><use href="#i-alert"/></svg><span>{{ a.1 }}</span></div>
+{% endfor %}
+
+<div class="grid cols-4">
+  <a class="card stat" href="/invoices">
+    <div class="label">Promet danas</div>
+    <div class="value">{{ today_total }} €</div>
+    <div class="sub">{{ today_count }} rač.{% for p in today_by_payment %} · {{ p.0 }} {{ p.1 }}{% endfor %}</div>
+  </a>
+  <a class="card stat" href="/register">
+    <div class="label">Stanje blagajne</div>
+    <div class="value">{{ cash_in_drawer }} €</div>
+    <div class="sub">očekivana gotovina u ladici</div>
+  </a>
+  {% if s.role.can_sell() %}
+  <div class="card stat">
+    <div class="label">Moja prodaja danas</div>
+    <div class="value">{{ my_today }} €</div>
+    <div class="sub">usluge {{ my_today_services }} · proizvodi {{ my_today_products }} · mjesec {{ my_month }} €</div>
+  </div>
+  {% endif %}
+  {% if s.role.can_view_reports() %}
+  <a class="card stat" href="/reports">
+    <div class="label">Promet — {{ month_label }}</div>
+    <div class="value">{{ month_total }} €</div>
+    <div class="sub">{{ month_count }} rač. · {{ s.office_name }}</div>
+  </a>
+  {% endif %}
+  <a class="card stat" href="/invoices?fiscal=pending&from=2000-01-01{% if s.role.can_view_reports() %}&all_offices=true{% endif %}">
+    <div class="label">Čeka fiskalizaciju</div>
+    <div class="value">{{ unfiscalized }}</div>
+    <div class="sub">{% if unfiscalized > 0 %}<span class="badge warn">računi bez JIR-a · {{ unfiscalized_scope }}</span>{% else %}<span class="badge ok">svi računi prijavljeni</span>{% endif %}</div>
+  </a>
+</div>
+
+<div class="grid cols-2">
+  <div class="card">
+    <h2>Zadnji računi</h2>
+    <table class="data">
+      <tbody>
+        {% for r in recent %}
+        <tr class="clickable" onclick="location.href='/invoices/{{ r.id }}'">
+          <td><a href="/invoices/{{ r.id }}"><strong>{{ r.number }}</strong></a><br><span class="muted">{{ r.time }} · {{ r.operator }}{% if !r.customer.is_empty() %} · {{ r.customer }}{% endif %}</span></td>
+          <td class="num"><strong>{{ r.total }} €</strong><br><span class="muted">{{ r.payment }}</span></td>
+          <td style="text-align:right">
+            {% if r.fiscal == "ok" %}<span class="badge ok">✓</span>{% else if r.fiscal == "pending" %}<span class="badge warn">čeka</span>{% else if r.fiscal == "storno" %}<span class="badge err">storno</span>{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+        {% if recent.is_empty() %}<tr><td colspan="3"><div class="empty"><svg class="ic"><use href="#i-receipt"/></svg><strong>Još nema računa</strong>Prvi račun izdajte na kasi.</div></td></tr>{% endif %}
+      </tbody>
+    </table>
+    <div style="margin-top:.6rem"><a class="btn secondary sm" href="/invoices">Svi računi <svg class="ic"><use href="#i-chevron-right"/></svg></a></div>
+  </div>
+  <div>
+    <div class="card">
+      <h2>Brze radnje</h2>
+      <div class="quick-grid">
+        {% if s.role.can_sell() %}<a class="quick" href="/pos"><svg class="ic"><use href="#i-cart"/></svg><span>Nova prodaja</span></a>{% endif %}
+        <a class="quick" href="/customers?new=1"><svg class="ic"><use href="#i-users"/></svg><span>Novi kupac</span></a>
+        <a class="quick" href="/register"><svg class="ic"><use href="#i-banknote"/></svg><span>Blagajna</span></a>
+        {% if s.role.can_sell() || s.role.can_view_reports() %}<a class="quick" href="/bonovi"><svg class="ic"><use href="#i-gift"/></svg><span>Poklon bonovi</span></a>{% endif %}
+        <a class="quick" href="/orders"><svg class="ic"><use href="#i-truck"/></svg><span>Naruči robu{% if open_orders > 0 %} <span class="badge info">{{ open_orders }}</span>{% endif %}</span></a>
+        <a class="quick" href="/inventory"><svg class="ic"><use href="#i-clipboard"/></svg><span>Zalihe{% if low_stock > 0 %} <span class="badge warn">{{ low_stock }} nisko</span>{% endif %}</span></a>
+      </div>
+    </div>
   </div>
 </div>
 {% endblock %}

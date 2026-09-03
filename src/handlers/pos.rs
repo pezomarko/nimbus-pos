@@ -11,55 +11,111 @@ use crate::domain::{decode_cart, encode_cart, eur, round2, CartLine, PaymentMeth
 use crate::error::{AppError, AppResult};
 use crate::AppState;
 
-/// Effective price: the office's pricelist → base price.
+/// Effective price: the office's pricelist → base price. `$4` = group filter
+/// (0 = all groups, -1 = ungrouped); a search (`$2`) always spans all groups.
 const GRID_SQL: &str = "
     SELECT p.id, p.name, p.vat_rate, p.is_service,
            COALESCE(pli.price, p.price) AS price,
            op.stock,
-           extract(epoch FROM pi.updated_at)::bigint AS img_v, p.icon
+           extract(epoch FROM pi.updated_at)::bigint AS img_v, p.icon,
+           COALESCE(g.color, 'slate') AS color, COALESCE(g.name, 'Ostalo') AS grp
     FROM office_products op
     JOIN products p ON p.id = op.product_id
     JOIN offices o ON o.id = op.office_id
     LEFT JOIN price_list_items pli ON pli.price_list_id = o.price_list_id AND pli.product_id = p.id
     LEFT JOIN product_images pi ON pi.product_id = p.id
+    LEFT JOIN product_groups g ON g.id = p.group_id
     WHERE op.office_id = $1 AND op.active AND p.active
       AND (o.price_list_id IS NULL OR pli.product_id IS NOT NULL)
       -- no stock gate: a sale must always be possible, stock may go negative
       AND p.purpose <> 'salon' -- salonski potrošni materijal se ne prodaje na kasi (D-003)
       AND ($2 = '' OR p.name ILIKE '%' || $2 || '%' OR p.barcode = $2 OR p.sku ILIKE $2 || '%')
       AND ($3 = '' OR ($3 = 'services') = p.is_service)
-    ORDER BY CASE WHEN o.pos_sort_alpha THEN 0 ELSE op.stock END, p.sort_key, p.name
-    LIMIT 200";
+      AND ($2 <> '' OR $4::bigint = 0 OR ($4::bigint = -1 AND p.group_id IS NULL) OR p.group_id = $4::bigint)
+    ORDER BY CASE WHEN $2 = '' AND $4::bigint = 0 THEN COALESCE(g.sort_key, 999) ELSE 0 END,
+             CASE WHEN o.pos_sort_alpha THEN 0 ELSE op.stock END, p.sort_key, p.name
+    LIMIT 400";
+
+/// Group chips above the grid: every group with at least one sellable item
+/// in this office (plus a virtual "Ostalo" for ungrouped items).
+const GROUPS_SQL: &str = "
+    SELECT COALESCE(g.id, -1) AS id, COALESCE(g.name, 'Ostalo') AS name, COALESCE(g.color, 'slate') AS color,
+           COALESCE(g.kind, 'service') AS kind, COALESCE(g.sort_key, 999) AS sort_key, COUNT(*) AS n
+    FROM office_products op
+    JOIN products p ON p.id = op.product_id
+    JOIN offices o ON o.id = op.office_id
+    LEFT JOIN price_list_items pli ON pli.price_list_id = o.price_list_id AND pli.product_id = p.id
+    LEFT JOIN product_groups g ON g.id = p.group_id
+    WHERE op.office_id = $1 AND op.active AND p.active
+      AND (o.price_list_id IS NULL OR pli.product_id IS NOT NULL)
+      AND p.purpose <> 'salon'
+    GROUP BY 1, 2, 3, 4, 5
+    ORDER BY 5, 2";
+
+pub struct GroupChip {
+    pub id: i64,
+    pub name: String,
+    pub color: String,
+    pub kind: String,
+    pub count: i64,
+}
+
+async fn load_groups(state: &AppState, office_id: i64) -> AppResult<Vec<GroupChip>> {
+    let rows: Vec<(i64, String, String, String, i32, i64)> =
+        sqlx::query_as(GROUPS_SQL).bind(office_id).fetch_all(&state.pool).await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, name, color, kind, _sort, count)| GroupChip { id, name, color, kind, count })
+        .collect())
+}
 
 pub struct GridItem {
     pub id: i64,
     pub name: String,
     pub price_fmt: String,
     pub stock_fmt: String,
+    pub stock_neg: bool,
     pub is_service: bool,
     /// Image cache-buster (epoch of last upload); None = no picture.
     pub img_v: Option<i64>,
     /// Icon slug (static/icons/*.svg) shown when there is no photo.
     pub icon: String,
+    /// Group colour token (tile accent) and name.
+    pub color: String,
+    pub group: String,
+    /// Non-empty on the first tile of a new group when the grid shows all
+    /// groups — the template prints it as a section header.
+    pub header: String,
 }
 
-async fn load_grid(state: &AppState, office_id: i64, q: &str, f: &str) -> AppResult<Vec<GridItem>> {
+async fn load_grid(state: &AppState, office_id: i64, q: &str, f: &str, g: i64) -> AppResult<Vec<GridItem>> {
     let f = match f {
         "services" | "products" => f,
         _ => "",
     };
-    let rows: Vec<(i64, String, Decimal, bool, Decimal, Decimal, Option<i64>, String)> =
-        sqlx::query_as(GRID_SQL).bind(office_id).bind(q.trim()).bind(f).fetch_all(&state.pool).await?;
+    let q = q.trim();
+    let rows: Vec<(i64, String, Decimal, bool, Decimal, Decimal, Option<i64>, String, String, String)> =
+        sqlx::query_as(GRID_SQL).bind(office_id).bind(q).bind(f).bind(g).fetch_all(&state.pool).await?;
+    let show_headers = q.is_empty() && g == 0;
+    let mut prev = String::new();
     Ok(rows
         .into_iter()
-        .map(|(id, name, _vat, is_service, price, stock, img_v, icon)| GridItem {
-            id,
-            name,
-            price_fmt: eur(price),
-            stock_fmt: if is_service { "usluga".into() } else { format!("zaliha: {stock}") },
-            is_service,
-            img_v,
-            icon,
+        .map(|(id, name, _vat, is_service, price, stock, img_v, icon, color, group)| {
+            let header = if show_headers && group != prev { group.clone() } else { String::new() };
+            prev = group.clone();
+            GridItem {
+                id,
+                name,
+                price_fmt: eur(price),
+                stock_fmt: if is_service { String::new() } else { stock.normalize().to_string() },
+                stock_neg: !is_service && stock <= Decimal::ZERO,
+                is_service,
+                img_v,
+                icon,
+                color,
+                group,
+                header,
+            }
         })
         .collect())
 }
@@ -71,7 +127,9 @@ struct PosPage {
     active: &'static str,
     items: Vec<GridItem>,
     cart_html: String,
-    f: String,
+    /// Group chips and the pre-selected group (0 = all, -1 = ungrouped).
+    groups: Vec<GroupChip>,
+    g: i64,
     /// Poklon bon sale dialog: idempotency token + brand code prefix (scanner detection).
     voucher_token: String,
     voucher_prefix: String,
@@ -106,6 +164,13 @@ pub struct CartView {
     pub token: String,
     /// Active poklon bon balance on the selected customer's card ("" = none).
     pub customer_vouchers: String,
+    /// Discount / tip panel starts open when any of its fields carries a value.
+    pub adj_open: bool,
+    pub adj_summary: String,
+    pub line_count: usize,
+    /// Operator avatar for the phone cart bar.
+    pub s_tone: u8,
+    pub s_initials: String,
 }
 
 pub struct CartLineView {
@@ -190,17 +255,19 @@ pub struct GridQuery {
     /// "" = all, "services", "products".
     #[serde(default)]
     pub f: String,
+    /// Product group id; 0 = all (grouped), -1 = ungrouped.
+    #[serde(default)]
+    pub g: i64,
 }
 
 pub async fn screen(State(state): State<AppState>, s: Session) -> AppResult<Html<String>> {
     s.require(s.role.can_sell())?;
-    // Services open pre-selected; offices without any fall back to everything.
-    let mut f = "services";
-    let mut items = load_grid(&state, s.office_id, "", f).await?;
-    if items.is_empty() {
-        f = "";
-        items = load_grid(&state, s.office_id, "", f).await?;
-    }
+    let groups = load_groups(&state, s.office_id).await?;
+    // Open on the first service group (Šišanje…); the browser remembers the
+    // cashier's last chip and switches on load. Offices without groups
+    // (or without services) show everything, grouped.
+    let g = groups.iter().find(|c| c.kind == "service" && c.id > 0).map(|c| c.id).unwrap_or(0);
+    let items = load_grid(&state, s.office_id, "", "", g).await?;
     let cart = build_cart_view(&state, &s, &CartForm::default(), vec![]).await?;
     let cart_html = cart.render().map_err(|e| AppError::Bad(e.to_string()))?;
     let voucher_prefix = super::vouchers::brand_cfg(&state.pool, s.brand_id).await?.prefix;
@@ -209,7 +276,8 @@ pub async fn screen(State(state): State<AppState>, s: Session) -> AppResult<Html
         active: "pos",
         items,
         cart_html,
-        f: f.to_string(),
+        groups,
+        g,
         voucher_token: uuid::Uuid::new_v4().to_string(),
         voucher_prefix,
     })
@@ -221,7 +289,7 @@ pub async fn grid(
     Query(query): Query<GridQuery>,
 ) -> AppResult<Html<String>> {
     s.require(s.role.can_sell())?;
-    let items = load_grid(&state, s.office_id, &query.q, &query.f).await?;
+    let items = load_grid(&state, s.office_id, &query.q, &query.f, query.g).await?;
     super::html(GridPartial { items })
 }
 
@@ -569,7 +637,17 @@ async fn build_cart_view(
         }
         _ => String::new(),
     };
+    let nonzero = |v: &str| v.trim().replace(',', ".").parse::<Decimal>().map(|d| !d.is_zero()).unwrap_or(false);
+    let mut adj = vec![];
+    if nonzero(&form.disc_pct) { adj.push(format!("−{} %", form.disc_pct.trim())); }
+    if nonzero(&form.disc_amt) { adj.push(format!("−{} €", form.disc_amt.trim())); }
+    if nonzero(&form.tip) { adj.push(format!("napojnica {} €", form.tip.trim())); }
     Ok(CartView {
+        s_tone: s.avatar_tone,
+        s_initials: s.initials(),
+        adj_open: !adj.is_empty(),
+        adj_summary: adj.join(" · "),
+        line_count: lines.len(),
         customer_vouchers,
         cart_json: encode_cart(&lines),
         lines: lines

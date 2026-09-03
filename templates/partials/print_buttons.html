@@ -1,18 +1,17 @@
 <span class="print-buttons">
   {% if mode == "network" || mode == "cloudprnt" %}
   {% if auto %}<span hx-post="{{ print_path }}" hx-trigger="load delay:400ms" hx-swap="none"></span>{% endif %}
-  <button class="btn secondary" type="button" hx-post="{{ print_path }}" hx-swap="none">{{ label }}</button>
+  <button class="btn" type="button" hx-post="{{ print_path }}" hx-swap="none"><svg class="ic"><use href="#i-printer"/></svg> {{ label }}</button>
   {% else if mode == "epos" %}
   {% if auto %}<script>nimbusPrintEpos('{{ escpos_path }}', '{{ epos_addr }}');</script>{% endif %}
-  <button class="btn secondary" type="button" onclick="nimbusPrintEpos('{{ escpos_path }}', '{{ epos_addr }}')">{{ label }}</button>
+  <button class="btn" type="button" onclick="nimbusPrintEpos('{{ escpos_path }}', '{{ epos_addr }}')"><svg class="ic"><use href="#i-printer"/></svg> {{ label }}</button>
   {% else if mode == "webusb" %}
-  <button class="btn secondary" type="button" onclick="nimbusPrintUsb('{{ escpos_path }}')">{{ label }} (USB)</button>
+  <button class="btn" type="button" onclick="nimbusPrintUsb('{{ escpos_path }}')"><svg class="ic"><use href="#i-printer"/></svg> {{ label }} (USB)</button>
   {% else if mode == "rawbt" %}
-  <a class="btn secondary" href="{{ rawbt_href }}">{{ label }} (Bluetooth)</a>
+  <a class="btn" href="{{ rawbt_href }}"><svg class="ic"><use href="#i-printer"/></svg> {{ label }} (Bluetooth)</a>
   {% else if mode == "escpos_service" %}
-  {% if !service_href.is_empty() %}<a class="btn secondary" href="{{ service_href }}">{{ label }} (Bluetooth)</a>{% endif %}
-  {% endif %}
-  {% if browser_fallback %}
-  <button class="btn secondary" type="button" onclick="window.print()">🖨️ Ispis (preglednik)</button>
+  {% if !service_href.is_empty() %}<a class="btn" href="{{ service_href }}"><svg class="ic"><use href="#i-printer"/></svg> {{ label }} (Bluetooth)</a>{% endif %}
+  {% else if browser_fallback %}
+  <button class="btn" type="button" onclick="window.print()"><svg class="ic"><use href="#i-printer"/></svg> {{ label }}</button>
   {% endif %}
 </span>

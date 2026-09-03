@@ -2,6 +2,7 @@ use askama::Template;
 use axum::extract::State;
 use axum::response::{Html, IntoResponse, Redirect};
 use axum::Form;
+use chrono::Datelike;
 use chrono_tz::Europe::Zagreb;
 use rust_decimal::Decimal;
 use serde::Deserialize;
@@ -60,7 +61,9 @@ pub async fn current_cash(pool: &PgPool, register_id: i64) -> AppResult<Decimal>
 struct RegisterPage {
     s: Session,
     active: &'static str,
+    register_name: String,
     cash: String,
+    cash_raw: String,
     /// Blagajnički maksimum exceeded — deposit the surplus.
     over_max: bool,
     cash_max: String,
@@ -69,31 +72,84 @@ struct RegisterPage {
     manual: bool,
     /// Standing polog (automatic mode) — stays in the drawer every day.
     float_amount: String,
-    /// Same value formatted for the edit input: comma decimal, no grouping.
     float_input: String,
+    /// How today's drawer amount is composed: polog, cash sales, uplate, isplate.
+    cash_sales_today: String,
+    cash_in_today: String,
+    cash_out_today: String,
+    /// Today by payment: label, amount, count (always Gotovina/Kartica/Transakcijski račun, others when present).
     today_by_payment: Vec<(String, String, i64)>,
     today_total: String,
-    /// Poklon bonovi danas: iskorišteni (u računima) i prodani (izvan prometa).
+    today_count: i64,
     vouchers_today: Vec<(String, String, i64)>,
-    /// Napojnice danas (izvan utrška): (način, iznos).
     tips_today: Vec<(String, String)>,
-    /// Dan po dan: (datum, polog, utržak u gotovini, ukupno u blagajni).
-    days: Vec<(String, String, String, String)>,
+    /// Dnevnik for the selected month: day, iso date, gotovina, kartica, ostalo, promet, računa, brojano, razlika, closed
+    days: Vec<DayRow>,
+    month: String,
+    month_label: String,
+    prev_month: String,
+    next_month: String,
+    month_total: String,
+    month_cash: String,
+    month_card: String,
     movements: Vec<(String, String, String, String, String)>, // when, kind, amount, note, user
     can_payout: bool,
     print_html: String,
+    /// Today's closing, when the drawer was already counted.
+    closed_today: Option<(String, String, String)>, // counted, difference, by
 }
 
-pub async fn state(State(state): State<AppState>, s: Session) -> AppResult<Html<String>> {
+pub struct DayRow {
+    pub label: String,
+    pub iso: String,
+    pub cash: String,
+    pub card: String,
+    pub other: String,
+    pub total: String,
+    pub n: i64,
+    pub counted: String,
+    pub diff: String,
+    pub diff_neg: bool,
+    pub closed: bool,
+}
+
+#[derive(Deserialize, Default)]
+pub struct RegisterQuery {
+    #[serde(default)]
+    pub month: String,
+}
+
+pub async fn state(
+    State(state): State<AppState>,
+    s: Session,
+    axum::extract::Query(q): axum::extract::Query<RegisterQuery>,
+) -> AppResult<Html<String>> {
     let cash = current_cash(&state.pool, s.register_id).await?;
     let (cash_max,): (Decimal,) =
         sqlx::query_as("SELECT cash_max FROM companies WHERE id = $1")
             .bind(s.company_id)
             .fetch_one(&state.pool)
             .await?;
-    let (manual, float_amount): (bool, Decimal) = sqlx::query_as(
-        "SELECT o.register_manual, r.float_amount
+    let (manual, float_amount, register_name): (bool, Decimal, String) = sqlx::query_as(
+        "SELECT o.register_manual, r.float_amount, r.name
          FROM registers r JOIN offices o ON o.id = r.office_id WHERE r.id = $1",
+    )
+    .bind(s.register_id)
+    .fetch_one(&state.pool)
+    .await?;
+
+    // Today's drawer composition.
+    let (cash_sales_today, cash_in_today, cash_out_today): (Decimal, Decimal, Decimal) = sqlx::query_as(
+        "SELECT COALESCE((SELECT SUM(total - voucher_amount) FROM invoices
+                          WHERE register_id = $1 AND payment_method = 'cash'
+                            AND (issued_at AT TIME ZONE 'Europe/Zagreb')::date = (now() AT TIME ZONE 'Europe/Zagreb')::date), 0)
+              + COALESCE((SELECT SUM(face_value) FROM vouchers
+                          WHERE sold_register_id = $1 AND payment_method = 'cash' AND status <> 'void'
+                            AND (sold_at AT TIME ZONE 'Europe/Zagreb')::date = (now() AT TIME ZONE 'Europe/Zagreb')::date), 0),
+                COALESCE((SELECT SUM(amount) FROM register_movements WHERE register_id = $1 AND kind = 'cash_in'
+                            AND (created_at AT TIME ZONE 'Europe/Zagreb')::date = (now() AT TIME ZONE 'Europe/Zagreb')::date), 0),
+                COALESCE((SELECT SUM(amount) FROM register_movements WHERE register_id = $1 AND kind IN ('cash_out', 'payout')
+                            AND (created_at AT TIME ZONE 'Europe/Zagreb')::date = (now() AT TIME ZONE 'Europe/Zagreb')::date), 0)",
     )
     .bind(s.register_id)
     .fetch_one(&state.pool)
@@ -113,41 +169,76 @@ pub async fn state(State(state): State<AppState>, s: Session) -> AppResult<Html<
         .map(|(p, sum)| (p.label().to_string(), eur(sum.unwrap_or_default())))
         .collect();
 
-    let (today_by_payment, today_total, vouchers_today) = today_breakdown(&state.pool, s.register_id).await?;
+    let (mut today_by_payment, today_total, vouchers_today) = today_breakdown(&state.pool, s.register_id).await?;
+    let today_count: i64 = today_by_payment.iter().map(|r| r.2).sum();
+    // Always list the three everyday methods so a zero is visible.
+    for label in ["Gotovina", "Kartica", "Transakcijski račun"] {
+        if !today_by_payment.iter().any(|r| r.0 == label) {
+            today_by_payment.push((label.to_string(), eur(Decimal::ZERO), 0));
+        }
+    }
+    let order = |l: &str| match l { "Gotovina" => 0, "Kartica" => 1, "Transakcijski račun" => 2, _ => 3 };
+    today_by_payment.sort_by_key(|r| order(&r.0));
 
-    // Dnevnik blagajne po (zagrebačkom) danu. Booked polog and the other
-    // movements come decomposed so both modes can price the day: manual days
-    // end at booked polog + other movements + cash sales, automatic days at
-    // the standing float + other movements + cash sales.
-    let day_rows: Vec<(chrono::NaiveDate, Decimal, Decimal, Decimal)> = sqlx::query_as(
-        "SELECT d, COALESCE(m.polog, 0), COALESCE(m.net_other, 0), COALESCE(i.cash, 0)
-         FROM (SELECT (created_at AT TIME ZONE 'Europe/Zagreb')::date AS d,
-                      COALESCE(SUM(amount) FILTER (WHERE kind = 'opening_float'), 0) AS polog,
-                      COALESCE(SUM(CASE WHEN kind IN ('cash_out','payout') THEN -amount
-                                        WHEN kind = 'cash_in' THEN amount ELSE 0 END), 0) AS net_other
-               FROM register_movements WHERE register_id = $1 GROUP BY 1) m
-         FULL JOIN (SELECT d, SUM(cash) AS cash FROM (
-                        SELECT (issued_at AT TIME ZONE 'Europe/Zagreb')::date AS d, SUM(total - voucher_amount) AS cash
-                        FROM invoices WHERE register_id = $1 AND payment_method = 'cash' GROUP BY 1
-                      UNION ALL
-                        SELECT (sold_at AT TIME ZONE 'Europe/Zagreb')::date AS d, SUM(face_value) AS cash
-                        FROM vouchers WHERE sold_register_id = $1 AND payment_method = 'cash' AND status <> 'void' GROUP BY 1
-                    ) x GROUP BY d) i USING (d)
-         ORDER BY d DESC LIMIT 31",
+    // Dnevnik: per-day breakdown by payment for the whole office, one month.
+    let today = chrono::Utc::now().with_timezone(&Zagreb).date_naive();
+    let month_start = chrono::NaiveDate::parse_from_str(&format!("{}-01", q.month), "%Y-%m-%d")
+        .unwrap_or_else(|_| today.with_day(1).unwrap());
+    let month = month_start.format("%Y-%m").to_string();
+    let month_label = format!("{} {}", HR_MONTHS[month_start.month0() as usize], month_start.year());
+    let prev_month = (month_start - chrono::Duration::days(1)).format("%Y-%m").to_string();
+    let next_month = (month_start + chrono::Duration::days(32)).with_day(1).unwrap().format("%Y-%m").to_string();
+
+    let day_rows: Vec<(chrono::NaiveDate, Decimal, Decimal, Decimal, Decimal, i64)> = sqlx::query_as(
+        "SELECT d, SUM(cash), SUM(card), SUM(other), SUM(total), COUNT(*)
+         FROM (SELECT (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date AS d,
+                      CASE WHEN i.payment_method = 'cash' THEN i.total - i.voucher_amount ELSE 0 END AS cash,
+                      CASE WHEN i.payment_method = 'card' THEN i.total - i.voucher_amount ELSE 0 END AS card,
+                      CASE WHEN i.payment_method IN ('cash', 'card') THEN i.voucher_amount ELSE i.total END AS other,
+                      i.total
+               FROM invoices i
+               WHERE i.office_id = $1
+                 AND (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date >= $2::date
+                 AND (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date < ($2::date + interval '1 month')) x
+         GROUP BY d ORDER BY d DESC",
     )
-    .bind(s.register_id)
+    .bind(s.office_id)
+    .bind(month_start)
     .fetch_all(&state.pool)
     .await?;
+    let closings: Vec<(chrono::NaiveDate, Decimal, Decimal)> = sqlx::query_as(
+        "SELECT c.day, c.expected, c.counted FROM register_closings c
+         JOIN registers r ON r.id = c.register_id
+         WHERE r.office_id = $1 AND c.day >= $2::date AND c.day < ($2::date + interval '1 month')",
+    )
+    .bind(s.office_id)
+    .bind(month_start)
+    .fetch_all(&state.pool)
+    .await?;
+    let mut month_total = Decimal::ZERO;
+    let mut month_cash = Decimal::ZERO;
+    let mut month_card = Decimal::ZERO;
     let days = day_rows
         .into_iter()
-        .map(|(d, polog_booked, net_other, cash_day)| {
-            let polog = if manual { polog_booked } else { float_amount };
-            (
-                d.format("%d.%m.%Y").to_string(),
-                eur(polog),
-                eur(cash_day),
-                eur(polog + net_other + cash_day),
-            )
+        .map(|(d, cash, card, other, total, n)| {
+            month_total += total;
+            month_cash += cash;
+            month_card += card;
+            let closing = closings.iter().find(|c| c.0 == d);
+            let diff = closing.map(|c| c.2 - c.1);
+            DayRow {
+                label: d.format("%d.%m.").to_string() + " " + HR_WEEKDAYS[d.weekday().num_days_from_monday() as usize],
+                iso: d.to_string(),
+                cash: eur(cash),
+                card: eur(card),
+                other: if other.is_zero() { String::new() } else { eur(other) },
+                total: eur(total),
+                n,
+                counted: closing.map(|c| eur(c.2)).unwrap_or_default(),
+                diff: diff.map(|v| if v.is_zero() { "0,00".to_string() } else { eur(v) }).unwrap_or_default(),
+                diff_neg: diff.map(|v| v < Decimal::ZERO).unwrap_or(false),
+                closed: closing.is_some(),
+            }
         })
         .collect();
 
@@ -155,7 +246,7 @@ pub async fn state(State(state): State<AppState>, s: Session) -> AppResult<Html<
         sqlx::query_as(
             "SELECT m.created_at, m.kind::text, m.amount, m.note, u.display_name
              FROM register_movements m JOIN users u ON u.id = m.user_id
-             WHERE m.register_id = $1 ORDER BY m.id DESC LIMIT 30",
+             WHERE m.register_id = $1 ORDER BY m.id DESC LIMIT 12",
         )
         .bind(s.register_id)
         .fetch_all(&state.pool)
@@ -163,16 +254,9 @@ pub async fn state(State(state): State<AppState>, s: Session) -> AppResult<Html<
     let movements = movements
         .into_iter()
         .map(|(at, kind, amount, note, user)| {
-            let kind_hr = match kind.as_str() {
-                "opening_float" => "Polog",
-                "cash_in" => "Uplata",
-                "cash_out" => "Isplata",
-                "payout" => "Predaja utrška",
-                _ => "?",
-            };
             (
                 at.with_timezone(&Zagreb).format("%d.%m. %H:%M").to_string(),
-                kind_hr.to_string(),
+                movement_label(&kind).to_string(),
                 eur(amount),
                 note,
                 user,
@@ -180,26 +264,101 @@ pub async fn state(State(state): State<AppState>, s: Session) -> AppResult<Html<
         })
         .collect();
 
+    let closed_today: Option<(Decimal, Decimal, String)> = sqlx::query_as(
+        "SELECT c.counted, c.counted - c.expected, u.display_name FROM register_closings c
+         JOIN users u ON u.id = c.user_id
+         WHERE c.register_id = $1 AND c.day = (now() AT TIME ZONE 'Europe/Zagreb')::date",
+    )
+    .bind(s.register_id)
+    .fetch_optional(&state.pool)
+    .await?;
+
     let can_payout = s.role.can_view_reports() || s.role.can_sell();
     let print_html = super::print::buttons_for_register(&state, &s).await?;
     super::html(RegisterPage {
         s,
         active: "register",
+        register_name,
         over_max: cash_max > Decimal::ZERO && cash > cash_max,
         cash_max: eur(cash_max),
         cash: eur(cash),
+        cash_raw: format!("{cash:.2}"),
         manual,
         float_input: format!("{float_amount:.2}").replace('.', ","),
         float_amount: eur(float_amount),
+        cash_sales_today: eur(cash_sales_today),
+        cash_in_today: eur(cash_in_today),
+        cash_out_today: eur(cash_out_today),
         today_by_payment,
         today_total: eur(today_total),
+        today_count,
         vouchers_today,
         tips_today,
         days,
+        month,
+        month_label,
+        prev_month,
+        next_month,
+        month_total: eur(month_total),
+        month_cash: eur(month_cash),
+        month_card: eur(month_card),
         movements,
         can_payout,
         print_html,
+        closed_today: closed_today.map(|(c, d, by)| (eur(c), eur(d), by)),
     })
+}
+
+const HR_MONTHS: [&str; 12] = ["siječanj", "veljača", "ožujak", "travanj", "svibanj", "lipanj", "srpanj", "kolovoz", "rujan", "listopad", "studeni", "prosinac"];
+const HR_WEEKDAYS: [&str; 7] = ["pon", "uto", "sri", "čet", "pet", "sub", "ned"];
+
+fn movement_label(kind: &str) -> &'static str {
+    match kind {
+        "opening_float" => "Polog",
+        "cash_in" => "Uplata u blagajnu",
+        "cash_out" => "Isplata iz blagajne",
+        "payout" => "Predaja utrška",
+        _ => "?",
+    }
+}
+
+#[derive(Deserialize)]
+pub struct CloseForm {
+    pub counted: String,
+    #[serde(default)]
+    pub note: String,
+}
+
+/// Day close: record the counted drawer against the expected amount.
+pub async fn close_day(
+    State(state): State<AppState>,
+    s: Session,
+    Form(f): Form<CloseForm>,
+) -> AppResult<impl IntoResponse> {
+    s.require(s.role.can_sell() || s.role.can_view_reports())?;
+    let counted: Decimal = f
+        .counted
+        .trim()
+        .replace(',', ".")
+        .parse()
+        .map_err(|_| AppError::Bad("Neispravan iznos.".into()))?;
+    if counted < Decimal::ZERO {
+        return Err(AppError::Bad("Iznos ne može biti negativan.".into()));
+    }
+    let expected = current_cash(&state.pool, s.register_id).await?;
+    sqlx::query(
+        "INSERT INTO register_closings (register_id, day, expected, counted, note, user_id)
+         VALUES ($1, (now() AT TIME ZONE 'Europe/Zagreb')::date, $2, $3, $4, $5)
+         ON CONFLICT (register_id, day) DO UPDATE SET expected = $2, counted = $3, note = $4, user_id = $5, created_at = now()",
+    )
+    .bind(s.register_id)
+    .bind(expected)
+    .bind(counted)
+    .bind(f.note.trim())
+    .bind(s.sub)
+    .execute(&state.pool)
+    .await?;
+    Ok(Redirect::to("/register"))
 }
 
 /// Today's takings by payment method (voucher part excluded — it is not

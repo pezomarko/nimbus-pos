@@ -1,7 +1,7 @@
 use askama::Template;
 use axum::extract::{Path, Query, State};
 use axum::response::Html;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Datelike, Utc};
 use chrono_tz::Europe::Zagreb;
 use qrcode::render::svg;
 use qrcode::QrCode;
@@ -17,11 +17,17 @@ pub struct InvoiceRow {
     pub id: i64,
     pub display_number: String,
     pub issued: String,
+    pub time: String,
     pub customer: String,
+    pub operator: String,
+    pub office: String,
     pub payment: &'static str,
     pub total: String,
-    pub fiscal: &'static str, // ok | pending | off | storno
+    pub tip: String,
+    pub fiscal: &'static str, // ok | pending | off | storno | reversed
 }
+
+pub const PAGE_SIZE: i64 = 50;
 
 #[derive(Template)]
 #[template(path = "pages/invoices.html")]
@@ -31,15 +37,40 @@ struct InvoicesPage {
     rows: Vec<InvoiceRow>,
     from: String,
     to: String,
+    q: String,
+    pay: String,
+    user: i64,
+    fiscal: String,
     all_offices: bool,
+    users: Vec<(i64, String)>,
+    /// Totals over the whole filtered set (not just this page).
+    count: i64,
+    total: String,
+    by_payment: Vec<(String, String)>,
+    page: i64,
+    pages: i64,
+    /// Query string of the current filters without `page` (pager + CSV links).
+    qs: String,
+    presets: Vec<(&'static str, String, String)>,
+    today: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 pub struct ListQuery {
     pub from: Option<String>,
     pub to: Option<String>,
     #[serde(default)]
+    pub q: String,
+    #[serde(default)]
+    pub pay: String,
+    #[serde(default, deserialize_with = "super::empty_as_none")]
+    pub user: Option<i64>,
+    #[serde(default)]
+    pub fiscal: String,
+    #[serde(default)]
     pub all_offices: bool,
+    #[serde(default)]
+    pub page: i64,
 }
 
 fn fiscal_badge(zki: &Option<String>, jir: &Option<String>, reversal: &Option<i64>) -> &'static str {
@@ -54,51 +85,218 @@ fn fiscal_badge(zki: &Option<String>, jir: &Option<String>, reversal: &Option<i6
     }
 }
 
+struct ListFilters {
+    from: String,
+    to: String,
+    q: String,
+    pay: String,
+    user: i64,
+    fiscal: String,
+    all: bool,
+}
+
+const LIST_WHERE: &str = "
+    FROM invoices i
+    LEFT JOIN customers c ON c.id = i.customer_id
+    JOIN users u ON u.id = i.user_id
+    JOIN offices o ON o.id = i.office_id
+    JOIN companies cx ON cx.id = i.company_id
+    WHERE cx.brand_id = $1 AND ($2 OR i.office_id = $3)
+      AND (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date BETWEEN $4::date AND $5::date
+      AND ($6 = '' OR i.display_number ILIKE '%' || $6 || '%' OR c.name ILIKE '%' || $6 || '%'
+           OR i.jir = $6 OR i.zki = $6 OR replace(i.total::text, '.', ',') = replace($6, '.', ','))
+      AND ($7 = '' OR ($7 = 'voucher' AND i.voucher_amount <> 0) OR ($7 <> 'voucher' AND i.payment_method::text = $7 AND i.voucher_amount = 0))
+      AND ($8::bigint = 0 OR i.user_id = $8::bigint)
+      AND ($9 = '' OR ($9 = 'pending' AND i.jir IS NULL AND i.zki IS NOT NULL)
+           OR ($9 = 'storno' AND i.reversal_of IS NOT NULL) OR ($9 = 'ok' AND i.jir IS NOT NULL)
+           OR ($9 = 'tip' AND i.tip_amount <> 0))";
+
+fn filters(s: &Session, q: ListQuery) -> ListFilters {
+    let today = Utc::now().with_timezone(&Zagreb).date_naive();
+    let from = q.from.filter(|v| !v.is_empty()).unwrap_or_else(|| today.to_string());
+    let to = q.to.filter(|v| !v.is_empty()).unwrap_or_else(|| today.to_string());
+    let pay = match q.pay.as_str() {
+        "cash" | "card" | "transfer" | "other" | "voucher" => q.pay,
+        _ => String::new(),
+    };
+    let fiscal = match q.fiscal.as_str() {
+        "pending" | "storno" | "ok" | "tip" => q.fiscal,
+        _ => String::new(),
+    };
+    ListFilters {
+        from,
+        to,
+        q: q.q.trim().to_string(),
+        pay,
+        user: q.user.unwrap_or(0),
+        fiscal,
+        all: q.all_offices && s.role.can_view_reports(),
+    }
+}
+
+type ListTuple = (i64, String, DateTime<Utc>, Option<String>, String, String, PaymentMethod, Decimal, Option<String>, Option<String>, Option<i64>, Decimal, Decimal, bool);
+
+async fn fetch_rows(state: &AppState, s: &Session, f: &ListFilters, limit: i64, offset: i64) -> AppResult<Vec<InvoiceRow>> {
+    let rows: Vec<ListTuple> = sqlx::query_as(&format!(
+        "SELECT i.id, i.display_number, i.issued_at, c.name, u.display_name, o.name, i.payment_method, i.total,
+                i.zki, i.jir, i.reversal_of, i.voucher_amount, i.tip_amount,
+                EXISTS (SELECT 1 FROM invoices r WHERE r.reversal_of = i.id) AS reversed
+         {LIST_WHERE} ORDER BY i.id DESC LIMIT $10 OFFSET $11"
+    ))
+    .bind(s.brand_id).bind(f.all).bind(s.office_id).bind(&f.from).bind(&f.to)
+    .bind(&f.q).bind(&f.pay).bind(f.user).bind(&f.fiscal).bind(limit).bind(offset)
+    .fetch_all(&state.pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, num, at, cust, oper, office, pay, total, zki, jir, rev, va, tip, reversed)| {
+            let local = at.with_timezone(&Zagreb);
+            InvoiceRow {
+                id,
+                display_number: num,
+                issued: local.format("%d.%m.%Y").to_string(),
+                time: local.format("%H:%M").to_string(),
+                customer: cust.unwrap_or_default(),
+                operator: oper,
+                office,
+                payment: if va.is_zero() { pay.label() } else { "Poklon bon" },
+                total: eur(total),
+                tip: if tip.is_zero() { String::new() } else { eur(tip) },
+                fiscal: if reversed { "reversed" } else { fiscal_badge(&zki, &jir, &rev) },
+            }
+        })
+        .collect())
+}
+
 pub async fn list(
     State(state): State<AppState>,
     s: Session,
     Query(q): Query<ListQuery>,
 ) -> AppResult<Html<String>> {
-    let from = q.from.filter(|v| !v.is_empty()).unwrap_or_else(|| {
-        (Utc::now().with_timezone(&Zagreb).date_naive() - chrono::Duration::days(30)).to_string()
-    });
-    let to = q.to.filter(|v| !v.is_empty()).unwrap_or_else(|| {
-        Utc::now().with_timezone(&Zagreb).date_naive().to_string()
-    });
-    let all = q.all_offices && s.role.can_view_reports();
+    let page = q.page.max(1);
+    let f = filters(&s, q);
 
-    let rows: Vec<(i64, String, DateTime<Utc>, Option<String>, PaymentMethod, Decimal, Option<String>, Option<String>, Option<i64>, Decimal)> =
+    let (count, total, cash, card, transfer, voucher): (i64, Option<Decimal>, Option<Decimal>, Option<Decimal>, Option<Decimal>, Option<Decimal>) =
+        sqlx::query_as(&format!(
+            "SELECT COUNT(*), SUM(i.total),
+                    SUM(i.total - i.voucher_amount) FILTER (WHERE i.payment_method = 'cash'),
+                    SUM(i.total - i.voucher_amount) FILTER (WHERE i.payment_method = 'card'),
+                    SUM(i.total - i.voucher_amount) FILTER (WHERE i.payment_method = 'transfer'),
+                    SUM(i.voucher_amount) FILTER (WHERE i.voucher_amount <> 0)
+             {LIST_WHERE}"
+        ))
+        .bind(s.brand_id).bind(f.all).bind(s.office_id).bind(&f.from).bind(&f.to)
+        .bind(&f.q).bind(&f.pay).bind(f.user).bind(&f.fiscal)
+        .fetch_one(&state.pool)
+        .await?;
+    let mut by_payment = vec![];
+    for (label, v) in [("Gotovina", cash), ("Kartica", card), ("Transakcijski račun", transfer), ("Poklon bon", voucher)] {
+        if let Some(v) = v.filter(|v| !v.is_zero()) {
+            by_payment.push((label.to_string(), eur(v)));
+        }
+    }
+    let pages = ((count + PAGE_SIZE - 1) / PAGE_SIZE).max(1);
+    let page = page.min(pages);
+    let rows = fetch_rows(&state, &s, &f, PAGE_SIZE, (page - 1) * PAGE_SIZE).await?;
+
+    let users: Vec<(i64, String)> = if s.role.can_view_reports() {
         sqlx::query_as(
-            "SELECT i.id, i.display_number, i.issued_at, c.name, i.payment_method, i.total,
-                    i.zki, i.jir, i.reversal_of, i.voucher_amount
-             FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id
-             JOIN companies cx ON cx.id = i.company_id
-             WHERE cx.brand_id = $1 AND ($2 OR i.office_id = $3)
-               AND i.issued_at >= $4::date AND i.issued_at < ($5::date + 1)
-             ORDER BY i.id DESC LIMIT 500",
+            "SELECT DISTINCT u.id, u.display_name FROM invoices i
+             JOIN users u ON u.id = i.user_id JOIN companies cx ON cx.id = i.company_id
+             WHERE cx.brand_id = $1 AND i.issued_at > now() - interval '1 year' ORDER BY 2",
         )
         .bind(s.brand_id)
-        .bind(all)
-        .bind(s.office_id)
-        .bind(&from)
-        .bind(&to)
         .fetch_all(&state.pool)
-        .await?;
+        .await?
+    } else {
+        vec![]
+    };
 
-    let rows = rows
-        .into_iter()
-        .map(|(id, num, at, cust, pay, total, zki, jir, rev, va)| InvoiceRow {
-            id,
-            display_number: num,
-            issued: at.with_timezone(&Zagreb).format("%d.%m.%Y %H:%M").to_string(),
-            customer: cust.unwrap_or_default(),
-            payment: if va.is_zero() { pay.label() } else { "Poklon bon" },
-            total: eur(total),
-            fiscal: fiscal_badge(&zki, &jir, &rev),
-        })
-        .collect();
+    let today = Utc::now().with_timezone(&Zagreb).date_naive();
+    let yesterday = today - chrono::Duration::days(1);
+    let month_start = today.with_day(1).unwrap_or(today);
+    let prev_month_end = month_start - chrono::Duration::days(1);
+    let prev_month_start = prev_month_end.with_day(1).unwrap_or(prev_month_end);
+    let presets = vec![
+        ("Danas", today.to_string(), today.to_string()),
+        ("Jučer", yesterday.to_string(), yesterday.to_string()),
+        ("7 dana", (today - chrono::Duration::days(6)).to_string(), today.to_string()),
+        ("Ovaj mjesec", month_start.to_string(), today.to_string()),
+        ("Prošli mjesec", prev_month_start.to_string(), prev_month_end.to_string()),
+    ];
+    let qs = format!(
+        "from={}&to={}&q={}&pay={}&user={}&fiscal={}&all_offices={}",
+        f.from, f.to, urlenc(&f.q), f.pay, if f.user > 0 { f.user.to_string() } else { String::new() }, f.fiscal, f.all
+    );
+    super::html(InvoicesPage {
+        s,
+        active: "invoices",
+        rows,
+        from: f.from,
+        to: f.to,
+        q: f.q,
+        pay: f.pay,
+        user: f.user,
+        fiscal: f.fiscal,
+        all_offices: f.all,
+        users,
+        count,
+        total: eur(total.unwrap_or_default()),
+        by_payment,
+        page,
+        pages,
+        qs,
+        presets,
+        today: today.to_string(),
+    })
+}
 
-    super::html(InvoicesPage { s, active: "invoices", rows, from, to, all_offices: all })
+/// Minimal percent-encoding for query-string reuse in templates.
+pub fn urlenc(v: &str) -> String {
+    let mut out = String::new();
+    for b in v.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            b' ' => out.push('+'),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// CSV of the filtered list (same filters as the page, no paging).
+pub async fn list_csv(
+    State(state): State<AppState>,
+    s: Session,
+    Query(q): Query<ListQuery>,
+) -> AppResult<axum::response::Response> {
+    use axum::response::IntoResponse;
+    let f = filters(&s, q);
+    let rows = fetch_rows(&state, &s, &f, 20_000, 0).await?;
+    let mut out = String::from("\u{feff}Broj;Datum;Vrijeme;Poslovnica;Kupac;Djelatnik;Placanje;Iznos;Napojnica;Status\n");
+    for r in &rows {
+        let status = match r.fiscal {
+            "ok" => "fiskaliziran",
+            "pending" => "ceka JIR",
+            "storno" => "storno",
+            "reversed" => "storniran",
+            _ => "bez fiskalizacije",
+        };
+        let esc = |v: &str| v.replace('"', "\"\"");
+        out.push_str(&format!(
+            "{};{};{};\"{}\";\"{}\";\"{}\";{};{};{};{}\n",
+            r.display_number, r.issued, r.time, esc(&r.office), esc(&r.customer), esc(&r.operator), r.payment, r.total, r.tip, status
+        ));
+    }
+    let name = format!("racuni_{}_{}.csv", f.from, f.to);
+    Ok((
+        [
+            (axum::http::header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()),
+            (axum::http::header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\"")),
+        ],
+        out,
+    )
+        .into_response())
 }
 
 #[derive(Template)]
@@ -109,17 +307,32 @@ struct DetailPage {
     id: i64,
     display_number: String,
     issued: String,
+    office: String,
     payment: &'static str,
     total: String,
+    tip: String,
+    tendered: String,
+    change: String,
+    voucher_amount: String,
     customer: String,
+    customer_id: Option<i64>,
+    customer_oib: String,
+    customer_card: String,
     buyer_ref: String,
     operator: String,
     zki: String,
     jir: String,
     fiscal: &'static str,
+    fiscalized_at: String,
     fiscal_error: String,
     is_storno: bool,
+    is_b2b: bool,
     is_transfer: bool,
+    /// The receipt this one reverses / the storno that reversed this one.
+    storno_of: Option<(i64, String)>,
+    storno_by: Option<(i64, String)>,
+    can_storno: bool,
+    can_attach: bool,
     items: Vec<(String, String, String, String)>, // name, qty, price, total
     receipt_html: String,
     print_html: String,
@@ -130,23 +343,52 @@ pub async fn detail(
     s: Session,
     Path(id): Path<i64>,
 ) -> AppResult<Html<String>> {
-    let row: Option<(String, DateTime<Utc>, PaymentMethod, Decimal, Option<String>, String, Option<String>, Option<String>, Option<String>, Option<i64>, Option<String>, Decimal)> =
-        sqlx::query_as(
-            "SELECT i.display_number, i.issued_at, i.payment_method, i.total, c.name,
-                    u.display_name, i.zki, i.jir, i.fiscal_error, i.reversal_of, i.buyer_ref, i.voucher_amount
-             FROM invoices i
-             LEFT JOIN customers c ON c.id = i.customer_id
-             JOIN users u ON u.id = i.user_id
-             JOIN companies cx ON cx.id = i.company_id
-             WHERE i.id = $1 AND cx.brand_id = $2",
-        )
-        .bind(id)
-        .bind(s.brand_id)
-        .fetch_optional(&state.pool)
-        .await?;
-    let Some((num, at, pay, total, cust, oper, zki, jir, ferr, rev, buyer_ref, voucher_amount)) = row else {
-        return Err(AppError::NotFound);
-    };
+    #[derive(sqlx::FromRow)]
+    struct Row {
+        num: String,
+        at: DateTime<Utc>,
+        pay: PaymentMethod,
+        total: Decimal,
+        cust: Option<String>,
+        cust_id: Option<i64>,
+        cust_oib: Option<String>,
+        cust_card: Option<String>,
+        oper: String,
+        office: String,
+        zki: Option<String>,
+        jir: Option<String>,
+        ferr: Option<String>,
+        rev: Option<i64>,
+        rev_num: Option<String>,
+        by_id: Option<i64>,
+        by_num: Option<String>,
+        buyer_ref: Option<String>,
+        voucher_amount: Decimal,
+        tip: Decimal,
+        tendered: Option<Decimal>,
+        fiscalized_at: Option<DateTime<Utc>>,
+        is_b2b: bool,
+    }
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT i.display_number AS num, i.issued_at AS at, i.payment_method AS pay, i.total, c.name AS cust,
+                i.customer_id AS cust_id, c.oib AS cust_oib, c.loyalty_card_uid AS cust_card,
+                u.display_name AS oper, o.name AS office, i.zki, i.jir, i.fiscal_error AS ferr,
+                i.reversal_of AS rev, orig.display_number AS rev_num, by.id AS by_id, by.display_number AS by_num,
+                i.buyer_ref, i.voucher_amount, i.tip_amount AS tip, i.tendered, i.fiscalized_at, i.is_b2b
+         FROM invoices i
+         LEFT JOIN customers c ON c.id = i.customer_id
+         JOIN users u ON u.id = i.user_id
+         JOIN offices o ON o.id = i.office_id
+         JOIN companies cx ON cx.id = i.company_id
+         LEFT JOIN invoices orig ON orig.id = i.reversal_of
+         LEFT JOIN invoices by ON by.reversal_of = i.id
+         WHERE i.id = $1 AND cx.brand_id = $2",
+    )
+    .bind(id)
+    .bind(s.brand_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some(r) = row else { return Err(AppError::NotFound) };
 
     let items: Vec<(String, Decimal, Decimal, Decimal)> = sqlx::query_as(
         "SELECT name, quantity, unit_price, line_total FROM invoice_items WHERE invoice_id = $1 ORDER BY id",
@@ -157,23 +399,41 @@ pub async fn detail(
 
     let receipt_html = render_receipt(&state, id).await?;
     let print_html = super::print::buttons_for_invoice(&state, &s, id, false).await?;
+    let fiscal = fiscal_badge(&r.zki, &r.jir, &r.rev);
+    let due = r.total - r.voucher_amount;
+    let is_storno = r.rev.is_some();
+    let reversed = r.by_id.is_some();
     super::html(DetailPage {
+        can_storno: !is_storno && !reversed && (s.role.can_view_reports() || s.role.can_sell()),
+        can_attach: !r.is_b2b && !is_storno && !reversed && s.role.can_sell(),
         s,
         active: "invoices",
         id,
-        display_number: num,
-        issued: at.with_timezone(&Zagreb).format("%d.%m.%Y %H:%M:%S").to_string(),
-        payment: if voucher_amount.is_zero() { pay.label() } else { "Ostalo (poklon bon)" },
-        total: eur(total),
-        customer: cust.unwrap_or_default(),
-        buyer_ref: buyer_ref.unwrap_or_default(),
-        operator: oper,
-        fiscal: fiscal_badge(&zki, &jir, &rev),
-        zki: zki.unwrap_or_default(),
-        jir: jir.unwrap_or_default(),
-        fiscal_error: ferr.unwrap_or_default(),
-        is_storno: rev.is_some(),
-        is_transfer: pay == PaymentMethod::Transfer,
+        display_number: r.num,
+        issued: r.at.with_timezone(&Zagreb).format("%d.%m.%Y. %H:%M").to_string(),
+        office: r.office,
+        payment: if r.voucher_amount.is_zero() { r.pay.label() } else if due.is_zero() { "Poklon bon" } else { r.pay.label() },
+        total: eur(r.total),
+        tip: if r.tip.is_zero() { String::new() } else { eur(r.tip) },
+        tendered: r.tendered.map(eur).unwrap_or_default(),
+        change: r.tendered.filter(|t| *t >= due).map(|t| eur(t - due)).unwrap_or_default(),
+        voucher_amount: if r.voucher_amount.is_zero() { String::new() } else { eur(r.voucher_amount) },
+        customer: r.cust.unwrap_or_default(),
+        customer_id: r.cust_id,
+        customer_oib: r.cust_oib.map(|v| v.trim().to_string()).unwrap_or_default(),
+        customer_card: r.cust_card.unwrap_or_default(),
+        buyer_ref: r.buyer_ref.unwrap_or_default(),
+        operator: r.oper,
+        fiscal,
+        fiscalized_at: r.fiscalized_at.map(|t| t.with_timezone(&Zagreb).format("%d.%m.%Y. %H:%M").to_string()).unwrap_or_default(),
+        zki: r.zki.unwrap_or_default(),
+        jir: r.jir.unwrap_or_default(),
+        fiscal_error: r.ferr.unwrap_or_default(),
+        is_storno,
+        is_b2b: r.is_b2b,
+        is_transfer: r.pay == PaymentMethod::Transfer,
+        storno_of: r.rev.zip(r.rev_num),
+        storno_by: r.by_id.zip(r.by_num),
         items: items
             .into_iter()
             .map(|(n, q, p, t)| (n, q.normalize().to_string(), eur(p), eur(t)))
@@ -181,6 +441,102 @@ pub async fn detail(
         receipt_html,
         print_html,
     })
+}
+
+#[derive(Deserialize)]
+pub struct AttachForm {
+    #[serde(default, deserialize_with = "super::empty_as_none")]
+    pub customer_id: Option<i64>,
+}
+
+/// Attach (or detach) a customer after the sale — a client asking for an R1
+/// receipt or presenting a loyalty card once the receipt is already issued.
+/// The fiscal message is unaffected (the buyer is not part of a B2C receipt);
+/// reprints and the PDF carry the buyer block.
+pub async fn set_customer(
+    State(state): State<AppState>,
+    s: Session,
+    Path(id): Path<i64>,
+    axum::Form(f): axum::Form<AttachForm>,
+) -> AppResult<axum::response::Response> {
+    s.require(s.role.can_sell())?;
+    let ok: Option<(bool, Option<i64>)> = sqlx::query_as(
+        "SELECT i.is_b2b, i.reversal_of FROM invoices i JOIN companies cx ON cx.id = i.company_id
+         WHERE i.id = $1 AND cx.brand_id = $2",
+    )
+    .bind(id)
+    .bind(s.brand_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some((is_b2b, rev)) = ok else { return Err(AppError::NotFound) };
+    if is_b2b || rev.is_some() {
+        return Err(AppError::Bad("Kupac se ne može mijenjati na ovom računu.".into()));
+    }
+    if let Some(cid) = f.customer_id {
+        let owned: Option<(i64,)> =
+            sqlx::query_as("SELECT id FROM customers WHERE id = $1 AND brand_id = $2 AND active")
+                .bind(cid)
+                .bind(s.brand_id)
+                .fetch_optional(&state.pool)
+                .await?;
+        if owned.is_none() {
+            return Err(AppError::Bad("Kupac nije pronađen.".into()));
+        }
+    }
+    sqlx::query("UPDATE invoices SET customer_id = $2 WHERE id = $1")
+        .bind(id)
+        .bind(f.customer_id)
+        .execute(&state.pool)
+        .await?;
+    Ok(super::hx_redirect(&format!("/invoices/{id}")))
+}
+
+#[derive(Template)]
+#[template(path = "partials/invoice_customer_results.html")]
+struct AttachResults {
+    invoice_id: i64,
+    results: Vec<(i64, String, String)>,
+}
+
+#[derive(Deserialize)]
+pub struct AttachSearch {
+    #[serde(default)]
+    pub q: String,
+}
+
+pub async fn customer_search(
+    State(state): State<AppState>,
+    s: Session,
+    Path(id): Path<i64>,
+    Query(q): Query<AttachSearch>,
+) -> AppResult<Html<String>> {
+    s.require(s.role.can_sell())?;
+    let q = q.q.trim().to_string();
+    if q.len() < 2 {
+        return super::html(AttachResults { invoice_id: id, results: vec![] });
+    }
+    let rows: Vec<(i64, String, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT id, name, loyalty_card_uid, oib, phone FROM customers
+         WHERE brand_id = $1 AND active
+           AND (name ILIKE '%' || $2 || '%' OR lower(loyalty_card_uid) = lower($2) OR oib = $2 OR phone ILIKE '%' || $2 || '%')
+         ORDER BY (lower(loyalty_card_uid) = lower($2)) DESC, name LIMIT 8",
+    )
+    .bind(s.brand_id)
+    .bind(&q)
+    .fetch_all(&state.pool)
+    .await?;
+    let results = rows
+        .into_iter()
+        .map(|(cid, name, card, oib, phone)| {
+            let hint = [card.map(|c| format!("kartica {c}")), oib.map(|o| format!("OIB {}", o.trim())), phone]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" · ");
+            (cid, name, hint)
+        })
+        .collect();
+    super::html(AttachResults { invoice_id: id, results })
 }
 
 #[derive(Template)]
@@ -220,6 +576,11 @@ pub struct Receipt {
     pub voucher_lines: Vec<(String, String, String)>,
     pub rest_label: String,
     pub rest_amount: String,
+    /// Buyer block (R1 / loyalty): "" when the sale has no customer.
+    pub customer_name: String,
+    pub customer_addr: String,
+    pub customer_oib: String,
+    pub customer_card: String,
 }
 
 /// Load receipt data for an invoice (shared by the HTML and ESC/POS renderers).
@@ -243,23 +604,29 @@ pub async fn load_receipt(state: &AppState, invoice_id: i64) -> AppResult<Receip
         tip: Decimal,
         tendered: Option<Decimal>,
         voucher_amount: Decimal,
+        cust_name: Option<String>,
+        cust_addr: Option<String>,
+        cust_oib: Option<String>,
+        cust_card: Option<String>,
     }
     let row: Option<Row> =
         sqlx::query_as(
             "SELECT co.name AS cname, co.address || ', ' || co.city AS caddr, co.oib AS coib, o.name AS oname,
                     trim(both ', ' FROM o.address || ', ' || o.city) AS oaddr, i.display_number AS num,
                     i.issued_at AS at, i.payment_method AS pay, i.total, i.discount_total AS disc, i.zki, i.jir,
-                    u.display_name AS oper, co.vat_liable, i.tip_amount AS tip, i.tendered, i.voucher_amount
+                    u.display_name AS oper, co.vat_liable, i.tip_amount AS tip, i.tendered, i.voucher_amount,
+                    c.name AS cust_name, c.address AS cust_addr, c.oib AS cust_oib, c.loyalty_card_uid AS cust_card
              FROM invoices i
              JOIN companies co ON co.id = i.company_id
              JOIN offices o ON o.id = i.office_id
              JOIN users u ON u.id = i.user_id
+             LEFT JOIN customers c ON c.id = i.customer_id
              WHERE i.id = $1",
         )
         .bind(invoice_id)
         .fetch_optional(&state.pool)
         .await?;
-    let Some(Row { cname, caddr, coib, oname, oaddr, num, at, pay, total, disc, zki, jir, oper, vat_liable, tip, tendered, voucher_amount }) = row
+    let Some(Row { cname, caddr, coib, oname, oaddr, num, at, pay, total, disc, zki, jir, oper, vat_liable, tip, tendered, voucher_amount, cust_name, cust_addr, cust_oib, cust_card }) = row
     else {
         return Err(AppError::NotFound);
     };
@@ -347,6 +714,10 @@ pub async fn load_receipt(state: &AppState, invoice_id: i64) -> AppResult<Receip
         voucher_lines: vouchers.into_iter().map(|v| (v.label, v.amount, v.rest)).collect(),
         rest_label: if has_voucher && !due.is_zero() { pay.label().to_string() } else { String::new() },
         rest_amount: if has_voucher && !due.is_zero() { eur(due) } else { String::new() },
+        customer_name: cust_name.unwrap_or_default(),
+        customer_addr: cust_addr.unwrap_or_default(),
+        customer_oib: cust_oib.map(|v| v.trim().to_string()).unwrap_or_default(),
+        customer_card: cust_card.unwrap_or_default(),
     })
 }
 

@@ -207,7 +207,7 @@ async fn panel_html(state: &AppState, s: &Session, t: &Target, headers: &HeaderM
         (
             print::buttons_with_link(
                 &cfg,
-                "🖨️ Testni ispis",
+                "Testni ispis",
                 &format!("/printer/test{}", t.q),
                 &format!("/printer/test.escpos{}", t.q),
                 test_slip(s, t, &cfg, headers),
@@ -215,7 +215,7 @@ async fn panel_html(state: &AppState, s: &Session, t: &Target, headers: &HeaderM
             )?,
             print::buttons_for_bytes(
                 &cfg,
-                "💶 Otvori ladicu",
+                "Otvori ladicu",
                 &format!("/printer/drawer{}", t.q),
                 &format!("/printer/drawer.escpos{}", t.q),
                 escpos::drawer_only_bytes(&cfg),

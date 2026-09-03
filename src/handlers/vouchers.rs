@@ -533,7 +533,7 @@ async fn render_done(state: &AppState, s: &Session, id: i64, auto_print: bool, e
     let bytes = job_bytes(state, &cfg, &v, &pcfg);
     let mut print_html = super::print::buttons_for_bytes(
         &pcfg,
-        "🖨️ Ispis bona",
+        "Ispis bona",
         &format!("/bonovi/{id}/print"),
         &format!("/bonovi/{id}/escpos"),
         bytes,
@@ -1523,7 +1523,7 @@ pub async fn detail(State(state): State<AppState>, s: Session, Path(id): Path<i6
     let pcfg = super::print::load_printer(&state.pool, s.register_id).await?;
     let print_html = super::print::buttons_for_bytes(
         &pcfg,
-        "🖨️ Ispis bona",
+        "Ispis bona",
         &format!("/bonovi/{id}/print"),
         &format!("/bonovi/{id}/escpos"),
         job_bytes(&state, &cfg, &v, &pcfg),

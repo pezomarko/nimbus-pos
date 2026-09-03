@@ -1,59 +1,66 @@
 {% extends "base.html" %}
+{% macro navlinks(cls) %}
+<a class="{{ cls }}{% if active == "dashboard" %} active{% endif %}" href="/"><svg class="ic"><use href="#i-home"/></svg><span class="nav-label">Pregled</span></a>
+{% if s.role.can_sell() %}
+<a class="{{ cls }}{% if active == "pos" %} active{% endif %}" href="/pos"><svg class="ic"><use href="#i-cart"/></svg><span class="nav-label">Kasa</span></a>
+{% endif %}
+<a class="{{ cls }}{% if active == "register" %} active{% endif %}" href="/register"><svg class="ic"><use href="#i-banknote"/></svg><span class="nav-label">Blagajna</span></a>
+<a class="{{ cls }}{% if active == "invoices" %} active{% endif %}" href="/invoices"><svg class="ic"><use href="#i-receipt"/></svg><span class="nav-label">Računi</span></a>
+<div class="nav-group">Kupci</div>
+<a class="{{ cls }}{% if active == "customers" %} active{% endif %}" href="/customers"><svg class="ic"><use href="#i-users"/></svg><span class="nav-label">Kupci</span></a>
+{% if s.role.can_sell() || s.role.can_view_reports() %}
+<a class="{{ cls }}{% if active == "vouchers" %} active{% endif %}" href="/bonovi"><svg class="ic"><use href="#i-gift"/></svg><span class="nav-label">Poklon bonovi</span></a>
+{% endif %}
+<div class="nav-group">Roba</div>
+{% if s.role.can_manage_catalog() %}
+<a class="{{ cls }}{% if active == "products" %} active{% endif %}" href="/products"><svg class="ic"><use href="#i-package"/></svg><span class="nav-label">Proizvodi</span></a>
+<a class="{{ cls }}{% if active == "pricelists" %} active{% endif %}" href="/pricelists"><svg class="ic"><use href="#i-tag"/></svg><span class="nav-label">Cjenici</span></a>
+{% endif %}
+<a class="{{ cls }}{% if active == "inventory" %} active{% endif %}" href="/inventory"><svg class="ic"><use href="#i-clipboard"/></svg><span class="nav-label">Zalihe</span></a>
+<a class="{{ cls }}{% if active == "orders" %} active{% endif %}" href="/orders"><svg class="ic"><use href="#i-truck"/></svg><span class="nav-label">Narudžbe</span></a>
+<a class="{{ cls }}{% if active == "docs" %} active{% endif %}" href="/docs"><svg class="ic"><use href="#i-file"/></svg><span class="nav-label">Dokumenti</span></a>
+{% if s.role.can_view_reports() %}
+<div class="nav-group">Uprava</div>
+<a class="{{ cls }}{% if active == "reports" %} active{% endif %}" href="/reports"><svg class="ic"><use href="#i-chart"/></svg><span class="nav-label">Izvještaji</span></a>
+<a class="{{ cls }}{% if active == "einbox" %} active{% endif %}" href="/eracuni"><svg class="ic"><use href="#i-inbox"/></svg><span class="nav-label">eRačuni</span></a>
+{% endif %}
+<div class="nav-group">Uređaj</div>
+<a class="{{ cls }}{% if active == "printer" %} active{% endif %}" href="/printer"><svg class="ic"><use href="#i-printer"/></svg><span class="nav-label">Pisač</span></a>
+{% if s.role.can_admin_company() %}
+<a class="{{ cls }}{% if active == "admin" %} active{% endif %}" href="/admin"><svg class="ic"><use href="#i-settings"/></svg><span class="nav-label">Postavke</span></a>
+{% endif %}
+{% endmacro %}
 {% block body %}
+{% include "partials/icons.html" %}
+{#- One definition of the navigation, rendered twice: sidebar (desktop/tablet)
+    and the "Više" sheet behind the phone tab bar. -#}
+
 <div class="shell">
-  <nav class="sidebar">
+  <nav class="sidebar" aria-label="Glavni izbornik">
     <div class="brand"><span class="dot"></span><span class="brand-name">Nimbus</span>
       <button class="nav-toggle" type="button" onclick="nimbusToggleNav()"
               title="Suzi / proširi izbornik" aria-label="Suzi ili proširi izbornik"></button>
     </div>
-    {% if s.role.can_sell() %}
-    <a class="nav-item {% if active == "pos" %}active{% endif %}" href="/pos" title="Kasa">🛒 <span class="nav-label">Kasa</span></a>
-    {% endif %}
-    <a class="nav-item {% if active == "register" %}active{% endif %}" href="/register" title="Blagajna">💶 <span class="nav-label">Blagajna</span></a>
-    <a class="nav-item {% if active == "invoices" %}active{% endif %}" href="/invoices" title="Računi">🧾 <span class="nav-label">Računi</span></a>
-    {% if s.role.can_view_reports() %}
-    <a class="nav-item {% if active == "reports" %}active{% endif %}" href="/reports" title="Izvještaji">📊 <span class="nav-label">Izvještaji</span></a>
-    {% endif %}
-    <a class="nav-item {% if active == "customers" %}active{% endif %}" href="/customers" title="Kupci">👥 <span class="nav-label">Kupci</span></a>
-    {% if s.role.can_sell() || s.role.can_view_reports() %}
-    <a class="nav-item {% if active == "vouchers" %}active{% endif %}" href="/bonovi" title="Poklon bonovi">🎁 <span class="nav-label">Bonovi</span></a>
-    {% endif %}
-    {% if s.role.can_manage_catalog() %}
-    <a class="nav-item {% if active == "products" %}active{% endif %}" href="/products" title="Proizvodi">📦 <span class="nav-label">Proizvodi</span></a>
-    <a class="nav-item {% if active == "pricelists" %}active{% endif %}" href="/pricelists" title="Cjenici">🏷️ <span class="nav-label">Cjenici</span></a>
-    {% endif %}
-    <a class="nav-item {% if active == "inventory" %}active{% endif %}" href="/inventory" title="Zalihe">📋 <span class="nav-label">Zalihe</span></a>
-    <a class="nav-item {% if active == "orders" %}active{% endif %}" href="/orders" title="Narudžbe">🚚 <span class="nav-label">Narudžbe</span></a>
-    <a class="nav-item {% if active == "docs" %}active{% endif %}" href="/docs" title="Dokumenti">📄 <span class="nav-label">Dokumenti</span></a>
-    {% if s.role.can_view_reports() %}
-    <a class="nav-item {% if active == "einbox" %}active{% endif %}" href="/eracuni" title="eRačuni">📨 <span class="nav-label">eRačuni</span></a>
-    {% endif %}
-    <a class="nav-item {% if active == "printer" %}active{% endif %}" href="/printer" title="Pisač">🖨️ <span class="nav-label">Pisač</span></a>
-    {% if s.role.can_admin_company() %}
-    <a class="nav-item {% if active == "admin" %}active{% endif %}" href="/admin" title="Postavke">⚙️ <span class="nav-label">Postavke</span></a>
-    {% endif %}
-    <button class="nav-item nav-context" type="button" title="Operater i poslovnica"
-            hx-get="/context/menu" hx-target="#ctx-modal" hx-swap="innerHTML">👤 <span class="nav-label">{{ s.name }}</span></button>
-    <form method="post" action="/logout" class="nav-logout">
-      <button class="nav-item" type="submit" title="Odjava">🚪 <span class="nav-label">Odjava</span></button>
-    </form>
+    <div class="nav-scroll">
+    {% call navlinks("nav-item") %}
+    </div>
     <div class="spacer"></div>
     <div class="context">
       {% if s.role.can_sell() %}
       <button class="ctx-btn" type="button" title="Promjena operatera"
               hx-get="/pos/operators" hx-target="#ctx-modal" hx-swap="innerHTML">
-        <span class="avatar sm av-{{ s.avatar_tone }}">{{ s.initials() }}</span><span class="ctx-label">{{ s.name }}</span><span class="ctx-chev">⇄</span>
+        <span class="avatar sm av-{{ s.avatar_tone }}">{{ s.initials() }}</span><span class="ctx-label">{{ s.name }}</span><svg class="ic ctx-chev"><use href="#i-switch"/></svg>
       </button>
       {% else %}
       <div class="ctx-static"><span class="avatar sm av-{{ s.avatar_tone }}">{{ s.initials() }}</span><span class="ctx-label">{{ s.name }}</span></div>
       {% endif %}
       <button class="ctx-btn" type="button" title="Promjena poslovnice"
               hx-get="/context/offices" hx-target="#ctx-modal" hx-swap="innerHTML">
-        <span>📍</span><span class="ctx-label">{{ s.office_name }}</span><span class="ctx-chev">⇄</span>
+        <svg class="ic"><use href="#i-pin"/></svg><span class="ctx-label">{{ s.office_name }}</span><svg class="ic ctx-chev"><use href="#i-switch"/></svg>
       </button>
       <div class="ctx-meta">{{ s.role.label() }} · {{ s.company_name }}</div>
-      <form method="post" action="/logout" style="margin-top:.4rem">
-        <button class="btn secondary sm" type="submit" title="Odjava" style="width:100%">🚪<span class="ctx-label"> Odjava</span></button>
+      <form method="post" action="/logout" class="ctx-logout">
+        <button class="ctx-btn" type="submit" title="Odjava"><svg class="ic"><use href="#i-logout"/></svg><span class="ctx-label">Odjava</span></button>
       </form>
     </div>
   </nav>
@@ -61,5 +68,51 @@
     {% block content %}{% endblock %}
   </main>
 </div>
+
+{#- Phones: five-slot tab bar; everything else lives in the "Više" sheet. -#}
+<nav class="tabbar" aria-label="Glavna navigacija">
+  {% if s.role.can_sell() %}
+  <a class="tab{% if active == "pos" %} active{% endif %}" href="/pos"><svg class="ic"><use href="#i-cart"/></svg><span>Kasa</span></a>
+  {% else %}
+  <a class="tab{% if active == "dashboard" %} active{% endif %}" href="/"><svg class="ic"><use href="#i-home"/></svg><span>Pregled</span></a>
+  {% endif %}
+  <a class="tab{% if active == "register" %} active{% endif %}" href="/register"><svg class="ic"><use href="#i-banknote"/></svg><span>Blagajna</span></a>
+  <a class="tab{% if active == "invoices" %} active{% endif %}" href="/invoices"><svg class="ic"><use href="#i-receipt"/></svg><span>Računi</span></a>
+  <a class="tab{% if active == "customers" %} active{% endif %}" href="/customers"><svg class="ic"><use href="#i-users"/></svg><span>Kupci</span></a>
+  <button class="tab" type="button" onclick="document.getElementById('more-sheet').showModal()"><svg class="ic"><use href="#i-more"/></svg><span>Više</span></button>
+</nav>
+<dialog id="more-sheet" class="dlg-dismiss ctx-dlg">
+  <div class="dlg-head"><h3>Izbornik</h3></div>
+  <button class="dlg-close" type="button" onclick="this.closest('dialog').close()" aria-label="Zatvori">×</button>
+  <div class="dlg-body" tabindex="-1" autofocus>
+    <div class="op-list" style="margin-bottom:.9rem">
+      {% if s.role.can_sell() %}
+      <button class="op-row" type="button" hx-get="/pos/operators" hx-target="#ctx-modal" hx-swap="innerHTML"
+              onclick="document.getElementById('more-sheet').close()">
+        <span class="avatar av-{{ s.avatar_tone }}">{{ s.initials() }}</span>
+        <span class="op-text"><span class="op-name">{{ s.name }}</span><span class="muted op-hint">Promjena operatera</span></span>
+        <span class="op-go">›</span>
+      </button>
+      {% else %}
+      <div class="op-row is-current">
+        <span class="avatar av-{{ s.avatar_tone }}">{{ s.initials() }}</span>
+        <span class="op-text"><span class="op-name">{{ s.name }}</span><span class="muted op-hint">{{ s.role.label() }}</span></span>
+      </div>
+      {% endif %}
+      <button class="op-row" type="button" hx-get="/context/offices" hx-target="#ctx-modal" hx-swap="innerHTML"
+              onclick="document.getElementById('more-sheet').close()">
+        <span class="op-glyph"><svg class="ic"><use href="#i-pin"/></svg></span>
+        <span class="op-text"><span class="op-name">{{ s.office_name }}</span><span class="muted op-hint">Promjena poslovnice · {{ s.company_name }}</span></span>
+        <span class="op-go">›</span>
+      </button>
+    </div>
+    <div class="more-grid">
+      {% call navlinks("more-item") %}
+    </div>
+    <form method="post" action="/logout" style="margin-top:1rem">
+      <button class="btn secondary" type="submit" style="width:100%"><svg class="ic"><use href="#i-logout"/></svg> Odjava</button>
+    </form>
+  </div>
+</dialog>
 <div id="ctx-modal"></div>
 {% endblock %}

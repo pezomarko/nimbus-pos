@@ -1,0 +1,16 @@
+{% if pages > 1 %}
+<nav class="pager" aria-label="Stranice">
+  <span>Stranica {{ page }} od {{ pages }}</span>
+  <div class="pages">
+    <a class="{% if page <= 1 %}disabled{% endif %}" href="?{{ qs }}&page={{ page - 1 }}" aria-label="Prethodna"><svg class="ic"><use href="#i-chevron-left"/></svg></a>
+    {% if page > 2 %}<a href="?{{ qs }}&page=1">1</a>{% endif %}
+    {% if page > 3 %}<span class="muted">…</span>{% endif %}
+    {% if page > 1 %}<a href="?{{ qs }}&page={{ page - 1 }}">{{ page - 1 }}</a>{% endif %}
+    <span class="cur">{{ page }}</span>
+    {% if page < pages %}<a href="?{{ qs }}&page={{ page + 1 }}">{{ page + 1 }}</a>{% endif %}
+    {% if page + 2 < pages %}<span class="muted">…</span>{% endif %}
+    {% if page + 1 < pages %}<a href="?{{ qs }}&page={{ pages }}">{{ pages }}</a>{% endif %}
+    <a class="{% if page >= pages %}disabled{% endif %}" href="?{{ qs }}&page={{ page + 1 }}" aria-label="Sljedeća"><svg class="ic"><use href="#i-chevron-right"/></svg></a>
+  </div>
+</nav>
+{% endif %}

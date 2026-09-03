@@ -1,6 +1,7 @@
 use askama::Template;
 use axum::extract::State;
 use axum::response::Html;
+use chrono_tz::Europe::Zagreb;
 use rust_decimal::Decimal;
 
 use crate::auth::Session;
@@ -8,32 +9,76 @@ use crate::domain::eur;
 use crate::error::AppResult;
 use crate::AppState;
 
+pub struct RecentInvoice {
+    pub id: i64,
+    pub number: String,
+    pub time: String,
+    pub customer: String,
+    pub operator: String,
+    pub total: String,
+    pub payment: &'static str,
+    pub fiscal: &'static str,
+}
+
 #[derive(Template)]
 #[template(path = "pages/dashboard.html")]
 struct Dashboard {
     s: Session,
     active: &'static str,
+    today: String,
     today_total: String,
     today_count: i64,
+    today_by_payment: Vec<(String, String)>,
     cash_in_drawer: String,
     unfiscalized: i64,
+    unfiscalized_scope: &'static str,
     month_total: String,
-    /// Operational alerts: (badge class "err"/"warn", text).
+    month_count: i64,
+    month_label: String,
+    /// The signed-in operator's own sales today / this month (services, products).
+    my_today: String,
+    my_today_services: String,
+    my_today_products: String,
+    my_month: String,
+    recent: Vec<RecentInvoice>,
+    low_stock: i64,
+    open_orders: i64,
+    /// Operational alerts: (class "err"/"warn"/"info", text).
     alerts: Vec<(&'static str, String)>,
 }
 
 pub async fn index(State(state): State<AppState>, s: Session) -> AppResult<Html<String>> {
+    let now = chrono::Utc::now().with_timezone(&Zagreb);
     let (today_total, today_count): (Option<Decimal>, i64) = sqlx::query_as(
         "SELECT SUM(total), COUNT(*) FROM invoices
-         WHERE office_id = $1 AND issued_at::date = CURRENT_DATE AND reversal_of IS NULL",
+         WHERE office_id = $1 AND (issued_at AT TIME ZONE 'Europe/Zagreb')::date = (now() AT TIME ZONE 'Europe/Zagreb')::date",
     )
     .bind(s.office_id)
     .fetch_one(&state.pool)
     .await?;
+    let pay_rows: Vec<(crate::domain::PaymentMethod, Option<Decimal>, Option<Decimal>)> = sqlx::query_as(
+        "SELECT payment_method, SUM(total - voucher_amount), SUM(voucher_amount) FROM invoices
+         WHERE office_id = $1 AND (issued_at AT TIME ZONE 'Europe/Zagreb')::date = (now() AT TIME ZONE 'Europe/Zagreb')::date
+         GROUP BY payment_method ORDER BY payment_method",
+    )
+    .bind(s.office_id)
+    .fetch_all(&state.pool)
+    .await?;
+    let mut today_by_payment: Vec<(String, String)> = vec![];
+    let mut voucher_sum = Decimal::ZERO;
+    for (p, net, v) in pay_rows {
+        if let Some(net) = net.filter(|n| !n.is_zero()) {
+            today_by_payment.push((p.label().to_string(), eur(net)));
+        }
+        voucher_sum += v.unwrap_or_default();
+    }
+    if !voucher_sum.is_zero() {
+        today_by_payment.push(("Poklon bon".into(), eur(voucher_sum)));
+    }
 
-    let (month_total,): (Option<Decimal>,) = sqlx::query_as(
-        "SELECT SUM(total) FROM invoices
-         WHERE office_id = $1 AND date_trunc('month', issued_at) = date_trunc('month', now())",
+    let (month_total, month_count): (Option<Decimal>, i64) = sqlx::query_as(
+        "SELECT SUM(total), COUNT(*) FROM invoices
+         WHERE office_id = $1 AND date_trunc('month', issued_at AT TIME ZONE 'Europe/Zagreb') = date_trunc('month', now() AT TIME ZONE 'Europe/Zagreb')",
     )
     .bind(s.office_id)
     .fetch_one(&state.pool)
@@ -41,8 +86,82 @@ pub async fn index(State(state): State<AppState>, s: Session) -> AppResult<Html<
 
     let cash = super::register::current_cash(&state.pool, s.register_id).await?;
 
+    // Pending fiscalization: brand-wide for managers, this office for cashiers.
+    let brand_wide = s.role.can_view_reports();
     let (unfiscalized,): (i64,) = sqlx::query_as(
-        "SELECT COUNT(*) FROM invoices WHERE office_id = $1 AND jir IS NULL AND zki IS NOT NULL",
+        "SELECT COUNT(*) FROM invoices i JOIN companies c ON c.id = i.company_id
+         WHERE (($2 AND c.brand_id = $3) OR (NOT $2 AND i.office_id = $1)) AND i.jir IS NULL AND i.zki IS NOT NULL AND NOT i.is_b2b",
+    )
+    .bind(s.office_id)
+    .bind(brand_wide)
+    .bind(s.brand_id)
+    .fetch_one(&state.pool)
+    .await?;
+
+    // My sales today: services vs products, and this month.
+    let (my_today, my_services, my_products): (Option<Decimal>, Option<Decimal>, Option<Decimal>) = sqlx::query_as(
+        "SELECT (SELECT SUM(total) FROM invoices WHERE user_id = $1 AND reversal_of IS NULL
+                   AND (issued_at AT TIME ZONE 'Europe/Zagreb')::date = (now() AT TIME ZONE 'Europe/Zagreb')::date),
+                (SELECT SUM(ii.line_total) FROM invoice_items ii JOIN invoices i ON i.id = ii.invoice_id
+                   LEFT JOIN products p ON p.id = ii.product_id
+                   WHERE i.user_id = $1 AND i.reversal_of IS NULL AND COALESCE(p.is_service, true)
+                     AND (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date = (now() AT TIME ZONE 'Europe/Zagreb')::date),
+                (SELECT SUM(ii.line_total) FROM invoice_items ii JOIN invoices i ON i.id = ii.invoice_id
+                   JOIN products p ON p.id = ii.product_id
+                   WHERE i.user_id = $1 AND i.reversal_of IS NULL AND NOT p.is_service
+                     AND (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date = (now() AT TIME ZONE 'Europe/Zagreb')::date)",
+    )
+    .bind(s.sub)
+    .fetch_one(&state.pool)
+    .await?;
+    let (my_month,): (Option<Decimal>,) = sqlx::query_as(
+        "SELECT SUM(total) FROM invoices WHERE user_id = $1 AND reversal_of IS NULL
+           AND date_trunc('month', issued_at AT TIME ZONE 'Europe/Zagreb') = date_trunc('month', now() AT TIME ZONE 'Europe/Zagreb')",
+    )
+    .bind(s.sub)
+    .fetch_one(&state.pool)
+    .await?;
+
+    let recent_rows: Vec<(i64, String, chrono::DateTime<chrono::Utc>, Option<String>, String, Decimal, crate::domain::PaymentMethod, Option<String>, Option<String>, Option<i64>, Decimal)> = sqlx::query_as(
+        "SELECT i.id, i.display_number, i.issued_at, c.name, u.display_name, i.total, i.payment_method, i.zki, i.jir, i.reversal_of, i.voucher_amount
+         FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id JOIN users u ON u.id = i.user_id
+         WHERE i.office_id = $1 ORDER BY i.id DESC LIMIT 8",
+    )
+    .bind(s.office_id)
+    .fetch_all(&state.pool)
+    .await?;
+    let recent = recent_rows
+        .into_iter()
+        .map(|(id, number, at, cust, oper, total, pay, zki, jir, rev, va)| {
+            let local = at.with_timezone(&Zagreb);
+            let time = if local.date_naive() == now.date_naive() {
+                local.format("%H:%M").to_string()
+            } else {
+                local.format("%d.%m. %H:%M").to_string()
+            };
+            RecentInvoice {
+                id,
+                number,
+                time,
+                customer: cust.unwrap_or_default(),
+                operator: crate::avatar::short_name(&oper),
+                total: eur(total),
+                payment: if va.is_zero() { pay.label() } else { "Poklon bon" },
+                fiscal: if rev.is_some() { "storno" } else if jir.is_some() { "ok" } else if zki.is_some() { "pending" } else { "off" },
+            }
+        })
+        .collect();
+
+    let (low_stock,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM office_products op JOIN products p ON p.id = op.product_id
+         WHERE op.office_id = $1 AND op.active AND p.active AND p.deleted_at IS NULL AND NOT p.is_service
+           AND op.desired_stock > 0 AND op.stock < op.desired_stock",
+    )
+    .bind(s.office_id)
+    .fetch_one(&state.pool)
+    .await?;
+    let (open_orders,): (i64,) = sqlx::query_as(
+        "SELECT COUNT(*) FROM orders WHERE office_id = $1 AND status IN ('draft', 'ordered', 'approved')",
     )
     .bind(s.office_id)
     .fetch_one(&state.pool)
@@ -58,13 +177,13 @@ pub async fn index(State(state): State<AppState>, s: Session) -> AppResult<Html<
     .bind(s.brand_id)
     .fetch_all(&state.pool)
     .await?;
-    let now = chrono::Utc::now();
+    let now_utc = chrono::Utc::now();
     for (name, not_after) in certs {
         if let Some(t) = not_after {
-            if t < now {
-                alerts.push(("err", format!("Fiskalni certifikat tvrtke {name} je ISTEKAO — fiskalizacija ne radi!")));
-            } else if t < now + chrono::Duration::days(30) {
-                let days = (t - now).num_days();
+            if t < now_utc {
+                alerts.push(("err", format!("Fiskalni certifikat tvrtke {name} je istekao — računi se ne mogu fiskalizirati. Naručite novi na FINA-i.")));
+            } else if t < now_utc + chrono::Duration::days(30) {
+                let days = (t - now_utc).num_days();
                 alerts.push(("warn", format!("Fiskalni certifikat tvrtke {name} istječe za {days} dana — naručite novi na FINA-i.")));
             }
         }
@@ -82,10 +201,11 @@ pub async fn index(State(state): State<AppState>, s: Session) -> AppResult<Html<
     .fetch_optional(&state.pool)
     .await?;
     if let Some((n, oldest)) = stuck {
-        let hours = (now - oldest).num_hours();
+        let hours = (now_utc - oldest).num_hours();
         let class = if hours >= 36 { "err" } else { "warn" };
+        let age = if hours >= 48 { format!("{} dana", hours / 24) } else { format!("{hours} h") };
         alerts.push((class, format!(
-            "{n} račun(a) bez JIR-a dulje od 6 h (najstariji {hours} h) — zakonski rok je 48 h. Provjerite internet/certifikat."
+            "{n} račun(a) još nije prijavljeno Poreznoj (najstariji prije {age}; rok je 48 h). Provjerite internet i certifikat — slanje se ponavlja automatski."
         )));
     }
 
@@ -98,7 +218,7 @@ pub async fn index(State(state): State<AppState>, s: Session) -> AppResult<Html<
     .fetch_one(&state.pool)
     .await?;
     if rejected > 0 {
-        alerts.push(("err", format!("{rejected} eRačun(a) je ODBIJENO — otvorite račun i provjerite razlog.")));
+        alerts.push(("err", format!("{rejected} eRačun(a) je odbijeno — otvorite račun i provjerite razlog.")));
     }
 
     // Poklon bonovi: settlements not locked / not paid / paid wrong.
@@ -114,20 +234,34 @@ pub async fn index(State(state): State<AppState>, s: Session) -> AppResult<Html<
             .await?;
     if cash_max > Decimal::ZERO && cash > cash_max {
         alerts.push(("warn", format!(
-            "Gotovina u blagajni ({} €) prelazi blagajnički maksimum ({} €) — položite utržak.",
+            "Gotovina u blagajni ({} €) prelazi blagajnički maksimum ({} €) — položite višak.",
             eur(cash),
             eur(cash_max)
         )));
     }
 
+    const HR_MONTHS: [&str; 12] = ["siječanj", "veljača", "ožujak", "travanj", "svibanj", "lipanj", "srpanj", "kolovoz", "rujan", "listopad", "studeni", "prosinac"];
+    use chrono::Datelike;
     super::html(Dashboard {
         s,
         active: "dashboard",
+        today: now.format("%d.%m.%Y.").to_string(),
         today_total: eur(today_total.unwrap_or_default()),
         today_count,
+        today_by_payment,
         cash_in_drawer: eur(cash),
         unfiscalized,
+        unfiscalized_scope: if brand_wide { "sve poslovnice" } else { "ova poslovnica" },
         month_total: eur(month_total.unwrap_or_default()),
+        month_count,
+        month_label: HR_MONTHS[now.month0() as usize].to_string(),
+        my_today: eur(my_today.unwrap_or_default()),
+        my_today_services: eur(my_services.unwrap_or_default()),
+        my_today_products: eur(my_products.unwrap_or_default()),
+        my_month: eur(my_month.unwrap_or_default()),
+        recent,
+        low_stock,
+        open_orders,
         alerts,
     })
 }

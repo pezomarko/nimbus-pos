@@ -323,6 +323,19 @@ pub fn receipt_bytes(r: &crate::handlers::invoices::Receipt, cfg: &PrinterCfg) -
     d.bold(true).line(&format!("Racun br: {}", r.display_number)).bold(false);
     d.line(&r.issued);
     d.line(&format!("Operater: {} - {}", r.operator, r.payment));
+    if !r.customer_name.is_empty() {
+        d.rule();
+        d.bold(true).line(&format!("Kupac: {}", r.customer_name)).bold(false);
+        if !r.customer_addr.is_empty() {
+            d.line(&r.customer_addr);
+        }
+        if !r.customer_oib.is_empty() {
+            d.line(&format!("OIB: {}", r.customer_oib));
+        }
+        if !r.customer_card.is_empty() {
+            d.line(&format!("Kartica: {}", r.customer_card));
+        }
+    }
     d.rule();
     for (name, qty, price, total) in &r.items {
         d.line(name);

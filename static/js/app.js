@@ -62,8 +62,8 @@ document.addEventListener('htmx:afterSwap', (e) => {
     localStorage.removeItem(CART_KEY);
   }
 });
-document.addEventListener('DOMContentLoaded', () => {
-  const panel = document.getElementById('cart-panel');
+function nimbusRestoreCart(root) {
+  const panel = root.querySelector ? root.querySelector('#cart-panel') : null;
   if (!panel || !window.htmx) return;
   const cart = panel.querySelector('input[name="cart"]');
   const saved = localStorage.getItem(CART_KEY);
@@ -74,6 +74,55 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     showToast('Košarica je vraćena nakon prekida.');
   }
+}
+
+// ---- POS screen init: runs on full loads AND boosted navigations ----------
+// (hx-boost swaps <body>, so DOMContentLoaded never fires again).
+function nimbusPosInit(root) {
+  const layout = root.querySelector ? root.querySelector('#pos-layout') : null;
+  if (!layout) return;
+  nimbusRestoreCart(layout);
+  // Remembered group chip (per device).
+  let saved = null;
+  try { saved = localStorage.getItem('nimbus_pos_g'); } catch (e) { /* ignore */ }
+  const cur = document.getElementById('pos-g');
+  if (saved !== null && cur && saved !== cur.value) {
+    const b = document.querySelector('#pos-chips .chip[data-g="' + saved + '"]');
+    if (b) b.click();
+  }
+}
+document.addEventListener('htmx:load', (e) => {
+  const el = e.detail.elt;
+  if (el === document.body || (el.querySelector && el.querySelector('#pos-layout')) || (el.id === 'pos-layout')) nimbusPosInit(el);
+});
+document.addEventListener('DOMContentLoaded', () => nimbusPosInit(document));
+
+function nimbusPosGroup(btn) {
+  const g = btn.dataset.g;
+  const hidden = document.getElementById('pos-g');
+  if (hidden) hidden.value = g;
+  const q = document.getElementById('pos-q');
+  if (q) q.value = '';
+  for (const b of btn.parentElement.querySelectorAll('.chip')) b.classList.toggle('sel', b === btn);
+  try { localStorage.setItem('nimbus_pos_g', g); } catch (e) { /* ignore */ }
+  btn.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+}
+
+// ---- phone cart sheet -------------------------------------------------------
+function nimbusCartSheet(open) {
+  const cart = document.getElementById('pos-cart');
+  const bd = document.getElementById('cart-backdrop');
+  if (!cart) return;
+  const on = open === undefined ? !cart.classList.contains('open') : !!open;
+  cart.classList.toggle('open', on);
+  if (bd) bd.classList.toggle('open', on);
+}
+document.addEventListener('htmx:afterSwap', (e) => {
+  if (!e.detail.target || e.detail.target.id !== 'cart-panel') return;
+  const panel = e.detail.target;
+  if (panel.querySelector('#checkout-done')) { nimbusCartSheet(true); return; }
+  const bar = panel.querySelector('.cart-bar');
+  if (bar && bar.dataset.lines === '0') nimbusCartSheet(false);
 });
 
 // ---- sidebar collapse (icons only — more grid room on tablets) -----------
@@ -81,10 +130,8 @@ document.addEventListener('DOMContentLoaded', () => {
 // script in base.html restores it from localStorage on full page loads.
 function nimbusToggleNav() {
   const min = document.documentElement.classList.toggle('nav-collapsed');
-  try {
-    if (min) localStorage.setItem('nimbus-nav', 'min');
-    else localStorage.removeItem('nimbus-nav');
-  } catch (e) { /* private mode: state just won't persist */ }
+  // Explicit 'min' / 'max' so a tablet (collapsed by default) remembers an expand too.
+  try { localStorage.setItem('nimbus-nav', min ? 'min' : 'max'); } catch (e) { /* private mode */ }
 }
 
 // ---- checkout confirmation ------------------------------------------------
@@ -126,6 +173,7 @@ function nimbusConfirmPay(method, partnerId, partnerName, voucher) {
   // (a stale buyer_ref would otherwise be stored on a cash invoice).
   const tendered = document.getElementById('cash-tendered');
   if (tendered) tendered.value = '';
+  nimbusQuickCash(voucher);
   const buyerRef = document.getElementById('confirm-buyer-ref');
   if (buyerRef) buyerRef.value = '';
   document.getElementById('cash-change').textContent = '';
@@ -143,6 +191,26 @@ function nimbusConfirmPay(method, partnerId, partnerName, voucher) {
   document.getElementById('confirm-issue').textContent =
     isPartner ? '📨 Izdaj eRačun' : '🧾 Izdaj račun';
   d.showModal();
+}
+
+// Quick tender buttons from the amount due: exact, then the next banknotes.
+function nimbusQuickCash(voucher) {
+  const box = document.getElementById('quick-cash');
+  const totalEl = document.getElementById('pos-total');
+  if (!box || !totalEl) return;
+  const due = parseFloat(totalEl.dataset.total || '0') - (voucher ? parseFloat(voucher.amount || '0') : 0);
+  const opts = [];
+  const push = (v) => { if (v >= due - 0.001 && !opts.some((o) => Math.abs(o - v) < 0.001)) opts.push(v); };
+  push(Math.round(due * 100) / 100);
+  for (const step of [5, 10, 20, 50, 100]) push(Math.ceil((due + 0.001) / step) * step);
+  box.innerHTML = '';
+  for (const v of opts.slice(0, 5)) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'btn secondary';
+    b.textContent = (Math.abs(v - due) < 0.001 ? 'Točno ' : '') + v.toFixed(2).replace('.', ',').replace(/,00$/, '');
+    b.onclick = () => nimbusCashSet(v.toFixed(2));
+    box.appendChild(b);
+  }
 }
 
 // ---- cash tender / change ------------------------------------------------
@@ -361,10 +429,40 @@ document.addEventListener('click', (e) => {
   if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) d.close();
 });
 
-// POS filter chips live in the toolbar (outside the htmx-swapped grid), so
-// their active state and the hidden f input are maintained here.
-function nimbusPosFilter(btn, f) {
-  document.getElementById('pos-filter').value = f;
-  for (const b of btn.parentElement.querySelectorAll('button')) b.classList.add('secondary');
-  btn.classList.remove('secondary');
+
+// ---- native share of the invoice PDF (WhatsApp/Viber on phones) --------------
+async function nimbusShareInvoice(id, number) {
+  try {
+    const res = await fetch('/invoices/' + id + '/pdf');
+    const blob = await res.blob();
+    const file = new File([blob], 'Racun-' + number.replace(/\//g, '-') + '.pdf', { type: 'application/pdf' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file], title: 'Račun ' + number });
+    } else {
+      await navigator.share({ title: 'Račun ' + number, url: location.origin + '/invoices/' + id + '/pdf' });
+    }
+  } catch (e) {
+    if (e && e.name !== 'AbortError') showToast('Dijeljenje nije uspjelo.');
+  }
+}
+
+// ---- register: movement dialog + day-close difference preview -------------
+function nimbusMovement(kind, title) {
+  const d = document.getElementById('mov-dlg');
+  if (!d) return;
+  document.getElementById('mov-kind').value = kind;
+  document.getElementById('mov-title').textContent = title;
+  document.getElementById('mov-amount').value = '';
+  d.showModal();
+  setTimeout(() => document.getElementById('mov-amount').focus(), 50);
+}
+function nimbusCloseDiff(input) {
+  const out = document.getElementById('close-diff');
+  const exp = parseFloat(input.dataset.expected || '0');
+  const v = parseFloat((input.value || '').replace(',', '.'));
+  if (!out) return;
+  if (isNaN(v)) { out.textContent = ''; return; }
+  const d = v - exp;
+  out.textContent = Math.abs(d) < 0.005 ? 'Stanje se slaže.' : (d > 0 ? 'Višak ' : 'Manjak ') + Math.abs(d).toFixed(2).replace('.', ',') + ' €';
+  out.style.color = Math.abs(d) < 0.005 ? 'var(--success)' : (d > 0 ? 'var(--warn)' : 'var(--danger)');
 }

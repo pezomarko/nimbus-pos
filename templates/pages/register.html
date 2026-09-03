@@ -1,105 +1,151 @@
 {% extends "shell.html" %}
 {% block title %}Blagajna — Nimbus POS{% endblock %}
 {% block content %}
-<h1>Blagajna — {{ s.office_name }}</h1>
-<div class="toolbar">{{ print_html|safe }}</div>
+<div class="page-head">
+  <div><h1>Blagajna</h1><div class="sub">{{ s.office_name }} · {{ register_name }}</div></div>
+  <div class="actions">
+    {{ print_html|safe }}
+    {% if can_payout %}
+    <button class="btn success" type="button" onclick="document.getElementById('close-dlg').showModal()"><svg class="ic"><use href="#i-check"/></svg> {% if closed_today.is_some() %}Ponovno prebroji{% else %}Zaključi dan{% endif %}</button>
+    {% endif %}
+  </div>
+</div>
+
+{% if over_max %}
+<div class="alert warn"><svg class="ic"><use href="#i-alert"/></svg><span>Gotovina u blagajni prelazi blagajnički maksimum ({{ cash_max }} €) — položite višak u banku ili sef.</span></div>
+{% endif %}
+
 <div class="grid cols-2">
   <div>
-    <div class="card stat">
-      <div class="label">Gotovina u blagajni danas</div>
-      <div class="value">{{ cash }} €</div>
-      {% if manual %}
-      <div class="sub muted">polog + današnji utržak u gotovini</div>
-      {% else %}
-      <div class="sub muted">polog {{ float_amount }} € + današnji utržak u gotovini</div>
-      {% endif %}
-      {% if over_max %}
-      <div class="sub"><span class="badge err">⚠ iznad blagajničkog maksimuma ({{ cash_max }} €) — položite utržak</span></div>
-      {% endif %}
-    </div>
     <div class="card">
-      <h2>Današnji promet</h2>
+      <div class="kv-grid">
+        <div class="kv"><span class="k">Očekivano u blagajni</span><span class="v big">{{ cash }} €</span></div>
+        <div class="kv"><span class="k">Sastav danas</span><span class="v small-text">
+          {% if manual %}polog + uplate{% else %}polog {{ float_amount }} €{% endif %} + gotovina {{ cash_sales_today }} €{% if cash_in_today != "0,00" %} + uplate {{ cash_in_today }} €{% endif %}{% if cash_out_today != "0,00" %} − isplate {{ cash_out_today }} €{% endif %}</span></div>
+        {% if let Some(c) = closed_today %}
+        <div class="kv"><span class="k">Prebrojano danas</span><span class="v">{{ c.0 }} € <span class="badge {% if c.1 == "0,00" %}ok{% else %}warn{% endif %}">razlika {{ c.1 }} €</span> <span class="muted">{{ c.2 }}</span></span></div>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Danas <span class="muted">· {{ today_count }} rač. · {{ today_total }} €</span></h2>
       <table class="data">
-        <thead><tr><th>Plaćanje</th><th class="num">Računa</th><th class="num">Iznos</th></tr></thead>
+        <thead><tr><th>Način plaćanja</th><th class="num">Računa</th><th class="num">Iznos</th></tr></thead>
         <tbody>
           {% for r in today_by_payment %}
           <tr><td>{{ r.0 }}</td><td class="num">{{ r.2 }}</td><td class="num">{{ r.1 }} €</td></tr>
           {% endfor %}
-          <tr><td><strong>Ukupno</strong></td><td></td><td class="num"><strong>{{ today_total }} €</strong></td></tr>
+          <tr class="total"><td>Promet danas</td><td class="num">{{ today_count }}</td><td class="num">{{ today_total }} €</td></tr>
           {% for v in vouchers_today %}
           <tr><td class="muted">🎁 {{ v.0 }}</td><td class="num muted">{{ v.2 }}</td><td class="num muted">{{ v.1 }} €</td></tr>
           {% endfor %}
           {% for t in tips_today %}
-          <tr><td class="muted">Napojnice — {{ t.0 }} (izvan utrška)</td><td></td><td class="num muted">{{ t.1 }} €</td></tr>
+          <tr><td class="muted">Napojnice — {{ t.0 }} <span class="muted">(izvan prometa)</span></td><td></td><td class="num muted">{{ t.1 }} €</td></tr>
           {% endfor %}
         </tbody>
       </table>
     </div>
+
     {% if can_payout %}
-    {% if manual %}
     <div class="card">
-      <h2>Knjiženje</h2>
-      <form method="post" action="/register/movement">
-        <div class="form-row">
-          <label class="field"><span>Vrsta</span>
-            <select name="kind">
-              <option value="opening_float">Polog (početno stanje)</option>
-              <option value="cash_in">Uplata u blagajnu</option>
-              <option value="cash_out">Isplata iz blagajne</option>
-              <option value="payout">Predaja utrška (pražnjenje)</option>
-            </select>
-          </label>
-          <label class="field"><span>Iznos €</span><input name="amount" inputmode="decimal" required placeholder="0,00"></label>
-        </div>
-        <label class="field"><span>Napomena</span><input name="note" placeholder="npr. dnevni polog"></label>
-        <button class="btn" type="submit">Proknjiži</button>
-      </form>
-    </div>
-    {% else %}
-    <div class="card">
-      <h2>Polog</h2>
-      <form method="post" action="/register/float" class="form-row">
-        <label class="field" style="max-width:160px"><span>Stalni polog €</span>
-          <input name="amount" inputmode="decimal" value="{{ float_input }}" required></label>
-        <button class="btn sm secondary" style="align-self:end" type="submit">Spremi</button>
-      </form>
-      <p class="muted" style="margin-bottom:0">Polog ostaje u blagajni svaki dan — blagajna se na kraju dana
-      prazni do pologa, bez ručnog knjiženja. Ručni dnevnik može se uključiti po poslovnici u Postavkama.</p>
-    </div>
-    {% endif %}
-    {% endif %}
-  </div>
-  <div>
-    <div class="card">
-      <h2>Dnevnik blagajne</h2>
-      <div class="table-wrap">
-        <table class="data">
-          <thead><tr><th>Dan</th><th class="num">Polog</th><th class="num">Utržak u gotovini</th><th class="num">Ukupno</th></tr></thead>
-          <tbody>
-            {% for d in days %}
-            <tr><td>{{ d.0 }}</td><td class="num">{{ d.1 }} €</td><td class="num">{{ d.2 }} €</td><td class="num"><strong>{{ d.3 }} €</strong></td></tr>
-            {% endfor %}
-            {% if days.is_empty() %}<tr><td colspan="4" class="muted">Nema prometa.</td></tr>{% endif %}
-          </tbody>
-        </table>
+      <h2>Knjiženje gotovine</h2>
+      <div class="toolbar" style="margin-bottom:.6rem">
+        <button class="btn secondary sm" type="button" onclick="nimbusMovement('cash_in','Uplata u blagajnu')"><svg class="ic"><use href="#i-plus"/></svg> Uplata</button>
+        <button class="btn secondary sm" type="button" onclick="nimbusMovement('cash_out','Isplata iz blagajne')"><svg class="ic"><use href="#i-minus"/></svg> Isplata</button>
+        <button class="btn secondary sm" type="button" onclick="nimbusMovement('payout','Predaja utrška (banka / sef)')"><svg class="ic"><use href="#i-banknote"/></svg> Predaja utrška</button>
+        {% if manual %}<button class="btn secondary sm" type="button" onclick="nimbusMovement('opening_float','Polog (početno stanje)')">Polog</button>{% endif %}
       </div>
-    </div>
-    {% if manual %}
-    <div class="card">
-      <h2>Zadnja knjiženja</h2>
+      {% if !movements.is_empty() %}
       <div class="table-wrap">
         <table class="data">
           <thead><tr><th>Kada</th><th>Vrsta</th><th class="num">Iznos</th><th>Napomena</th><th>Tko</th></tr></thead>
           <tbody>
             {% for m in movements %}
-            <tr><td>{{ m.0 }}</td><td>{{ m.1 }}</td><td class="num">{{ m.2 }} €</td><td>{{ m.3 }}</td><td>{{ m.4 }}</td></tr>
+            <tr><td style="white-space:nowrap">{{ m.0 }}</td><td>{{ m.1 }}</td><td class="num">{{ m.2 }} €</td><td class="muted">{{ m.3 }}</td><td class="muted">{{ m.4 }}</td></tr>
             {% endfor %}
-            {% if movements.is_empty() %}<tr><td colspan="5" class="muted">Nema knjiženja.</td></tr>{% endif %}
           </tbody>
         </table>
       </div>
+      {% else %}
+      <p class="muted" style="margin:0">Nema knjiženja. Uplate i isplate iz ladice (sitni troškovi, kusur) knjižite ovdje da se stanje slaže.</p>
+      {% endif %}
+      {% if !manual %}
+      <details style="margin-top:.8rem">
+        <summary class="muted" style="cursor:pointer">Stalni polog: {{ float_amount }} € — promijeni</summary>
+        <form method="post" action="/register/float" class="form-row" style="margin-top:.5rem">
+          <label class="field" style="max-width:160px"><span>Stalni polog €</span>
+            <input name="amount" inputmode="decimal" value="{{ float_input }}" required></label>
+          <button class="btn sm secondary" style="align-self:end" type="submit">Spremi</button>
+        </form>
+        <p class="muted" style="margin-bottom:0">Polog ostaje u ladici svaki dan; blagajna se na kraju dana prazni do pologa.</p>
+      </details>
+      {% endif %}
     </div>
     {% endif %}
   </div>
+
+  <div class="card">
+    <div class="page-head" style="margin-bottom:.5rem">
+      <h2 style="margin:0">Dnevnik</h2>
+      <div class="actions">
+        <a class="btn secondary sm icon" href="/register?month={{ prev_month }}" aria-label="Prethodni mjesec"><svg class="ic"><use href="#i-chevron-left"/></svg></a>
+        <strong style="min-width:8.5rem;text-align:center">{{ month_label }}</strong>
+        <a class="btn secondary sm icon" href="/register?month={{ next_month }}" aria-label="Sljedeći mjesec"><svg class="ic"><use href="#i-chevron-right"/></svg></a>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table class="data">
+        <thead><tr><th>Dan</th><th class="num">Gotovina</th><th class="num">Kartica</th><th class="num">Ostalo</th><th class="num">Promet</th><th class="num">Brojano</th></tr></thead>
+        <tbody>
+          {% for d in days %}
+          <tr class="clickable" onclick="location.href='/invoices?from={{ d.iso }}&to={{ d.iso }}'">
+            <td style="white-space:nowrap">{{ d.label }} <span class="muted">({{ d.n }})</span></td>
+            <td class="num">{{ d.cash }}</td>
+            <td class="num">{{ d.card }}</td>
+            <td class="num">{{ d.other }}</td>
+            <td class="num"><strong>{{ d.total }}</strong></td>
+            <td class="num">{% if d.closed %}{{ d.counted }} <span class="badge {% if d.diff == "0,00" %}ok{% else if d.diff_neg %}err{% else %}warn{% endif %}">{{ d.diff }}</span>{% else %}<span class="muted">—</span>{% endif %}</td>
+          </tr>
+          {% endfor %}
+          {% if days.is_empty() %}<tr><td colspan="6"><div class="empty"><svg class="ic"><use href="#i-calendar"/></svg><strong>Nema prometa</strong>U ovom mjesecu nema izdanih računa.</div></td></tr>{% endif %}
+          {% if !days.is_empty() %}<tr class="total"><td>Ukupno {{ month_label }}</td><td class="num">{{ month_cash }}</td><td class="num">{{ month_card }}</td><td></td><td class="num">{{ month_total }}</td><td></td></tr>{% endif %}
+        </tbody>
+      </table>
+    </div>
+    <p class="muted" style="margin:.5rem 0 0">Iznosi u € za cijelu poslovnicu. „Ostalo" = transakcijski račun i poklon bonovi. Dodir na dan otvara račune tog dana.</p>
+  </div>
 </div>
+
+{% if can_payout %}
+<dialog id="close-dlg" class="dlg-dismiss ctx-dlg">
+  <div class="dlg-head"><h3>Zaključak dana</h3></div>
+  <button class="dlg-close" type="button" onclick="this.closest('dialog').close()" aria-label="Zatvori">×</button>
+  <form class="dlg-body" method="post" action="/register/close" tabindex="-1">
+    <p style="margin-top:0">Očekivano u ladici: <strong>{{ cash }} €</strong></p>
+    <label class="field"><span>Prebrojano u ladici €</span>
+      <input name="counted" inputmode="decimal" required placeholder="0,00" autocomplete="off" autofocus
+             data-expected="{{ cash_raw }}" oninput="nimbusCloseDiff(this)"></label>
+    <p id="close-diff" class="muted" style="min-height:1.4rem;margin:0 0 .6rem"></p>
+    <label class="field"><span>Napomena (opcionalno)</span><input name="note" placeholder="npr. manjak zbog kusura"></label>
+    <div style="display:flex;gap:.5rem;justify-content:flex-end">
+      <button class="btn secondary" type="button" onclick="this.closest('dialog').close()">Odustani</button>
+      <button class="btn success" type="submit">Zaključi</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="mov-dlg" class="dlg-dismiss ctx-dlg">
+  <div class="dlg-head"><h3 id="mov-title">Knjiženje</h3></div>
+  <button class="dlg-close" type="button" onclick="this.closest('dialog').close()" aria-label="Zatvori">×</button>
+  <form class="dlg-body" method="post" action="/register/movement" tabindex="-1">
+    <input type="hidden" name="kind" id="mov-kind" value="cash_in">
+    <label class="field"><span>Iznos €</span><input name="amount" id="mov-amount" inputmode="decimal" required placeholder="0,00" autocomplete="off"></label>
+    <label class="field"><span>Napomena</span><input name="note" placeholder="npr. kupnja kave, kusur"></label>
+    <div style="display:flex;gap:.5rem;justify-content:flex-end">
+      <button class="btn secondary" type="button" onclick="this.closest('dialog').close()">Odustani</button>
+      <button class="btn" type="submit">Proknjiži</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
 {% endblock %}

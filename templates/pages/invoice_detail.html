@@ -1,51 +1,115 @@
 {% extends "shell.html" %}
 {% block title %}Račun {{ display_number }} — Nimbus POS{% endblock %}
 {% block content %}
-<h1>Račun {{ display_number }} {% if is_storno %}<span class="badge err">STORNO</span>{% endif %}</h1>
+<a class="back" href="/invoices"><svg class="ic"><use href="#i-arrow-left"/></svg> Računi</a>
+<div class="page-head">
+  <div>
+    <h1>Račun {{ display_number }}
+      {% if is_storno %}<span class="badge err">STORNO</span>{% endif %}
+      {% if storno_by.is_some() %}<span class="badge err">storniran</span>{% endif %}
+      {% if is_b2b %}<span class="badge info">B2B</span>{% endif %}
+    </h1>
+    <div class="sub">{{ issued }} · {{ office }} · {{ operator }}</div>
+  </div>
+  <div class="actions">
+    {{ print_html|safe }}
+    <a class="btn secondary" href="/invoices/{{ id }}/pdf" target="_blank" hx-boost="false"><svg class="ic"><use href="#i-file"/></svg> PDF</a>
+    <button class="btn secondary" type="button" id="share-btn" hidden onclick="nimbusShareInvoice({{ id }}, '{{ display_number }}')"><svg class="ic"><use href="#i-external"/></svg> Podijeli</button>
+  </div>
+</div>
+
 <div class="grid cols-2">
-  <div class="card">
-    <table class="data">
-      <tr><td class="muted">Vrijeme</td><td>{{ issued }}</td></tr>
-      <tr><td class="muted">Operater</td><td>{{ operator }}</td></tr>
-      <tr><td class="muted">Kupac</td><td>{{ customer }}</td></tr>
-      {% if !buyer_ref.is_empty() %}<tr><td class="muted">Narudžba kupca</td><td class="mono">{{ buyer_ref }}</td></tr>{% endif %}
-      <tr><td class="muted">Plaćanje</td><td>{{ payment }}</td></tr>
-      <tr><td class="muted">Ukupno</td><td><strong>{{ total }} €</strong></td></tr>
-      {% if !zki.is_empty() %}<tr><td class="muted">ZKI</td><td class="mono">{{ zki }}</td></tr>{% endif %}
-      {% if !jir.is_empty() %}<tr><td class="muted">JIR</td><td class="mono">{{ jir }}</td></tr>{% endif %}
-      {% if !fiscal_error.is_empty() %}<tr><td class="muted">Greška</td><td class="mono">{{ fiscal_error }}</td></tr>{% endif %}
-    </table>
-    <div class="toolbar" style="margin-top:1rem" id="invoice-actions">
-      {{ print_html|safe }}
-      <a class="btn secondary" href="/invoices/{{ id }}/receipt" target="_blank">Pregled za ispis</a>
-      <a class="btn secondary" href="/invoices/{{ id }}/pdf" target="_blank">📄 PDF A4</a>
-      {% if is_transfer %}
-      <a class="btn secondary" href="/invoices/{{ id }}/hub3" target="_blank">🏦 Uplatnica</a>
-      {% endif %}
+  <div>
+    <div class="card">
+      <div class="kv-grid">
+        <div class="kv"><span class="k">Iznos</span><span class="v big">{{ total }} €</span></div>
+        <div class="kv"><span class="k">Plaćanje</span><span class="v">{{ payment }}{% if !voucher_amount.is_empty() %} <span class="muted">(bon {{ voucher_amount }} €)</span>{% endif %}</span></div>
+        {% if !tendered.is_empty() %}<div class="kv"><span class="k">Uplaćeno / povrat</span><span class="v">{{ tendered }} € / {{ change }} €</span></div>{% endif %}
+        {% if !tip.is_empty() %}<div class="kv"><span class="k">Napojnica</span><span class="v">{{ tip }} € <span class="muted">(nije u računu)</span></span></div>{% endif %}
+        <div class="kv"><span class="k">Kupac</span><span class="v">
+          {% if customer.is_empty() %}
+            {% if can_attach %}<button class="btn ghost sm" type="button" onclick="document.getElementById('attach-dlg').showModal()"><svg class="ic"><use href="#i-plus"/></svg> Dodaj kupca</button>{% else %}<span class="muted">nije odabran</span>{% endif %}
+          {% else %}
+            {% if let Some(cid) = customer_id %}<a href="/customers/{{ cid }}">{{ customer }}</a>{% else %}{{ customer }}{% endif %}
+            {% if !customer_oib.is_empty() %}<span class="muted"> · OIB {{ customer_oib }}</span>{% endif %}
+            {% if !customer_card.is_empty() %}<span class="muted"> · kartica {{ customer_card }}</span>{% endif %}
+            {% if can_attach %}<button class="btn ghost sm" type="button" title="Promijeni kupca" onclick="document.getElementById('attach-dlg').showModal()"><svg class="ic"><use href="#i-edit"/></svg></button>{% endif %}
+          {% endif %}
+        </span></div>
+        {% if !buyer_ref.is_empty() %}<div class="kv"><span class="k">Narudžba kupca</span><span class="v mono">{{ buyer_ref }}</span></div>{% endif %}
+        <div class="kv"><span class="k">Fiskalizacija</span><span class="v">
+          {% if fiscal == "ok" %}<span class="badge ok">✓ fiskalizirano</span> <span class="muted">{{ fiscalized_at }}</span>
+          {% else if fiscal == "pending" %}<span class="badge warn">čeka JIR</span> <span class="muted">šalje se automatski</span>
+          {% else if fiscal == "storno" %}{% if !jir.is_empty() %}<span class="badge ok">✓ fiskalizirano</span>{% else if !zki.is_empty() %}<span class="badge warn">čeka JIR</span>{% else %}<span class="badge info">isključena</span>{% endif %}
+          {% else %}<span class="badge info">isključena za ovu tvrtku</span>{% endif %}
+        </span></div>
+        {% if !jir.is_empty() %}<div class="kv"><span class="k">JIR</span><span class="v mono small">{{ jir }}</span></div>{% endif %}
+        {% if !zki.is_empty() %}<div class="kv"><span class="k">ZKI</span><span class="v mono small">{{ zki }}</span></div>{% endif %}
+        {% if !fiscal_error.is_empty() %}<div class="kv"><span class="k">Greška</span><span class="v mono small" style="color:var(--danger)">{{ fiscal_error }}</span></div>{% endif %}
+        {% if let Some(so) = storno_of %}<div class="kv"><span class="k">Stornira račun</span><span class="v"><a href="/invoices/{{ so.0 }}">{{ so.1 }}</a></span></div>{% endif %}
+        {% if let Some(sb) = storno_by %}<div class="kv"><span class="k">Storniran računom</span><span class="v"><a href="/invoices/{{ sb.0 }}">{{ sb.1 }}</a></span></div>{% endif %}
+      </div>
       {% if fiscal == "pending" %}
-      <button class="btn" hx-post="/invoices/{{ id }}/fiscalize" hx-target="#invoice-actions" hx-swap="beforebegin">Fiskaliziraj sada</button>
-      {% endif %}
-      {% if !is_storno && fiscal != "storno" %}
-      <button class="btn danger" hx-post="/invoices/{{ id }}/storno" hx-confirm="Stornirati račun {{ display_number }}?"
-              hx-target="#invoice-actions" hx-swap="beforebegin">Storno</button>
-      {% endif %}
+      <div class="toolbar" style="margin:.8rem 0 0" id="invoice-actions">
+        <button class="btn secondary sm" hx-post="/invoices/{{ id }}/fiscalize" hx-target="#invoice-actions" hx-swap="beforebegin"><svg class="ic"><use href="#i-refresh"/></svg> Pokušaj fiskalizirati sada</button>
+      </div>
+      {% else %}<div id="invoice-actions"></div>{% endif %}
     </div>
-    <h2 style="margin-top:1.2rem">Stavke</h2>
-    <table class="data">
-      <thead><tr><th>Naziv</th><th class="num">Kol.</th><th class="num">Cijena</th><th class="num">Iznos</th></tr></thead>
-      <tbody>
-        {% for i in items %}
-        <tr><td>{{ i.0 }}</td><td class="num">{{ i.1 }}</td><td class="num">{{ i.2 }}</td><td class="num">{{ i.3 }}</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
+
+    <div class="card">
+      <h2>Stavke</h2>
+      <table class="data">
+        <thead><tr><th>Naziv</th><th class="num">Kol.</th><th class="num">Cijena</th><th class="num">Iznos</th></tr></thead>
+        <tbody>
+          {% for i in items %}
+          <tr><td>{{ i.0 }}</td><td class="num">{{ i.1 }}</td><td class="num">{{ i.2 }}</td><td class="num">{{ i.3 }}</td></tr>
+          {% endfor %}
+          <tr class="total"><td colspan="3">Ukupno</td><td class="num">{{ total }} €</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <div class="toolbar" style="margin:0">
+        <a class="btn secondary sm" href="/invoices/{{ id }}/receipt" target="_blank" hx-boost="false"><svg class="ic"><use href="#i-printer"/></svg> Ispis iz preglednika</a>
+        {% if is_transfer %}<a class="btn secondary sm" href="/invoices/{{ id }}/hub3" target="_blank" hx-boost="false"><svg class="ic"><use href="#i-banknote"/></svg> Uplatnica (HUB3)</a>{% endif %}
+        {% if can_storno %}
+        <span class="grow"></span>
+        <button class="btn danger sm" hx-post="/invoices/{{ id }}/storno"
+                hx-confirm="Stornirati račun {{ display_number }}? Izdaje se storno račun na isti iznos, roba se vraća na zalihu, poklon bon i popusti se vraćaju."
+                hx-target="#invoice-actions" hx-swap="beforebegin"><svg class="ic"><use href="#i-x"/></svg> Storno računa</button>
+        {% endif %}
+      </div>
+    </div>
   </div>
   <div>
     <div hx-get="/invoices/{{ id }}/einvoice" hx-trigger="load" hx-swap="outerHTML"></div>
-    <div hx-get="/invoices/{{ id }}/email" hx-trigger="load" hx-swap="outerHTML"></div>
-    <div class="card">
+    {% if !is_b2b %}<div hx-get="/invoices/{{ id }}/email" hx-trigger="load" hx-swap="outerHTML"></div>{% endif %}
+    <details class="card receipt-preview">
+      <summary><svg class="ic"><use href="#i-receipt"/></svg> Izgled računa (pregled)</summary>
       {{ receipt_html|safe }}
-    </div>
+    </details>
   </div>
 </div>
+
+{% if can_attach %}
+<dialog id="attach-dlg" class="dlg-dismiss ctx-dlg">
+  <div class="dlg-head"><h3>Kupac na računu</h3></div>
+  <button class="dlg-close" type="button" onclick="this.closest('dialog').close()" aria-label="Zatvori">×</button>
+  <div class="dlg-body" tabindex="-1">
+    <p class="muted" style="margin-top:0">Za R1 račun (kupac s OIB-om) ili loyalty karticu nakon prodaje. Fiskalni podaci se ne mijenjaju; na ponovnom ispisu i PDF-u ispisuje se kupac.</p>
+    <label class="search-field"><svg class="ic"><use href="#i-search"/></svg>
+      <input type="search" name="q" placeholder="Ime, kartica, OIB ili telefon…" autocomplete="off" autofocus
+             hx-get="/invoices/{{ id }}/customer/search" hx-trigger="input changed delay:300ms, search" hx-target="#attach-results"></label>
+    <div id="attach-results"></div>
+    {% if customer_id.is_some() %}
+    <button class="btn secondary sm" type="button" style="margin-top:.8rem" hx-post="/invoices/{{ id }}/customer" hx-vals='{"customer_id":""}' hx-swap="none">Ukloni kupca s računa</button>
+    {% endif %}
+    <p class="muted" style="margin-bottom:0">Nema kupca? <a href="/customers?new=1">Dodaj novog kupca</a>, pa ga ovdje odaberi.</p>
+  </div>
+</dialog>
+{% endif %}
+<script>
+  (function(){ const b=document.getElementById('share-btn'); if(b && navigator.share && navigator.canShare) b.hidden=false; })();
+</script>
 {% endblock %}

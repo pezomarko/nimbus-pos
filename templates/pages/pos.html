@@ -1,32 +1,39 @@
 {% extends "shell.html" %}
 {% block title %}Kasa — Nimbus POS{% endblock %}
 {% block content %}
-<div class="pos-layout" id="pos-layout" data-voucher-prefix="{{ voucher_prefix }}">
-  <section>
-    <div class="toolbar">
-      <input type="search" name="q" placeholder="Traži proizvod ili skeniraj barkod…"
-             hx-get="/pos/grid" hx-trigger="input changed delay:250ms, search" hx-target="#pos-grid"
-             hx-include="#pos-filter" autocomplete="off" style="flex:1;min-width:200px;max-width:420px">
-      <button class="btn secondary sm ctx-toolbar-btn" type="button" title="Operater i poslovnica"
-              hx-get="/context/menu" hx-target="#ctx-modal" hx-swap="innerHTML">👤</button>
-      <div class="pos-filter">
-        <input type="hidden" id="pos-filter" name="f" value="{{ f }}">
-        <button type="button" class="btn sm {% if f == "products" || f == "services" %}secondary{% endif %}"
-                onclick="nimbusPosFilter(this, '')"
-                hx-get="/pos/grid" hx-vals='{"f":""}' hx-include="[name='q']" hx-target="#pos-grid">Sve</button>
-        <button type="button" class="btn sm {% if f != "products" %}secondary{% endif %}"
-                onclick="nimbusPosFilter(this, 'products')"
-                hx-get="/pos/grid" hx-vals='{"f":"products"}' hx-include="[name='q']" hx-target="#pos-grid">📦 Proizvodi</button>
-        <button type="button" class="btn sm {% if f != "services" %}secondary{% endif %}"
-                onclick="nimbusPosFilter(this, 'services')"
-                hx-get="/pos/grid" hx-vals='{"f":"services"}' hx-include="[name='q']" hx-target="#pos-grid">🛠️ Usluge</button>
+<div class="pos-layout" id="pos-layout" data-voucher-prefix="{{ voucher_prefix }}" data-g="{{ g }}">
+  <section class="pos-main">
+    <div class="pos-toolbar">
+      <label class="pos-search">
+        <svg class="ic"><use href="#i-search"/></svg>
+        <input type="search" name="q" id="pos-q" placeholder="Traži uslugu, proizvod ili skeniraj barkod…"
+               hx-get="/pos/grid" hx-trigger="input changed delay:200ms, search" hx-target="#pos-grid"
+               hx-include="#pos-g" autocomplete="off" enterkeyhint="search">
+      </label>
+      <div class="pos-actions">
+        <button class="btn secondary sm" type="button" onclick="document.getElementById('new-item-dialog').showModal()">
+          <svg class="ic"><use href="#i-plus"/></svg> Slobodna stavka</button>
+        <button class="btn secondary sm" type="button" title="Prodaja poklon bona (izdaje tvrtka ove blagajne)"
+                onclick="document.getElementById('voucher-sell-dialog').showModal()">
+          <svg class="ic"><use href="#i-gift"/></svg> Poklon bon</button>
       </div>
+    </div>
+    <div class="pos-chips" id="pos-chips">
+      <input type="hidden" id="pos-g" name="g" value="{{ g }}">
+      <button type="button" class="chip{% if g == 0 %} sel{% endif %}" data-g="0" onclick="nimbusPosGroup(this)"
+              hx-get="/pos/grid" hx-vals='{"g":0}' hx-include="#pos-q" hx-target="#pos-grid">Sve</button>
+      {% for c in groups %}
+      <button type="button" class="chip g-{{ c.color }}{% if g == c.id %} sel{% endif %}" data-g="{{ c.id }}" onclick="nimbusPosGroup(this)"
+              hx-get="/pos/grid" hx-vals='{"g":{{ c.id }}}' hx-include="#pos-q" hx-target="#pos-grid">
+        <span class="chip-dot"></span>{{ c.name }}<span class="chip-n">{{ c.count }}</span></button>
+      {% endfor %}
     </div>
     <div id="pos-grid">
       {% include "partials/pos_grid.html" %}
     </div>
   </section>
-  <aside class="pos-cart">
+  <div class="cart-backdrop" id="cart-backdrop" onclick="nimbusCartSheet(false)"></div>
+  <aside class="pos-cart" id="pos-cart">
     <div class="card" id="cart-card">
       <div class="cart-head">
         <h2>Račun <span id="cart-busy" class="htmx-indicator spinner" aria-hidden="true"></span></h2>
@@ -34,7 +41,7 @@
                 hx-get="/pos/operators" hx-target="#ctx-modal" hx-swap="innerHTML">
           <span class="avatar av-{{ s.avatar_tone }}">{{ s.initials() }}</span>
           <span class="op-current-name">{{ s.short_name() }}</span>
-          <span class="op-current-chev" aria-hidden="true">⇄</span>
+          <svg class="ic op-current-chev" aria-hidden="true"><use href="#i-switch"/></svg>
         </button>
       </div>
       <div id="cart-panel">
@@ -90,7 +97,8 @@
   <form hx-post="/pos/cart" hx-vals='{"op":"add_custom"}'
         hx-include="#cart-form" hx-target="#cart-panel"
         hx-on::after-request="if(event.detail.successful){this.reset();document.getElementById('new-item-dialog').close()}">
-    <h3 style="margin-top:0">Dodaj novu stavku</h3>
+    <h3 style="margin-top:0">Slobodna stavka</h3>
+    <p class="muted" style="margin-top:0">Usluga ili proizvod kojeg nema u cjeniku — cijena po dogovoru.</p>
     <label class="field"><span>Naziv *</span>
       <input name="item_name" required maxlength="200" autocomplete="off" autofocus>
     </label>
@@ -126,7 +134,7 @@
     <div style="display:flex;gap:.5rem;justify-content:flex-end;margin-top:1rem">
       <button class="btn secondary" type="button"
               onclick="document.getElementById('new-item-dialog').close()">Odustani</button>
-      <button class="btn success" type="submit">Dodaj</button>
+      <button class="btn success" type="submit">Dodaj na račun</button>
     </div>
   </form>
 </dialog>

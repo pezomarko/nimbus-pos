@@ -8,7 +8,7 @@
        finger. See ux-playbook rule 9. -->
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Nimbus POS{% endblock %}</title>
-  <script>try{if(localStorage.getItem('nimbus-nav')==='min')document.documentElement.classList.add('nav-collapsed')}catch(e){}</script>
+  <script>try{var v=localStorage.getItem('nimbus-nav'),w=window.innerWidth;if(v==='min'||(v!=='max'&&w>768&&w<=1100))document.documentElement.classList.add('nav-collapsed')}catch(e){}</script>
   <link rel="stylesheet" href="/static/css/app.css">
   <link rel="manifest" href="/static/manifest.webmanifest">
   <meta name="theme-color" content="#0f172a">
@@ -18,7 +18,7 @@
   <script src="/static/js/print.js" defer></script>
 </head>
 <body hx-boost="true">
-<div id="offline-banner" hidden>📡 Nema internetske veze — naplata i fiskalizacija nisu moguće dok se veza ne vrati.</div>
+<div id="offline-banner" hidden>Nema internetske veze — naplata i fiskalizacija nisu moguće dok se veza ne vrati.</div>
 {% block body %}{% endblock %}
 <div id="toast"></div>
 <div id="modal"></div>

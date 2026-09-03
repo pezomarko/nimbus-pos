@@ -11,83 +11,107 @@
   <input type="hidden" name="customer_id" value="{{ cid }}">
   {% endif %}
 
-  {% if let Some(cname) = customer_name %}
-  <p>
-    <span class="badge info">👤 {{ cname }}</span>
-    {% if !customer_vouchers.is_empty() %}<span class="badge ok" title="Aktivni poklon bonovi na kartici — plati bonom u naplati">🎁 bon {{ customer_vouchers }}</span>{% endif %}
-    <button class="btn secondary sm" type="button" title="Ukloni kupca" aria-label="Ukloni kupca"
-            hx-post="/pos/cart" hx-vals='{"op":"recalc","customer_id":""}'
-            hx-include="closest form" hx-params="not customer_id"
-            hx-sync="#cart-panel:queue all" hx-indicator="#cart-busy"
-            hx-target="#cart-panel">✕ Ukloni</button>
-  </p>
-  {% for opt in loyalty %}
-  <label class="loyalty-opt">
-    <input class="cart-recalc" style="width:auto" type="checkbox" name="loyalty" value="{{ opt.id }}"
-           {% if opt.checked %}checked{% endif %}>
-    {{ opt.label }}
-  </label>
-  {% endfor %}
-  {% else %}
-  <div>
-    <input type="search" name="customer_q" placeholder="Kupac / kartica vjernosti…"
-           hx-post="/pos/customer" hx-trigger="input changed delay:300ms" hx-target="#customer-results"
-           autocomplete="off">
-    <div id="customer-results"></div>
+  {#- Phone: collapsed cart bar (tap to open the sheet). Hidden on wider screens. -#}
+  <div class="cart-bar" data-lines="{{ line_count }}">
+    <button class="cart-bar-op" type="button" title="Promjena operatera"
+            hx-get="/pos/operators" hx-target="#ctx-modal" hx-swap="innerHTML"><span class="avatar av-{{ s_tone }}">{{ s_initials }}</span></button>
+    <button class="cart-bar-main" type="button" onclick="nimbusCartSheet()">
+      <span class="cart-bar-l"><svg class="ic"><use href="#i-cart"/></svg>
+        {% if empty %}Račun je prazan{% else %}<strong>{{ line_count }}</strong> {% if line_count == 1 %}stavka{% else %}stavki{% endif %}{% endif %}</span>
+      <span class="cart-bar-r"><strong>{{ total }} €</strong><svg class="ic cart-bar-chev"><use href="#i-chevron-down"/></svg></span>
+    </button>
   </div>
-  {% endif %}
 
-  <div class="lines">
-    {% for l in lines %}
-    <div class="cart-line">
-      <span class="n">{{ l.name }}</span>
-      <span class="qty">
-        <button type="button" aria-label="Smanji" hx-post="/pos/cart" hx-vals='{"op":"dec","product_id":{{ l.product_id }}}' hx-include="closest form" hx-target="#cart-panel" hx-sync="#cart-panel:queue all" hx-indicator="#cart-busy">−</button>
-        <span class="qv">{{ l.qty }}</span>
-        <button type="button" aria-label="Povećaj" hx-post="/pos/cart" hx-vals='{"op":"inc","product_id":{{ l.product_id }}}' hx-include="closest form" hx-target="#cart-panel" hx-sync="#cart-panel:queue all" hx-indicator="#cart-busy">+</button>
-      </span>
-      <span class="amt">{{ l.amount }}</span>
+  <div class="cart-body">
+    {% if let Some(cname) = customer_name %}
+    <div class="cart-customer">
+      <svg class="ic"><use href="#i-user"/></svg>
+      <span class="cart-customer-name">{{ cname }}
+        {% if !customer_vouchers.is_empty() %}<span class="badge ok" title="Aktivni poklon bonovi na kartici — plati bonom u naplati">🎁 {{ customer_vouchers }}</span>{% endif %}</span>
+      <button class="btn ghost icon sm" type="button" title="Ukloni kupca" aria-label="Ukloni kupca"
+              hx-post="/pos/cart" hx-vals='{"op":"recalc","customer_id":""}'
+              hx-include="closest form" hx-params="not customer_id"
+              hx-sync="#cart-panel:queue all" hx-indicator="#cart-busy"
+              hx-target="#cart-panel"><svg class="ic"><use href="#i-x"/></svg></button>
     </div>
+    {% for opt in loyalty %}
+    <label class="loyalty-opt">
+      <input class="cart-recalc" style="width:auto" type="checkbox" name="loyalty" value="{{ opt.id }}"
+             {% if opt.checked %}checked{% endif %}>
+      {{ opt.label }}
+    </label>
     {% endfor %}
-    {% if empty %}<p class="muted">Odaberite proizvode…</p>{% endif %}
+    {% else %}
+    <div class="cart-customer-search">
+      <svg class="ic"><use href="#i-user"/></svg>
+      <input type="search" name="customer_q" placeholder="Kupac ili kartica vjernosti…"
+             hx-post="/pos/customer" hx-trigger="input changed delay:300ms" hx-target="#customer-results"
+             autocomplete="off">
+      <div id="customer-results"></div>
+    </div>
+    {% endif %}
+
+    <div class="lines">
+      {% for l in lines %}
+      <div class="cart-line">
+        <span class="n">{{ l.name }}</span>
+        <span class="qty">
+          <button type="button" aria-label="Smanji" hx-post="/pos/cart" hx-vals='{"op":"dec","product_id":{{ l.product_id }}}' hx-include="closest form" hx-target="#cart-panel" hx-sync="#cart-panel:queue all" hx-indicator="#cart-busy"><svg class="ic"><use href="#i-minus"/></svg></button>
+          <span class="qv">{{ l.qty }}</span>
+          <button type="button" aria-label="Povećaj" hx-post="/pos/cart" hx-vals='{"op":"inc","product_id":{{ l.product_id }}}' hx-include="closest form" hx-target="#cart-panel" hx-sync="#cart-panel:queue all" hx-indicator="#cart-busy"><svg class="ic"><use href="#i-plus"/></svg></button>
+        </span>
+        <span class="amt">{{ l.amount }}</span>
+      </div>
+      {% endfor %}
+      {% if empty %}
+      <div class="empty cart-empty"><svg class="ic"><use href="#i-cart"/></svg><strong>Račun je prazan</strong>Dodirnite uslugu ili proizvod.</div>
+      {% endif %}
+    </div>
+
+    <details class="cart-adj"{% if adj_open %} open{% endif %}>
+      <summary><svg class="ic"><use href="#i-percent"/></svg><span>Popust i napojnica</span>
+        {% if adj_open %}<span class="badge info">{{ adj_summary }}</span>{% endif %}
+        <svg class="ic adj-chev"><use href="#i-chevron-down"/></svg></summary>
+      <div class="form-row">
+        <label class="field"><span>Popust %</span>
+          <input class="cart-recalc" name="disc_pct" value="{{ disc_pct }}" inputmode="decimal" placeholder="0">
+        </label>
+        <label class="field"><span>Popust €</span>
+          <input class="cart-recalc" name="disc_amt" value="{{ disc_amt }}" inputmode="decimal" placeholder="0,00">
+        </label>
+        <label class="field"><span>Napojnica €</span>
+          <input name="tip" value="{{ tip }}" inputmode="decimal" placeholder="0,00" title="Napojnica se fiskalizira posebno i ne ulazi u iznos računa">
+        </label>
+      </div>
+    </details>
+
+    {% for d in discount_desc %}
+    <div class="muted cart-disc">− {{ d }}</div>
+    {% endfor %}
   </div>
 
-  <div class="form-row" style="margin-top:.6rem">
-    <label class="field"><span>Popust %</span>
-      <input class="cart-recalc" name="disc_pct" value="{{ disc_pct }}" inputmode="decimal" placeholder="0">
-    </label>
-    <label class="field"><span>Popust €</span>
-      <input class="cart-recalc" name="disc_amt" value="{{ disc_amt }}" inputmode="decimal" placeholder="0,00">
-    </label>
-    <label class="field"><span>Napojnica €</span>
-      <input name="tip" value="{{ tip }}" inputmode="decimal" placeholder="0,00" title="Napojnica se fiskalizira posebno i ne ulazi u iznos računa">
-    </label>
+  <div class="cart-foot">
+    <div class="pos-total" id="pos-total" data-total="{{ total_raw }}">
+      <span>Ukupno</span>
+      <span class="sum">{{ total }} €</span>
+    </div>
+    <div class="pay-buttons" id="pay-buttons">
+      <button class="btn success lg" type="button" {% if empty %}disabled{% endif %}
+              onclick="nimbusConfirmPay('cash')"><svg class="ic"><use href="#i-banknote"/></svg> Gotovina</button>
+      <button class="btn lg" type="button" {% if empty %}disabled{% endif %}
+              onclick="nimbusConfirmPay('card')"><svg class="ic"><use href="#i-card"/></svg> Kartica</button>
+    </div>
+    {% if !empty %}
+    <div class="cart-more" id="more-pay">
+      <button class="btn secondary sm" type="button" title="Ostali načini naplate"
+              onclick="document.getElementById('other-pay-dialog').showModal()">⋯ Ostalo</button>
+      <button class="btn ghost sm" type="button" title="Isprazni račun"
+              hx-post="/pos/cart" hx-vals='{"op":"clear"}' hx-include="closest form"
+              hx-confirm="Isprazniti račun?"
+              hx-target="#cart-panel" hx-sync="#cart-panel:queue all" hx-indicator="#cart-busy"><svg class="ic"><use href="#i-trash"/></svg> Isprazni</button>
+    </div>
+    {% endif %}
   </div>
-
-  {% for d in discount_desc %}
-  <div class="muted">− {{ d }}</div>
-  {% endfor %}
-
-  <div class="pos-total" id="pos-total" data-total="{{ total_raw }}">
-    <span>Ukupno</span>
-    <span class="sum">{{ total }} €</span>
-  </div>
-
-  <div class="pay-buttons" id="pay-buttons">
-    <button class="btn success lg" type="button" {% if empty %}disabled{% endif %}
-            onclick="nimbusConfirmPay('cash')">💶 Gotovina</button>
-    <button class="btn lg" type="button" {% if empty %}disabled{% endif %}
-            onclick="nimbusConfirmPay('card')">💳 Kartica</button>
-  </div>
-  {% if !empty %}
-  <div style="margin-top:.6rem;display:flex;gap:.5rem;flex-wrap:wrap;justify-content:space-between" id="more-pay">
-    <button class="btn secondary" type="button" title="Ostali načini naplate"
-            onclick="document.getElementById('other-pay-dialog').showModal()">⋯ Ostalo</button>
-    <button class="btn danger" type="button"
-            hx-post="/pos/cart" hx-vals='{"op":"clear"}' hx-include="closest form"
-            hx-target="#cart-panel" hx-sync="#cart-panel:queue all" hx-indicator="#cart-busy">Očisti</button>
-  </div>
-  {% endif %}
 </form>
 
 {% if !empty %}
@@ -151,12 +175,7 @@
                oninput="nimbusCashChange()"
                onkeydown="if(event.key==='Enter'){event.preventDefault();document.getElementById('confirm-issue').click()}">
       </label>
-      <div class="quick-cash">
-        <button type="button" class="btn secondary" onclick="nimbusCashSet(10)">10</button>
-        <button type="button" class="btn secondary" onclick="nimbusCashSet(20)">20</button>
-        <button type="button" class="btn secondary" onclick="nimbusCashSet(50)">50</button>
-        <button type="button" class="btn secondary" onclick="nimbusCashSet(100)">100</button>
-      </div>
+      <div class="quick-cash" id="quick-cash"></div>
       <p id="cash-change" style="font-size:1.3rem;font-weight:700;min-height:1.6rem"></p>
     </div>
 
@@ -181,5 +200,3 @@
   </div>
 </dialog>
 {% endif %}
-
-<a class="cart-jump" href="#cart-card" aria-label="Na košaricu">🛒 {{ total }} €</a>

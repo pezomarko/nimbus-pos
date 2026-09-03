@@ -2,6 +2,10 @@
   <div class="c"><strong>{{ company }}</strong><br>{{ company_addr }}<br>OIB: {{ company_oib }}<br>{{ office }}{% if !office_addr.is_empty() %}<br>{{ office_addr }}{% endif %}</div>
   <hr>
   <div>Račun br: <strong>{{ display_number }}</strong><br>{{ issued }}<br>Operater: {{ operator }} · {{ payment }}</div>
+  {% if !customer_name.is_empty() %}
+  <hr>
+  <div>Kupac: <strong>{{ customer_name }}</strong>{% if !customer_addr.is_empty() %}<br>{{ customer_addr }}{% endif %}{% if !customer_oib.is_empty() %}<br>OIB: {{ customer_oib }}{% endif %}{% if !customer_card.is_empty() %}<br>Kartica: {{ customer_card }}{% endif %}</div>
+  {% endif %}
   <hr>
   <table>
     {% for i in items %}

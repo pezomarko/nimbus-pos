@@ -1,38 +1,94 @@
 {% extends "shell.html" %}
 {% block title %}Računi — Nimbus POS{% endblock %}
 {% block content %}
-<h1>Računi</h1>
-<form class="toolbar" method="get" action="/invoices">
-  <label class="field" style="margin:0"><span>Od</span><input type="date" name="from" value="{{ from }}"></label>
-  <label class="field" style="margin:0"><span>Do</span><input type="date" name="to" value="{{ to }}"></label>
-  {% if s.role.can_view_reports() %}
-  <label class="field" style="margin:0;align-self:end"><span>&nbsp;</span>
-    <label style="display:flex;gap:.35rem;align-items:center"><input style="width:auto" type="checkbox" name="all_offices" value="true" {% if all_offices %}checked{% endif %}> sve poslovnice</label>
-  </label>
-  {% endif %}
-  <button class="btn secondary" style="align-self:end" type="submit">Prikaži</button>
-</form>
-<div class="card table-wrap">
-  <table class="data">
-    <thead><tr><th>Broj</th><th>Vrijeme</th><th>Kupac</th><th>Plaćanje</th><th class="num">Iznos</th><th>Fiskal</th></tr></thead>
-    <tbody>
-      {% for r in rows %}
-      <tr>
-        <td><a href="/invoices/{{ r.id }}">{{ r.display_number }}</a></td>
-        <td>{{ r.issued }}</td>
-        <td>{{ r.customer }}</td>
-        <td>{{ r.payment }}</td>
-        <td class="num">{{ r.total }} €</td>
-        <td>
-          {% if r.fiscal == "ok" %}<span class="badge ok">JIR</span>
-          {% else if r.fiscal == "pending" %}<span class="badge warn">čeka</span>
-          {% else if r.fiscal == "storno" %}<span class="badge err">storno</span>
-          {% else %}<span class="badge info">—</span>{% endif %}
-        </td>
-      </tr>
+<div class="page-head">
+  <div><h1>Računi</h1><div class="sub">{% if all_offices %}Sve poslovnice{% else %}{{ s.office_name }}{% endif %} · {{ from }} — {{ to }}</div></div>
+  <div class="actions">
+    {% if s.role.can_view_reports() %}
+    <a class="btn secondary sm" hx-boost="false" href="/invoices.csv?{{ qs }}"><svg class="ic"><use href="#i-download"/></svg> CSV</a>
+    {% endif %}
+    {% if s.role.can_sell() %}<a class="btn sm" href="/pos"><svg class="ic"><use href="#i-cart"/></svg> Kasa</a>{% endif %}
+  </div>
+</div>
+
+<form class="card filter-bar" method="get" action="/invoices" id="inv-filter"
+      hx-get="/invoices" hx-trigger="change, submit, input changed delay:400ms from:input[name='q']" hx-target="#inv-list" hx-select="#inv-list" hx-swap="outerHTML" hx-push-url="true">
+  <div class="filter-row">
+    <label class="search-field"><svg class="ic"><use href="#i-search"/></svg>
+      <input type="search" name="q" value="{{ q }}" placeholder="Broj računa, kupac, iznos, JIR…" autocomplete="off"></label>
+    <div class="seg" role="group" aria-label="Razdoblje">
+      {% for p in presets %}
+      <a class="{% if from == p.1 && to == p.2 %}sel{% endif %}" href="/invoices?from={{ p.1 }}&to={{ p.2 }}&q={{ q }}&pay={{ pay }}&user={% if user > 0 %}{{ user }}{% endif %}&fiscal={{ fiscal }}&all_offices={{ all_offices }}"
+         hx-get="/invoices?from={{ p.1 }}&to={{ p.2 }}&q={{ q }}&pay={{ pay }}&user={% if user > 0 %}{{ user }}{% endif %}&fiscal={{ fiscal }}&all_offices={{ all_offices }}"
+         hx-target="#inv-list" hx-select="#inv-list" hx-swap="outerHTML" hx-push-url="true">{{ p.0 }}</a>
       {% endfor %}
-      {% if rows.is_empty() %}<tr><td colspan="6" class="muted">Nema računa u odabranom razdoblju.</td></tr>{% endif %}
-    </tbody>
-  </table>
+    </div>
+  </div>
+  <div class="filter-row">
+    <label class="field compact"><span>Od</span><input type="date" name="from" value="{{ from }}"></label>
+    <label class="field compact"><span>Do</span><input type="date" name="to" value="{{ to }}"></label>
+    <label class="field compact"><span>Plaćanje</span>
+      <select name="pay">
+        <option value="">sva</option>
+        <option value="cash" {% if pay == "cash" %}selected{% endif %}>Gotovina</option>
+        <option value="card" {% if pay == "card" %}selected{% endif %}>Kartica</option>
+        <option value="transfer" {% if pay == "transfer" %}selected{% endif %}>Transakcijski račun</option>
+        <option value="voucher" {% if pay == "voucher" %}selected{% endif %}>Poklon bon</option>
+      </select></label>
+    <label class="field compact"><span>Status</span>
+      <select name="fiscal">
+        <option value="">svi</option>
+        <option value="ok" {% if fiscal == "ok" %}selected{% endif %}>fiskalizirani</option>
+        <option value="pending" {% if fiscal == "pending" %}selected{% endif %}>čekaju JIR</option>
+        <option value="storno" {% if fiscal == "storno" %}selected{% endif %}>storno računi</option>
+        <option value="tip" {% if fiscal == "tip" %}selected{% endif %}>s napojnicom</option>
+      </select></label>
+    {% if !users.is_empty() %}
+    <label class="field compact"><span>Djelatnik</span>
+      <select name="user">
+        <option value="">svi</option>
+        {% for u in users %}<option value="{{ u.0 }}" {% if user == u.0 %}selected{% endif %}>{{ u.1 }}</option>{% endfor %}
+      </select></label>
+    {% endif %}
+    {% if s.role.can_view_reports() %}
+    <label class="check compact"><input type="checkbox" name="all_offices" value="true" {% if all_offices %}checked{% endif %}> Sve poslovnice</label>
+    {% endif %}
+    <noscript><button class="btn secondary sm" type="submit">Prikaži</button></noscript>
+  </div>
+</form>
+
+<div id="inv-list">
+  <div class="summary-strip">
+    <div class="sum-item"><span class="lbl">Računa</span><strong>{{ count }}</strong></div>
+    <div class="sum-item"><span class="lbl">Ukupno</span><strong>{{ total }} €</strong></div>
+    {% for p in by_payment %}<div class="sum-item"><span class="lbl">{{ p.0 }}</span><strong>{{ p.1 }} €</strong></div>{% endfor %}
+  </div>
+  <div class="card table-wrap">
+    <table class="data stack rows-link">
+      <thead><tr><th>Broj</th><th>Datum</th><th>Kupac</th><th>Djelatnik</th>{% if all_offices %}<th>Poslovnica</th>{% endif %}<th>Plaćanje</th><th class="num">Iznos</th><th>Status</th></tr></thead>
+      <tbody>
+        {% for r in rows %}
+        <tr class="clickable" onclick="if(!event.target.closest('a'))location.href='/invoices/{{ r.id }}'">
+          <td class="c-num"><a href="/invoices/{{ r.id }}"><strong>{{ r.display_number }}</strong></a>{% if !r.tip.is_empty() %} <span class="badge info" title="Napojnica">+{{ r.tip }} €</span>{% endif %}</td>
+          <td class="c-date" data-l="Datum">{{ r.issued }} <span class="muted">{{ r.time }}</span></td>
+          <td class="c-cust" data-l="Kupac">{% if r.customer.is_empty() %}<span class="muted">—</span>{% else %}{{ r.customer }}{% endif %}</td>
+          <td class="c-oper" data-l="Djelatnik">{{ r.operator }}</td>
+          {% if all_offices %}<td class="c-off" data-l="Poslovnica">{{ r.office }}</td>{% endif %}
+          <td class="c-pay" data-l="Plaćanje">{{ r.payment }}</td>
+          <td class="num c-amt"><strong>{{ r.total }} €</strong></td>
+          <td class="c-st">
+            {% if r.fiscal == "ok" %}<span class="badge ok">✓ fiskaliziran</span>
+            {% else if r.fiscal == "pending" %}<span class="badge warn">čeka JIR</span>
+            {% else if r.fiscal == "storno" %}<span class="badge err">storno</span>
+            {% else if r.fiscal == "reversed" %}<span class="badge err">storniran</span>
+            {% else %}<span class="badge info">bez fiskalizacije</span>{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+        {% if rows.is_empty() %}<tr><td colspan="8" class="full"><div class="empty"><svg class="ic"><use href="#i-receipt"/></svg><strong>Nema računa</strong>Za odabrano razdoblje i filtere nema izdanih računa.</div></td></tr>{% endif %}
+      </tbody>
+    </table>
+    {% include "partials/pager.html" %}
+  </div>
 </div>
 {% endblock %}
