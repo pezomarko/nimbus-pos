@@ -831,3 +831,14 @@ th.price-col { width: 170px; }
   .filter-bar .filter-row.more { display: none; }
   .filter-bar.open .filter-row.more { display: flex; }
 }
+
+/* Dark mode: readable text on the soft status backgrounds */
+@media (prefers-color-scheme: dark) {
+  .alert.err, .badge.err { color: #fecaca; }
+  .alert.warn, .badge.warn { color: #fde68a; }
+  .alert.ok, .badge.ok { color: #bbf7d0; }
+  .alert.info, .badge.info { color: #bfdbfe; }
+  .stat .delta.up { color: #86efac; }
+  .stat .delta.down { color: #fca5a5; }
+  .pos-product .pt-thumb img { background: #fff; }
+}

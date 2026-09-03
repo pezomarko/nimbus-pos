@@ -100,22 +100,22 @@ pub async fn index(State(state): State<AppState>, s: Session) -> AppResult<Html<
 
     // My sales today: services vs products, and this month.
     let (my_today, my_services, my_products): (Option<Decimal>, Option<Decimal>, Option<Decimal>) = sqlx::query_as(
-        "SELECT (SELECT SUM(total) FROM invoices WHERE user_id = $1 AND reversal_of IS NULL
+        "SELECT (SELECT SUM(total) FROM invoices WHERE user_id = $1
                    AND (issued_at AT TIME ZONE 'Europe/Zagreb')::date = (now() AT TIME ZONE 'Europe/Zagreb')::date),
                 (SELECT SUM(ii.line_total) FROM invoice_items ii JOIN invoices i ON i.id = ii.invoice_id
                    LEFT JOIN products p ON p.id = ii.product_id
-                   WHERE i.user_id = $1 AND i.reversal_of IS NULL AND COALESCE(p.is_service, true)
+                   WHERE i.user_id = $1 AND COALESCE(p.is_service, true)
                      AND (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date = (now() AT TIME ZONE 'Europe/Zagreb')::date),
                 (SELECT SUM(ii.line_total) FROM invoice_items ii JOIN invoices i ON i.id = ii.invoice_id
                    JOIN products p ON p.id = ii.product_id
-                   WHERE i.user_id = $1 AND i.reversal_of IS NULL AND NOT p.is_service
+                   WHERE i.user_id = $1 AND NOT p.is_service
                      AND (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date = (now() AT TIME ZONE 'Europe/Zagreb')::date)",
     )
     .bind(s.sub)
     .fetch_one(&state.pool)
     .await?;
     let (my_month,): (Option<Decimal>,) = sqlx::query_as(
-        "SELECT SUM(total) FROM invoices WHERE user_id = $1 AND reversal_of IS NULL
+        "SELECT SUM(total) FROM invoices WHERE user_id = $1
            AND date_trunc('month', issued_at AT TIME ZONE 'Europe/Zagreb') = date_trunc('month', now() AT TIME ZONE 'Europe/Zagreb')",
     )
     .bind(s.sub)
