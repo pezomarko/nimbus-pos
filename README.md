@@ -17,16 +17,27 @@ sized to serve thousands of clients from a single small server.
 
 ## Modules
 
-- **POS (Kasa)** — product grid with live search/barcode, server-rendered cart
+- **POS (Kasa)** — product grid in **groups** (`product_groups`, the chips
+  above the grid; seeded by name heuristics, curated under Proizvodi → Grupe
+  za kasu), live search/barcode, camera QR scan of loyalty cards,
+  server-rendered cart with a sticky total/payment footer (bottom sheet on
+  phones), `?customer=ID` preselect, server-rendered cart
   (state travels in the form — no server sessions), manual % / € discounts,
   loyalty discounts, cash/card/transfer payment, printable 72 mm receipt with
   fiscal QR code.
-- **Cash register (Blagajna)** — drawer state (float + movements + cash sales
-  since last payout), opening float / cash in / cash out / daily payout,
-  movement log; per-payment-type daily totals.
-- **Invoices** — archive with date/office filters, detail with ZKI/JIR, one-click
-  re-fiscalization, storno (reversal invoice, restocks goods automatically).
-- **Reports** — by day, month, office, payment method, employee for any period.
+- **Cash register (Blagajna)** — expected drawer cash and its composition,
+  today by payment method, uplata / isplata / predaja utrška, **day close**
+  with counted cash (`register_closings`, differences kept), monthly dnevnik
+  per office by payment method (rows open that day's invoices).
+- **Invoices** — archive with search (number, customer, amount, JIR), date
+  presets, payment/status/employee/customer filters, totals, paging and CSV;
+  detail with fiscal status + ZKI/JIR, one-click re-fiscalization, storno
+  (reversal invoice, restocks goods automatically), post-sale customer
+  attach (R1 buyer block on reprints/PDF), native share of the PDF.
+- **Reports** — KPIs with deltas vs. the previous period, services vs.
+  products split, tips, per employee (usluge / proizvodi / prosjek), top
+  services and products, by hour / day / month / office / payment / company;
+  office filter.
 - **Customers & loyalty** — GDPR consent timestamp, loyalty cards (unique UID),
   permanent 10% base discount on enrollment, birthday discount (±7 days,
   once per year, computed — no pre-generated rows), one-time and permanent
@@ -107,6 +118,11 @@ sized to serve thousands of clients from a single small server.
   printer config lives on the Printer page), users (5 roles: admin / owner
   / manager / cashier / accountant).
 
+- **Website price list API** (`GET /rest/api/office/pricelist/{office_id}`,
+  `X-API-Key`) — the legacy `OfficePricelistResource` shape (productId,
+  productUuid = booking service uuid, productName, listPrice, priority,
+  productCategoryId/Name = POS group) for products flagged *prikaži na web
+  cjeniku* (`products.web_visible`).
 - **Loyalty API** (`/rest/api/loyalty/…`, `src/handlers/api.rs`) — the
   contract the legacy wshp app exposed, on Nimbus: discounts by card /
   customer id, customer by `userUuid`, `lookup-sync` (uuid → e-mail → phone,

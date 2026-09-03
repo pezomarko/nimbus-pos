@@ -183,3 +183,21 @@ converting card-by-card when touched: admin **Brendovi / Poslovnice /
 Blagajne**; review `register`, `customers`, `inventory`, `docs`, `einbox`
 pages and the `pricelist_detail` / `order_detail` action forms against rules
 1, 4, 8, 11.
+
+
+## 2026-09 overhaul — patterns now in place (keep using them)
+
+- **Shell:** grouped sidebar via the `navlinks` macro in `templates/shell.html`
+  (Askama macros must sit at the template top level, outside blocks); phones
+  get a 5-slot tab bar + "Više" sheet; tablets 769–1100 px start collapsed
+  (inline script in `base.html`, localStorage `nimbus-nav` = min|max).
+  Icons are an inline SVG sprite (`partials/icons.html`): `<svg class="ic"><use href="#i-name"/></svg>` — no emoji in UI chrome.
+- **Page header:** `.page-head` → `<div><h1>…</h1><div class="sub">context</div></div>` + `.actions` on the right; detail pages start with a `.back` link.
+- **List pages:** `<form class="card filter-bar" hx-get=… hx-trigger="change, submit, input changed delay:350ms from:input[name='q']" hx-target="#list" hx-select="#list" hx-swap="outerHTML" hx-push-url="true">`; the swapped `#list` wrapper carries the table and `{% include "partials/pager.html" %}` (`page`, `pages`, `qs` fields; `super::invoices::urlenc`). A second `.filter-row.more` folds behind a `.filters-toggle` button on phones.
+- **Tables on phones:** either hide columns (`.hide-sm`, show a substitute with `.hide-lg`) or `table.data.stack` with `data-l` cell labels and `order` classes (`.c-num`, `.c-amt`, …). Never let a page scroll horizontally.
+- **Empty states:** `<div class="empty"><svg class="ic">…</svg><strong>Naslov</strong>Kratko objašnjenje.</div>` inside the table's last row.
+- **POS:** groups = `product_groups` (chips remember the last choice in localStorage `nimbus_pos_g`); tiles are compact (`.pos-product`, `.no-thumb` when no picture/icon); cart = `.cart-body` (scrolls) + `.cart-foot` (sticky); phone sheet = `.pos-cart.open` + `.cart-bar` rendered inside the cart partial so it updates with every swap; JS init runs on `htmx:load` (hx-boost never fires DOMContentLoaded again).
+- **Settings:** hash tabs (`#tvrtke`, `#poslovnice`, `#blagajne`, `#korisnici`, `#bonovi`, `#brendovi`; `#users-card`-style anchors are aliased in `nimbusTabsInit`).
+- **Verification:** CDP screenshot harness + Gemini review script live in the session scratchpad of 3.9.2026 (see memory `nimbus-pos-ux-overhaul-2026-09`); the flow is: local debug build → `shots.mjs` at 1366/820/390 → look → `gemini_review.py` → fix → Docker release build → rsync test → rsync prod.
+
+Open follow-ups from the reviews (not done): split payment (cash + card on one receipt), per-line stylist attribution for commissions, "predano u banku" marker per day, service `Trajanje` column, CSV import/export of products, vouchers page tab styling, dark-mode pass over the new components.

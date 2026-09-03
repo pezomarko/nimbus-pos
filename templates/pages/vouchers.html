@@ -17,10 +17,11 @@
 </div>
 
 <div class="card">
-  <form class="toolbar" method="get" action="/bonovi" style="margin-bottom:.5rem">
-    <input type="search" name="q" value="{{ q }}" placeholder="kod, broj bona, kupac, e-mail…" style="flex:1;min-width:200px;max-width:360px" autocomplete="off">
+  <form class="toolbar" method="get" action="/bonovi" style="margin-bottom:.5rem"
+        hx-get="/bonovi" hx-trigger="change, submit, input changed delay:350ms from:input[name='q']" hx-target="#voucher-list" hx-select="#voucher-list" hx-swap="outerHTML" hx-push-url="true">
+    <label class="search-field" style="max-width:360px"><svg class="ic"><use href="#i-search"/></svg><input type="search" name="q" value="{{ q }}" placeholder="Kod, broj bona, kupac, e-mail…" autocomplete="off"></label>
     <select name="status" style="width:auto">
-      <option value="">svi statusi</option>
+      <option value="">Svi statusi</option>
       <option value="active" {% if status == "active" %}selected{% endif %}>aktivni</option>
       <option value="pending" {% if status == "pending" %}selected{% endif %}>čekaju uplatu</option>
       <option value="expired" {% if status == "expired" %}selected{% endif %}>istekli (reaktivacija moguća)</option>
@@ -30,7 +31,7 @@
       <option value="void" {% if status == "void" %}selected{% endif %}>poništeni</option>
     </select>
     <input type="month" name="month" value="{{ month }}" style="width:auto">
-    <button class="btn secondary" type="submit">Traži</button>
+    <noscript><button class="btn secondary" type="submit">Traži</button></noscript>
   </form>
   <div class="toolbar" style="margin-bottom:0">
     {% if s.role.can_view_reports() %}
@@ -45,7 +46,7 @@
   </div>
 </div>
 
-<div class="card">
+<div class="card" id="voucher-list">
   <div class="table-wrap">
     <table class="data">
       <thead><tr><th>Bon</th><th>Kod</th><th>Izdavatelj</th><th class="num">Nominala</th><th class="num">Saldo</th><th>Status</th><th>Vrijedi do</th><th>Prodano</th><th>Za</th></tr></thead>
