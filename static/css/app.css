@@ -380,19 +380,16 @@ table.data th.sortable a { color: inherit; }
 .pos-chips .chip { flex-shrink: 0; gap: .4rem; padding: .3rem .8rem .3rem .65rem; min-height: 42px; }
 .pos-chips .chip-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--g, var(--text-2)); flex-shrink: 0; }
 .pos-chips .chip-n { font-size: .72rem; font-weight: 600; color: var(--text-2); opacity: .8; }
-.pos-chips .chip.sel { background: var(--g, var(--primary)); color: var(--gt, #fff); border-color: rgb(0 0 0 / .6); box-shadow: none; }
-.pos-chips .chip.sel .chip-dot { background: var(--gt, #fff); }
-.pos-chips .chip.sel .chip-n { color: var(--gt, #fff); opacity: .85; }
+.pos-chips .chip.sel { background: color-mix(in srgb, var(--g, var(--primary)) 28%, var(--surface)); color: var(--text); border-color: var(--g, var(--primary)); box-shadow: inset 0 0 0 1px var(--g, var(--primary)); }
+.pos-chips .chip.sel .chip-n { color: var(--text); }
 /* Group colour tokens (tile accent + chip dot) — the same pastels Nimbus
    Booking paints appointments with (overview.html .appointment-block-N):
    blue = Šišanje i oblikovanje kose, violet = Bojanje i kemijski procesi,
    teal = Njega kose i tretmani, orange = Make up, pink = Svečane prigode,
    red = custom, slate = teren/ostalo. indigo/green/amber have no booking twin. */
-/* --g = block background, --gt = text on it (booking: white, dark on orange/red/grey). */
-.g-slate { --g: #b0bec5; --gt: #263238; } .g-blue { --g: #90caf9; --gt: #fff; } .g-violet { --g: #b39ddb; --gt: #fff; }
-.g-pink { --g: #f48fb1; --gt: #fff; } .g-amber { --g: #ffe082; --gt: #4e342e; } .g-teal { --g: #80cbc4; --gt: #fff; }
-.g-indigo { --g: #9fa8da; --gt: #fff; } .g-red { --g: #ef9a9a; --gt: #4e342e; } .g-orange { --g: #ffcc80; --gt: #4e342e; }
-.g-green { --g: #a5d6a7; --gt: #1b5e20; }
+.g-slate { --g: #b0bec5; } .g-blue { --g: #90caf9; } .g-violet { --g: #b39ddb; } .g-pink { --g: #f48fb1; }
+.g-amber { --g: #ffe082; } .g-teal { --g: #80cbc4; } .g-indigo { --g: #9fa8da; } .g-red { --g: #ef9a9a; }
+.g-orange { --g: #ffcc80; } .g-green { --g: #a5d6a7; }
 
 .pos-products { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: .45rem; }
 /* Tablet band only — must not reach phones, where .pos-layout is one column
@@ -415,29 +412,29 @@ table.data th.sortable a { color: inherit; }
 .pos-product {
   display: grid; grid-template-columns: 42px minmax(0, 1fr); grid-template-rows: auto auto; column-gap: .55rem; row-gap: .12rem;
   align-items: center; min-height: 66px; padding: .5rem .6rem .5rem .55rem;
-  background: var(--g, var(--surface)); border: 1px solid rgb(0 0 0 / .6);
-  border-radius: var(--radius); cursor: pointer; text-align: left; font: inherit; color: var(--gt, var(--text));
-  transition: filter .1s, transform .05s; touch-action: manipulation;
+  background: var(--surface); border: 1px solid var(--border); border-left: 6px solid var(--g, var(--border));
+  border-radius: var(--radius); cursor: pointer; text-align: left; font: inherit; color: var(--text);
+  transition: border-color .1s, transform .05s, background .1s; touch-action: manipulation;
   -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none;
 }
-@media (hover: hover) { .pos-product:hover { filter: brightness(.94); } }
-.pos-product:active { transform: scale(.98); filter: brightness(.88); }
+@media (hover: hover) { .pos-product:hover { border-color: var(--g, var(--primary)); background: var(--surface-2); } }
+.pos-product:active { transform: scale(.98); background: var(--primary-soft); }
 .pos-product.no-thumb { grid-template-columns: minmax(0, 1fr); }
 .pos-product.no-thumb .pt-thumb { display: none; }
-.pos-product .pt-thumb { grid-row: 1 / 3; width: 42px; height: 42px; border-radius: 8px; background: rgb(255 255 255 / .85); display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.pos-product .pt-thumb { grid-row: 1 / 3; width: 42px; height: 42px; border-radius: 8px; background: var(--surface-2); display: flex; align-items: center; justify-content: center; overflow: hidden; }
 .pos-product .pt-thumb img { width: 100%; height: 100%; object-fit: contain; background: #fff; pointer-events: none; }
 .pos-product .pt-thumb img.pt-icon { width: 28px; height: 28px; background: none; }
-.pos-product .pt-glyph { width: 20px; height: 20px; color: #475569; opacity: .8; }
+.pos-product .pt-glyph { width: 20px; height: 20px; color: var(--g, var(--text-2)); opacity: .8; }
 .pos-product .pt-name { font-weight: 600; font-size: .82rem; line-height: 1.2; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .pos-product .pt-meta { display: flex; align-items: baseline; gap: .5rem; }
-.pos-product .pt-price { font-weight: 800; font-size: .9rem; color: var(--gt, var(--text)); font-variant-numeric: tabular-nums; }
-.pos-product .pt-stock { font-size: .7rem; color: var(--gt, var(--text-2)); opacity: .85; }
-.pos-product .pt-stock.neg { color: #7f1d1d; font-weight: 700; opacity: 1; }
+.pos-product .pt-price { font-weight: 700; font-size: .86rem; color: var(--primary); font-variant-numeric: tabular-nums; }
+.pos-product .pt-stock { font-size: .7rem; color: var(--text-2); }
+.pos-product .pt-stock.neg { color: var(--danger); font-weight: 600; }
 .pos-product .pt-stock::before { content: 'zal. '; }
 /* Family tile (parent service): price range + plain variant count, popup on tap. */
 .pos-product.fam .pt-meta { justify-content: space-between; flex-wrap: wrap; row-gap: .1rem; }
 .pos-product .pt-price { white-space: nowrap; }
-.pos-product .pt-var { display: inline-flex; align-items: center; gap: .05rem; font-size: .74rem; font-weight: 700; color: var(--gt, var(--text-2)); opacity: .9; white-space: nowrap; }
+.pos-product .pt-var { display: inline-flex; align-items: center; gap: .05rem; font-size: .74rem; font-weight: 600; color: var(--text-2); white-space: nowrap; }
 .pos-product .pt-var .ic { width: 15px; height: 15px; }
 /* Variant picker: tablet-first — a wide dialog with big cards (same tile
    language as the grid, just larger type and hit area). */
@@ -450,16 +447,16 @@ dialog.ctx-dlg.dlg-fam { width: min(800px, calc(100vw - 2rem)); }
 .var-section:first-child { padding-top: 0; }
 .var-tile {
   display: flex; flex-direction: column; justify-content: center; gap: .3rem; min-height: 112px; padding: 1rem 1.15rem;
-  background: var(--g, var(--surface)); border: 1px solid rgb(0 0 0 / .6);
-  border-radius: var(--radius); box-shadow: var(--shadow); cursor: pointer; text-align: left; font: inherit; color: var(--gt, var(--text));
-  transition: filter .1s, transform .05s;
+  background: var(--surface); border: 1px solid var(--border); border-left: 6px solid var(--g, var(--border));
+  border-radius: var(--radius); box-shadow: var(--shadow); cursor: pointer; text-align: left; font: inherit; color: var(--text);
+  transition: border-color .1s, transform .05s, background .1s;
   touch-action: manipulation; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none;
 }
-@media (hover: hover) { .var-tile:hover { filter: brightness(.94); } }
-.var-tile:active { transform: scale(.98); filter: brightness(.88); }
+@media (hover: hover) { .var-tile:hover { border-color: var(--g, var(--primary)); background: var(--surface-2); } }
+.var-tile:active { transform: scale(.98); background: var(--primary-soft); }
 .var-tile .vl { font-weight: 700; font-size: 1.15rem; line-height: 1.2; }
 .var-tile .vl::first-letter { text-transform: uppercase; }
-.var-tile .vp { font-weight: 800; font-size: 1.4rem; color: var(--gt, var(--text)); font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.var-tile .vp { font-weight: 800; font-size: 1.4rem; color: var(--primary); font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
 @media (max-width: 719px) {
   .var-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
   .var-tile { min-height: 96px; padding: .8rem .9rem; }
