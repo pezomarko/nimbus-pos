@@ -6,7 +6,7 @@
  * source of truth; offline queueing of fiscal receipts is illegal anyway
  * without a working clock+ZKI, so we surface offline state instead.
  */
-const CACHE = 'nimbus-v48';
+const CACHE = 'nimbus-v49';
 const IMG_CACHE = 'nimbus-img-v1';
 const STATIC_ASSETS = [
   '/static/css/app.css',

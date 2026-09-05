@@ -8,7 +8,7 @@
     <span class="pt-name">{{ p.name }}</span>
     <span class="pt-meta">
       <span class="pt-price">{{ p.price_fmt }}{% if !p.price_to.is_empty() %}–{{ p.price_to }}{% endif %} €</span>
-      <span class="pt-var" title="{{ p.variants }} varijante">{{ p.variants }}<svg class="ic"><use href="#i-chevron-down"/></svg></span>
+      <span class="pt-var">{{ p.variants }} {% if p.variants == 1 %}varijanta{% else if p.variants < 5 %}varijante{% else %}varijanti{% endif %}<svg class="ic"><use href="#i-chevron-down"/></svg></span>
     </span>
   </button>
   {% else %}
