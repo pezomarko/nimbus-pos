@@ -1,0 +1,42 @@
+<div class="card" id="families-card">
+  <h2>Osnovne usluge (roditelji na kasi)</h2>
+  <p class="muted" style="margin-top:-.4rem">Jedna pločica na kasi po usluzi kako je vidi Booking (npr. „Žensko šišanje”); varijante po dužini kose (kratka, poluduga, duga…) biraju se u skočnom izborniku. Varijante dodjeljujete u uređivanju proizvoda ili označavanjem redaka u tablici. „Booking ID” = ID usluge u Nimbus Bookingu (neobavezno).</p>
+  <div class="table-wrap">
+    <table class="data">
+      <thead><tr><th>Osnovna usluga</th><th>Grupa</th><th class="num">Redoslijed</th><th class="num">Booking ID</th><th class="num">Varijanti</th><th></th></tr></thead>
+      <tbody>
+        {% for f in families %}
+        <tr>
+          <td colspan="6" style="padding:.3rem 0">
+            <form class="group-row g-{{ f.group_color }}" hx-post="/products/families" hx-target="#families-card" hx-swap="outerHTML">
+              <input type="hidden" name="id" value="{{ f.id }}">
+              <span class="chip-dot"></span>
+              <input name="name" value="{{ f.name }}" required>
+              <select name="group_id" title="Grupa (kartica na kasi)">
+                <option value="">— bez grupe —</option>
+                {% for g in groups %}<option value="{{ g.id }}" {% if f.group_id.unwrap_or(-1) == g.id %}selected{% endif %}>{{ g.name }}</option>{% endfor %}
+              </select>
+              <input name="sort_key" value="{{ f.sort_key }}" inputmode="numeric" title="Redoslijed unutar grupe" style="max-width:80px">
+              <input name="booking_service_id" value="{% if let Some(b) = f.booking_service_id %}{{ b }}{% endif %}" inputmode="numeric" placeholder="Booking ID" title="ID usluge u Nimbus Bookingu" style="max-width:110px">
+              <a class="muted" href="/products?q={{ f.name }}" style="white-space:nowrap">{{ f.count }} var.</a>
+              <button class="btn secondary sm" type="submit">Spremi</button>
+              <button class="btn ghost sm icon" type="button" title="Obriši osnovnu uslugu (varijante ostaju kao samostalne pločice)"
+                      hx-post="/products/families/{{ f.id }}/delete" hx-target="#families-card" hx-swap="outerHTML"
+                      hx-confirm="Obrisati osnovnu uslugu {{ f.name }}? Varijante ostaju, kao samostalne pločice."><svg class="ic"><use href="#i-trash"/></svg></button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+        {% if families.is_empty() %}<tr><td colspan="6"><div class="empty"><svg class="ic"><use href="#i-sparkles"/></svg><strong>Nema osnovnih usluga</strong>Dodajte prvu ispod, pa joj u tablici označite varijante.</div></td></tr>{% endif %}
+      </tbody>
+    </table>
+  </div>
+  <form class="group-row" style="margin-top:.6rem" hx-post="/products/families" hx-target="#families-card" hx-swap="outerHTML">
+    <span class="chip-dot" style="visibility:hidden"></span>
+    <input name="name" placeholder="Nova osnovna usluga…" required>
+    <select name="group_id"><option value="">— bez grupe —</option>{% for g in groups %}{% if g.kind == "service" %}<option value="{{ g.id }}">{{ g.name }}</option>{% endif %}{% endfor %}</select>
+    <input name="sort_key" value="100" inputmode="numeric" style="max-width:80px">
+    <input name="booking_service_id" inputmode="numeric" placeholder="Booking ID" style="max-width:110px">
+    <button class="btn sm" type="submit"><svg class="ic"><use href="#i-plus"/></svg> Dodaj</button>
+  </form>
+</div>

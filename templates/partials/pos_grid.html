@@ -1,6 +1,17 @@
 <div class="pos-products">
   {% for p in items %}
   {% if !p.header.is_empty() %}<div class="pos-group-head">{{ p.header }}</div>{% endif %}
+  {% if let Some(fid) = p.family_id %}
+  {#- Family tile: one parent per booking-style service, variants in a popup. -#}
+  <button class="pos-product fam g-{{ p.color }} no-thumb" type="button"
+          hx-get="/pos/family/{{ fid }}" hx-target="#ctx-modal" hx-swap="innerHTML">
+    <span class="pt-name">{{ p.name }}</span>
+    <span class="pt-meta">
+      <span class="pt-price">{{ p.price_fmt }}{% if !p.price_to.is_empty() %}–{{ p.price_to }}{% endif %} €</span>
+      <span class="pt-var" title="{{ p.variants }} varijante">{{ p.variants }}<svg class="ic"><use href="#i-chevron-down"/></svg></span>
+    </span>
+  </button>
+  {% else %}
   <button class="pos-product g-{{ p.color }}{% if p.img_v.is_none() && p.icon.is_empty() %} no-thumb{% endif %}" type="button"
           hx-post="/pos/cart" hx-vals='{"op":"add","product_id":{{ p.id }}}'
           hx-include="#cart-form" hx-target="#cart-panel"
@@ -20,6 +31,7 @@
       {% if !p.is_service %}<span class="pt-stock{% if p.stock_neg %} neg{% endif %}" title="Na zalihi">{{ p.stock_fmt }}</span>{% endif %}
     </span>
   </button>
+  {% endif %}
   {% endfor %}
   {% if items.is_empty() %}
   <div class="empty" style="grid-column:1/-1"><svg class="ic"><use href="#i-search"/></svg><strong>Nema rezultata</strong>Provjerite naziv ili odaberite drugu grupu.</div>

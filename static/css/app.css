@@ -388,7 +388,9 @@ table.data th.sortable a { color: inherit; }
 .g-orange { --g: #ea580c; } .g-green { --g: #16a34a; }
 
 .pos-products { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: .45rem; }
-@media (max-width: 1100px) {
+/* Tablet band only — must not reach phones, where .pos-layout is one column
+   and the cart is a fixed bottom sheet (a later rule would win the cascade). */
+@media (min-width: 720px) and (max-width: 1100px) {
   .pos-layout { grid-template-columns: 1fr minmax(272px, 320px); gap: .75rem; }
   .pos-products { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
   .cart-line .qty button { width: 36px; height: 36px; }
@@ -425,6 +427,26 @@ table.data th.sortable a { color: inherit; }
 .pos-product .pt-stock { font-size: .7rem; color: var(--text-2); }
 .pos-product .pt-stock.neg { color: var(--danger); font-weight: 600; }
 .pos-product .pt-stock::before { content: 'zal. '; }
+/* Family tile (parent service): price range + variant count, popup on tap. */
+.pos-product.fam .pt-meta { justify-content: space-between; }
+.pos-product .pt-var { display: inline-flex; align-items: center; gap: .1rem; font-size: .7rem; font-weight: 700; color: var(--g, var(--text-2)); border: 1px solid var(--border); border-radius: 999px; padding: .05rem .3rem .05rem .45rem; line-height: 1.2; }
+.pos-product .pt-var .ic { width: 13px; height: 13px; }
+/* Variant picker dialog. */
+dialog.ctx-dlg.dlg-fam { width: min(560px, calc(100vw - 2rem)); }
+.dlg-fam .dlg-head h3 { display: flex; align-items: center; gap: .5rem; }
+.dlg-fam .dlg-head .chip-dot { width: 11px; height: 11px; border-radius: 50%; background: var(--g, var(--text-2)); flex-shrink: 0; }
+.var-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: .5rem; }
+.var-tile {
+  display: flex; flex-direction: column; gap: .15rem; min-height: 64px; padding: .65rem .8rem;
+  background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--g, var(--border));
+  border-radius: var(--radius); cursor: pointer; text-align: left; font: inherit; color: var(--text);
+  touch-action: manipulation; -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none;
+}
+@media (hover: hover) { .var-tile:hover { border-color: var(--g, var(--primary)); background: var(--surface-2); } }
+.var-tile:active { transform: scale(.98); background: var(--primary-soft); }
+.var-tile .vl { font-weight: 600; font-size: .92rem; line-height: 1.2; }
+.var-tile .vl::first-letter { text-transform: uppercase; }
+.var-tile .vp { font-weight: 700; color: var(--primary); font-variant-numeric: tabular-nums; }
 .product-thumb {
   width: 36px; height: 36px; object-fit: contain; border-radius: 6px;
   background: var(--surface-2); display: inline-flex; align-items: center; justify-content: center;

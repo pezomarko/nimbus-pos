@@ -20,8 +20,11 @@
     </div>
     <div class="pos-chips" id="pos-chips">
       <input type="hidden" id="pos-g" name="g" value="{{ g }}">
+      {#- "Sve" only where there is nothing to group by; otherwise the search spans everything. -#}
+      {% if groups.is_empty() %}
       <button type="button" class="chip{% if g == 0 %} sel{% endif %}" data-g="0" onclick="nimbusPosGroup(this)"
               hx-get="/pos/grid" hx-vals='{"g":0}' hx-include="#pos-q" hx-target="#pos-grid">Sve</button>
+      {% endif %}
       {% for c in groups %}
       <button type="button" class="chip g-{{ c.color }}{% if g == c.id %} sel{% endif %}" data-g="{{ c.id }}" onclick="nimbusPosGroup(this)"
               hx-get="/pos/grid" hx-vals='{"g":{{ c.id }}}' hx-include="#pos-q" hx-target="#pos-grid">

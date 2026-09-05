@@ -5,6 +5,7 @@
   <div><h1>Proizvodi i usluge</h1><div class="sub">{{ s.brand_name }} · {{ count }} stavki{% if !q.is_empty() %} za „{{ q }}”{% endif %}</div></div>
   <div class="actions">
     <a class="btn secondary sm" href="#groups-card">Grupe za kasu</a>
+    <a class="btn secondary sm" href="#families-card">Osnovne usluge</a>
     <button class="btn" type="button" onclick="document.getElementById('new-product-dlg').showModal()"><svg class="ic"><use href="#i-plus"/></svg> Novi proizvod</button>
   </div>
 </div>
@@ -46,7 +47,13 @@
       <option value="">bez grupe</option>
       {% for gr in groups %}<option value="{{ gr.id }}">{{ gr.name }}</option>{% endfor %}
     </select>
-    <button class="btn sm" type="submit">Dodijeli grupu</button>
+    <button class="btn sm" type="submit" name="action" value="group">Dodijeli grupu</button>
+    <span class="muted">ili</span>
+    <select name="family_id" style="width:auto" title="Osnovna usluga (roditelj na kasi)">
+      <option value="">samostalna pločica</option>
+      {% for f in families %}<option value="{{ f.id }}">{{ f.name }}</option>{% endfor %}
+    </select>
+    <button class="btn sm secondary" type="submit" name="action" value="family" title="Označeni redovi postaju varijante odabrane osnovne usluge; oznaka varijante = dio naziva iza „ - ”">Dodijeli osnovnu uslugu</button>
     <button class="btn ghost sm" type="button" onclick="document.querySelectorAll('.bulk-pick').forEach(c=>c.checked=false);nimbusBulkBar()">Poništi</button>
   </form>
   <div class="card table-wrap">
@@ -63,6 +70,7 @@
   </div>
 </div>
 
+{% include "partials/product_families.html" %}
 {% include "partials/product_groups.html" %}
 
 <dialog id="new-product-dlg" class="dlg-dismiss ctx-dlg dlg-wide">

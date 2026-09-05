@@ -21,6 +21,17 @@
             {% for gr in groups %}<option value="{{ gr.id }}" {% if p.group_id.unwrap_or(-1) == gr.id %}selected{% endif %}>{{ gr.name }}</option>{% endfor %}
           </select></label>
       </div>
+      {% if p.is_service %}
+      <div class="form-row">
+        <label class="field"><span>Osnovna usluga (roditelj na kasi)</span>
+          <select name="family_id">
+            <option value="">— samostalna pločica —</option>
+            {% for f in families %}<option value="{{ f.id }}" {% if p.family_id.unwrap_or(-1) == f.id %}selected{% endif %}>{{ f.name }}</option>{% endfor %}
+          </select></label>
+        <label class="field" style="max-width:200px"><span>Oznaka varijante</span>
+          <input name="variant_label" value="{{ p.variant_label }}" placeholder="npr. kratka" maxlength="40" autocomplete="off"></label>
+      </div>
+      {% endif %}
       <div class="form-row">
         <div class="field kpd-picker" style="max-width:320px"><span>KPD šifra (eRačun)</span>
           <input name="kpd" value="{{ p.kpd }}" placeholder="npr. 96.21.11" autocomplete="off"

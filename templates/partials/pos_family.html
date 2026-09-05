@@ -1,0 +1,19 @@
+<dialog id="fam-dialog" class="dlg-dismiss ctx-dlg dlg-fam g-{{ color }}">
+  <div class="dlg-head"><h3><span class="chip-dot"></span>{{ name }}</h3></div>
+  <button class="dlg-close" type="button" onclick="this.closest('dialog').close()" aria-label="Zatvori">×</button>
+  <div class="dlg-body" tabindex="-1" autofocus>
+    <div class="var-grid">
+      {% for v in variants %}
+      <button class="var-tile" type="button"
+              hx-post="/pos/cart" hx-vals='{"op":"add","product_id":{{ v.id }}}'
+              hx-include="#cart-form" hx-target="#cart-panel"
+              hx-sync="#cart-panel:queue all" hx-indicator="#cart-busy"
+              hx-on::after-request="if(event.detail.successful)this.closest('dialog').close()">
+        <span class="vl">{{ v.label }}</span>
+        <span class="vp">{{ v.price_fmt }} €</span>
+      </button>
+      {% endfor %}
+    </div>
+  </div>
+</dialog>
+<script>document.getElementById('fam-dialog').showModal()</script>

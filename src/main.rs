@@ -76,6 +76,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         // POS
         .route("/pos", get(handlers::pos::screen))
         .route("/pos/grid", get(handlers::pos::grid))
+        .route("/pos/family/{id}", get(handlers::pos::family))
         .route("/pos/cart", post(handlers::pos::cart))
         .route("/pos/customer", post(handlers::pos::customer_search))
         .route("/pos/operators", get(handlers::pos::operators))
@@ -173,6 +174,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/products/groups", post(handlers::products::save_group))
         .route("/products/groups/{id}/delete", post(handlers::products::delete_group))
         .route("/products/bulk-group", post(handlers::products::bulk_group))
+        .route("/products/families", post(handlers::products::save_family))
+        .route("/products/families/{id}/delete", post(handlers::products::delete_family))
         .route("/products/{id}", post(handlers::products::update))
         .route("/products/{id}/edit", get(handlers::products::edit_dialog))
         .route("/products/{id}/delete", post(handlers::products::delete))

@@ -15,6 +15,7 @@
     <br><span class="muted" style="font-size:.78rem">
       {% if p.is_service %}usluga{% else %}proizvod{% endif %}
       {% if !p.group_name.is_empty() %} · <span class="g-{{ p.group_color }}" style="color:var(--g)">●</span> {{ p.group_name }}{% else %} · <span class="badge warn">bez grupe</span>{% endif %}
+      {% if !p.family_name.is_empty() %} · <span title="Osnovna usluga na kasi (varijanta{% if !p.variant_label.is_empty() %}: {{ p.variant_label }}{% endif %})">↳ {{ p.family_name }}{% if !p.variant_label.is_empty() %} / {{ p.variant_label }}{% endif %}</span>{% endif %}
       {% if !p.sku.is_empty() %} · SKU {{ p.sku }}{% endif %}{% if !p.barcode.is_empty() %} · {{ p.barcode }}{% endif %}</span>
   </td>
   <td class="num"><strong>{{ p.price }} €</strong><br><span class="muted" style="font-size:.78rem">PDV {{ p.vat }} %</span></td>

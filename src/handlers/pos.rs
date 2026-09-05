@@ -1,5 +1,5 @@
 use askama::Template;
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
 use axum::response::Html;
 // axum_extra's Form deserializes repeated fields (loyalty checkboxes) into Vec.
 use axum_extra::extract::Form;
@@ -11,36 +11,50 @@ use crate::domain::{decode_cart, encode_cart, eur, round2, CartLine, PaymentMeth
 use crate::error::{AppError, AppResult};
 use crate::AppState;
 
+/// Virtual chip ids: -1 = ungrouped services ("Ostalo"), -2 = every retail
+/// product ("Proizvodi" — one chip on the till, groups stay as sub-headers).
+pub const G_OTHER: i64 = -1;
+pub const G_PRODUCTS: i64 = -2;
+
 /// Effective price: the office's pricelist → base price. `$4` = group filter
-/// (0 = all groups, -1 = ungrouped); a search (`$2`) always spans all groups.
+/// (0 = all groups, -1 = ungrouped services, -2 = all products); a search
+/// (`$2`) always spans everything. Family members come out with their family
+/// so `load_grid` can fold them into one tile.
 const GRID_SQL: &str = "
     SELECT p.id, p.name, p.vat_rate, p.is_service,
            COALESCE(pli.price, p.price) AS price,
            op.stock,
            extract(epoch FROM pi.updated_at)::bigint AS img_v, p.icon,
-           COALESCE(g.color, 'slate') AS color, COALESCE(g.name, 'Ostalo') AS grp
+           COALESCE(g.color, 'slate') AS color, COALESCE(g.name, 'Ostalo') AS grp,
+           p.family_id, COALESCE(f.name, '') AS family_name
     FROM office_products op
     JOIN products p ON p.id = op.product_id
     JOIN offices o ON o.id = op.office_id
     LEFT JOIN price_list_items pli ON pli.price_list_id = o.price_list_id AND pli.product_id = p.id
     LEFT JOIN product_images pi ON pi.product_id = p.id
     LEFT JOIN product_groups g ON g.id = p.group_id
+    LEFT JOIN service_families f ON f.id = p.family_id
     WHERE op.office_id = $1 AND op.active AND p.active
       AND (o.price_list_id IS NULL OR pli.product_id IS NOT NULL)
       -- no stock gate: a sale must always be possible, stock may go negative
       AND p.purpose <> 'salon' -- salonski potrošni materijal se ne prodaje na kasi (D-003)
-      AND ($2 = '' OR p.name ILIKE '%' || $2 || '%' OR p.barcode = $2 OR p.sku ILIKE $2 || '%')
+      AND ($2 = '' OR p.name ILIKE '%' || $2 || '%' OR f.name ILIKE '%' || $2 || '%' OR p.barcode = $2 OR p.sku ILIKE $2 || '%')
       AND ($3 = '' OR ($3 = 'services') = p.is_service)
-      AND ($2 <> '' OR $4::bigint = 0 OR ($4::bigint = -1 AND p.group_id IS NULL) OR p.group_id = $4::bigint)
-    ORDER BY CASE WHEN $2 = '' AND $4::bigint = 0 THEN COALESCE(g.sort_key, 999) ELSE 0 END,
-             CASE WHEN o.pos_sort_alpha THEN 0 ELSE op.stock END, p.sort_key, p.name
+      AND ($2 <> '' OR $4::bigint = 0
+           OR ($4::bigint = -1 AND p.group_id IS NULL AND p.is_service)
+           OR ($4::bigint = -2 AND NOT p.is_service)
+           OR p.group_id = $4::bigint)
+    ORDER BY CASE WHEN $2 = '' AND $4::bigint IN (0, -2) THEN COALESCE(g.sort_key, 999) ELSE 0 END,
+             CASE WHEN o.pos_sort_alpha THEN 0 ELSE op.stock END,
+             COALESCE(f.sort_key, 100), COALESCE(f.name, p.name), p.sort_key, p.name
     LIMIT 400";
 
-/// Group chips above the grid: every group with at least one sellable item
-/// in this office (plus a virtual "Ostalo" for ungrouped items).
+/// Group chips above the grid: every service group with at least one
+/// sellable item in this office, split by is_service so ungrouped services
+/// become "Ostalo" and all retail products fold into one "Proizvodi" chip.
 const GROUPS_SQL: &str = "
     SELECT COALESCE(g.id, -1) AS id, COALESCE(g.name, 'Ostalo') AS name, COALESCE(g.color, 'slate') AS color,
-           COALESCE(g.kind, 'service') AS kind, COALESCE(g.sort_key, 999) AS sort_key, COUNT(*) AS n
+           COALESCE(g.kind, 'service') AS kind, COALESCE(g.sort_key, 999) AS sort_key, p.is_service, COUNT(*) AS n
     FROM office_products op
     JOIN products p ON p.id = op.product_id
     JOIN offices o ON o.id = op.office_id
@@ -49,8 +63,26 @@ const GROUPS_SQL: &str = "
     WHERE op.office_id = $1 AND op.active AND p.active
       AND (o.price_list_id IS NULL OR pli.product_id IS NOT NULL)
       AND p.purpose <> 'salon'
-    GROUP BY 1, 2, 3, 4, 5
+    GROUP BY 1, 2, 3, 4, 5, 6
     ORDER BY 5, 2";
+
+/// Variants of one family, as offered in this office (same pricing rules as
+/// the grid). Hair-length labels sort short → long; anything else by price.
+const FAMILY_SQL: &str = "
+    SELECT p.id, p.name, p.variant_label, COALESCE(pli.price, p.price) AS price,
+           f.name AS family_name, COALESCE(g.color, 'slate') AS color
+    FROM office_products op
+    JOIN products p ON p.id = op.product_id
+    JOIN offices o ON o.id = op.office_id
+    JOIN service_families f ON f.id = p.family_id
+    LEFT JOIN price_list_items pli ON pli.price_list_id = o.price_list_id AND pli.product_id = p.id
+    LEFT JOIN product_groups g ON g.id = p.group_id
+    WHERE op.office_id = $1 AND op.active AND p.active AND p.family_id = $2
+      AND (o.price_list_id IS NULL OR pli.product_id IS NOT NULL)
+      AND p.purpose <> 'salon'
+    ORDER BY CASE lower(p.variant_label) WHEN 'kratka' THEN 1 WHEN 'poluduga' THEN 2 WHEN 'duga' THEN 3
+                                         WHEN 'extra duga' THEN 4 WHEN 'ekstenzije' THEN 5 ELSE 9 END,
+             COALESCE(pli.price, p.price), p.sort_key, p.name";
 
 pub struct GroupChip {
     pub id: i64,
@@ -61,12 +93,31 @@ pub struct GroupChip {
 }
 
 async fn load_groups(state: &AppState, office_id: i64) -> AppResult<Vec<GroupChip>> {
-    let rows: Vec<(i64, String, String, String, i32, i64)> =
+    let rows: Vec<(i64, String, String, String, i32, bool, i64)> =
         sqlx::query_as(GROUPS_SQL).bind(office_id).fetch_all(&state.pool).await?;
-    Ok(rows
-        .into_iter()
-        .map(|(id, name, color, kind, _sort, count)| GroupChip { id, name, color, kind, count })
-        .collect())
+    let mut chips: Vec<GroupChip> = Vec::new();
+    let mut products = 0;
+    for (id, name, color, kind, _sort, is_service, count) in rows {
+        if !is_service {
+            products += count;
+            continue;
+        }
+        // A group can hold a service and (misfiled) products — merge on id.
+        if let Some(c) = chips.iter_mut().find(|c| c.id == id) {
+            c.count += count;
+        } else {
+            chips.push(GroupChip { id, name, color, kind, count });
+        }
+    }
+    // "Ostalo" (ungrouped services) goes last among services, products after it.
+    if let Some(i) = chips.iter().position(|c| c.id == G_OTHER) {
+        let other = chips.remove(i);
+        chips.push(other);
+    }
+    if products > 0 {
+        chips.push(GroupChip { id: G_PRODUCTS, name: "Proizvodi".into(), color: "green".into(), kind: "product".into(), count: products });
+    }
+    Ok(chips)
 }
 
 pub struct GridItem {
@@ -86,6 +137,12 @@ pub struct GridItem {
     /// Non-empty on the first tile of a new group when the grid shows all
     /// groups — the template prints it as a section header.
     pub header: String,
+    /// Set when the tile stands for a family with 2+ variants in this office:
+    /// tapping opens the variant popup instead of adding to the cart.
+    pub family_id: Option<i64>,
+    pub variants: usize,
+    /// Highest variant price when it differs from `price_fmt` (shown as a range).
+    pub price_to: String,
 }
 
 async fn load_grid(state: &AppState, office_id: i64, q: &str, f: &str, g: i64) -> AppResult<Vec<GridItem>> {
@@ -94,30 +151,101 @@ async fn load_grid(state: &AppState, office_id: i64, q: &str, f: &str, g: i64) -
         _ => "",
     };
     let q = q.trim();
-    let rows: Vec<(i64, String, Decimal, bool, Decimal, Decimal, Option<i64>, String, String, String)> =
+    #[allow(clippy::type_complexity)]
+    let rows: Vec<(i64, String, Decimal, bool, Decimal, Decimal, Option<i64>, String, String, String, Option<i64>, String)> =
         sqlx::query_as(GRID_SQL).bind(office_id).bind(q).bind(f).bind(g).fetch_all(&state.pool).await?;
-    let show_headers = q.is_empty() && g == 0;
+    let show_headers = q.is_empty() && (g == 0 || g == G_PRODUCTS);
     let mut prev = String::new();
-    Ok(rows
-        .into_iter()
-        .map(|(id, name, _vat, is_service, price, stock, img_v, icon, color, group)| {
-            let header = if show_headers && group != prev { group.clone() } else { String::new() };
-            prev = group.clone();
-            GridItem {
-                id,
-                name,
-                price_fmt: eur(price),
-                stock_fmt: if is_service { String::new() } else { stock.normalize().to_string() },
-                stock_neg: !is_service && stock <= Decimal::ZERO,
-                is_service,
-                img_v,
-                icon,
-                color,
-                group,
-                header,
+    let mut items: Vec<GridItem> = Vec::with_capacity(rows.len());
+    // family id → (index in `items`, min price, max price)
+    let mut fams: std::collections::HashMap<i64, (usize, Decimal, Decimal)> = std::collections::HashMap::new();
+    for (id, name, _vat, is_service, price, stock, img_v, icon, color, group, family_id, family_name) in rows {
+        if let Some(fid) = family_id {
+            if let Some((i, lo, hi)) = fams.get_mut(&fid) {
+                let t = &mut items[*i];
+                t.variants += 1;
+                if price < *lo {
+                    *lo = price;
+                    t.price_fmt = eur(price);
+                }
+                if price > *hi {
+                    *hi = price;
+                }
+                t.price_to = if *hi > *lo { eur(*hi) } else { String::new() };
+                continue;
             }
+            fams.insert(fid, (items.len(), price, price));
+        }
+        let header = if show_headers && group != prev { group.clone() } else { String::new() };
+        prev = group.clone();
+        items.push(GridItem {
+            id,
+            // First member names the tile; a lone member keeps its own name (see below).
+            name: if family_id.is_some() { family_name } else { name },
+            price_fmt: eur(price),
+            stock_fmt: if is_service { String::new() } else { stock.normalize().to_string() },
+            stock_neg: !is_service && stock <= Decimal::ZERO,
+            is_service,
+            img_v,
+            icon,
+            color,
+            group,
+            header,
+            family_id,
+            variants: if family_id.is_some() { 1 } else { 0 },
+            price_to: String::new(),
+        });
+    }
+    // A family with a single variant on offer here behaves like a plain tile
+    // (no popup) but keeps the family's name, which is the till-facing label.
+    for t in items.iter_mut() {
+        if t.variants == 1 {
+            t.family_id = None;
+        }
+    }
+    Ok(items)
+}
+
+pub struct VariantTile {
+    pub id: i64,
+    pub label: String,
+    pub price_fmt: String,
+}
+
+#[derive(Template)]
+#[template(path = "partials/pos_family.html")]
+struct FamilyDialog {
+    name: String,
+    color: String,
+    variants: Vec<VariantTile>,
+}
+
+/// Variant picker for a family tile (`GET /pos/family/{id}` → `#ctx-modal`).
+pub async fn family(
+    State(state): State<AppState>,
+    s: Session,
+    Path(id): Path<i64>,
+) -> AppResult<Html<String>> {
+    s.require(s.role.can_sell())?;
+    let rows: Vec<(i64, String, String, Decimal, String, String)> =
+        sqlx::query_as(FAMILY_SQL).bind(s.office_id).bind(id).fetch_all(&state.pool).await?;
+    let (name, color) = rows.first().map(|r| (r.4.clone(), r.5.clone())).ok_or(AppError::NotFound)?;
+    let variants = rows
+        .into_iter()
+        .map(|(id, pname, label, price, fname, _)| VariantTile {
+            id,
+            // Explicit label, else whatever the product name adds to the family name.
+            label: if !label.trim().is_empty() {
+                label
+            } else {
+                let rest = pname.trim().strip_prefix(fname.trim()).unwrap_or(pname.trim());
+                let rest = rest.trim().trim_start_matches('-').trim();
+                if rest.is_empty() { "osnovna".to_string() } else { rest.to_string() }
+            },
+            price_fmt: eur(price),
         })
-        .collect())
+        .collect();
+    super::html(FamilyDialog { name, color, variants })
 }
 
 #[derive(Template)]

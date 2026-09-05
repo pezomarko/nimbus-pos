@@ -87,6 +87,23 @@ pub struct ProductRow {
     pub group_name: String,
     pub group_color: String,
     pub web_visible: bool,
+    /// Parent service on the till (service_families) + this row's variant label.
+    pub family_id: Option<i64>,
+    pub family_name: String,
+    pub variant_label: String,
+}
+
+/// Parent service ("Žensko šišanje") whose members are the price variants
+/// sold at the till; optionally linked to a Nimbus Booking service id.
+pub struct FamilyRow {
+    pub id: i64,
+    pub name: String,
+    pub group_id: Option<i64>,
+    pub group_name: String,
+    pub group_color: String,
+    pub sort_key: i32,
+    pub booking_service_id: Option<i64>,
+    pub count: i64,
 }
 
 pub struct GroupRow {
@@ -111,6 +128,7 @@ struct ProductsPage {
     st: String,
     g: i64,
     groups: Vec<GroupRow>,
+    families: Vec<FamilyRow>,
     colors: Vec<String>,
     count: i64,
     page: i64,
@@ -162,6 +180,9 @@ struct DbRow {
     group_name: Option<String>,
     group_color: Option<String>,
     web_visible: bool,
+    family_id: Option<i64>,
+    family_name: Option<String>,
+    variant_label: String,
 }
 
 /// Shared row projection: the list and the single-row htmx endpoints must
@@ -172,11 +193,13 @@ const ROW_SELECT: &str =
             op.stock, op.desired_stock,
             extract(epoch FROM pi.updated_at)::bigint AS img_v,
             p.kpd, p.unit, p.purpose, p.purchase_price, p.sku, p.original_name,
-            p.group_id, g.name AS group_name, g.color AS group_color, p.web_visible
+            p.group_id, g.name AS group_name, g.color AS group_color, p.web_visible,
+            p.family_id, f.name AS family_name, p.variant_label
      FROM products p
      LEFT JOIN office_products op ON op.product_id = p.id AND op.office_id = $2
      LEFT JOIN product_images pi ON pi.product_id = p.id
      LEFT JOIN product_groups g ON g.id = p.group_id
+     LEFT JOIN service_families f ON f.id = p.family_id
      WHERE p.brand_id = $1";
 
 impl From<DbRow> for ProductRow {
@@ -206,8 +229,36 @@ impl From<DbRow> for ProductRow {
             group_name: r.group_name.unwrap_or_default(),
             group_color: r.group_color.unwrap_or_else(|| "slate".into()),
             web_visible: r.web_visible,
+            family_id: r.family_id,
+            family_name: r.family_name.unwrap_or_default(),
+            variant_label: r.variant_label,
         }
     }
+}
+
+pub async fn load_families(pool: &sqlx::PgPool, brand_id: i64) -> AppResult<Vec<FamilyRow>> {
+    let rows: Vec<(i64, String, Option<i64>, Option<String>, Option<String>, i32, Option<i64>, i64)> = sqlx::query_as(
+        "SELECT f.id, f.name, f.group_id, g.name, g.color, f.sort_key, f.booking_service_id,
+                (SELECT COUNT(*) FROM products p WHERE p.family_id = f.id AND p.deleted_at IS NULL)
+         FROM service_families f LEFT JOIN product_groups g ON g.id = f.group_id
+         WHERE f.brand_id = $1 ORDER BY COALESCE(g.sort_key, 999), f.sort_key, f.name",
+    )
+    .bind(brand_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, name, group_id, group_name, group_color, sort_key, booking_service_id, count)| FamilyRow {
+            id,
+            name,
+            group_id,
+            group_name: group_name.unwrap_or_default(),
+            group_color: group_color.unwrap_or_else(|| "slate".into()),
+            sort_key,
+            booking_service_id,
+            count,
+        })
+        .collect())
 }
 
 pub async fn load_groups(pool: &sqlx::PgPool, brand_id: i64) -> AppResult<Vec<GroupRow>> {
@@ -264,6 +315,7 @@ pub async fn list(
     .await?;
     let rows = rows.into_iter().map(ProductRow::from).collect();
     let groups = load_groups(&state.pool, s.brand_id).await?;
+    let families = load_families(&state.pool, s.brand_id).await?;
     let qs = format!("q={}&t={}&st={}&g={}", super::invoices::urlenc(qq), t, st, q.g);
     super::html(ProductsPage {
         s,
@@ -274,6 +326,7 @@ pub async fn list(
         st: st.into(),
         g: q.g,
         groups,
+        families,
         colors: GROUP_COLORS.iter().map(|c| c.to_string()).collect(),
         count,
         page,
@@ -355,15 +408,99 @@ pub async fn delete_group(
     groups_card(&state, s.brand_id, "Grupa je obrisana — proizvodi su bez grupe.").await
 }
 
+// ---------- service families (parent tiles on the till) ----------
+
+#[derive(Template)]
+#[template(path = "partials/product_families.html")]
+struct FamiliesCard {
+    families: Vec<FamilyRow>,
+    groups: Vec<GroupRow>,
+}
+
+#[derive(Deserialize)]
+pub struct FamilyForm {
+    #[serde(default, deserialize_with = "super::empty_as_none")]
+    pub id: Option<i64>,
+    pub name: String,
+    #[serde(default, deserialize_with = "super::empty_as_none")]
+    pub group_id: Option<i64>,
+    #[serde(default)]
+    pub sort_key: String,
+    #[serde(default, deserialize_with = "super::empty_as_none")]
+    pub booking_service_id: Option<i64>,
+}
+
+async fn families_card(state: &AppState, brand_id: i64, msg: &str) -> AppResult<Response> {
+    let families = load_families(&state.pool, brand_id).await?;
+    let groups = load_groups(&state.pool, brand_id).await?;
+    Ok((super::toast(msg), super::html(FamiliesCard { families, groups })?).into_response())
+}
+
+pub async fn save_family(
+    State(state): State<AppState>,
+    s: Session,
+    Form(f): Form<FamilyForm>,
+) -> AppResult<Response> {
+    s.require(s.role.can_manage_catalog())?;
+    let name = f.name.trim();
+    if name.is_empty() {
+        return Err(AppError::Bad("Naziv osnovne usluge je obavezan.".into()));
+    }
+    let sort_key: i32 = f.sort_key.trim().parse().unwrap_or(100);
+    match f.id {
+        Some(id) => {
+            sqlx::query(
+                "UPDATE service_families SET name = $3, group_id = (SELECT id FROM product_groups WHERE id = $4 AND brand_id = $2),
+                        sort_key = $5, booking_service_id = $6
+                 WHERE id = $1 AND brand_id = $2",
+            )
+            .bind(id).bind(s.brand_id).bind(name).bind(f.group_id).bind(sort_key).bind(f.booking_service_id)
+            .execute(&state.pool)
+            .await?;
+        }
+        None => {
+            sqlx::query(
+                "INSERT INTO service_families (brand_id, name, group_id, sort_key, booking_service_id)
+                 VALUES ($1, $2, (SELECT id FROM product_groups WHERE id = $3 AND brand_id = $1), $4, $5)
+                 ON CONFLICT (brand_id, name) DO UPDATE SET group_id = EXCLUDED.group_id, sort_key = $4, booking_service_id = $5",
+            )
+            .bind(s.brand_id).bind(name).bind(f.group_id).bind(sort_key).bind(f.booking_service_id)
+            .execute(&state.pool)
+            .await?;
+        }
+    }
+    families_card(&state, s.brand_id, "Osnovna usluga je spremljena.").await
+}
+
+pub async fn delete_family(
+    State(state): State<AppState>,
+    s: Session,
+    Path(id): Path<i64>,
+) -> AppResult<Response> {
+    s.require(s.role.can_manage_catalog())?;
+    let mut tx = state.pool.begin().await?;
+    sqlx::query("UPDATE products SET family_id = NULL, variant_label = '' WHERE family_id = $1 AND brand_id = $2")
+        .bind(id).bind(s.brand_id).execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM service_families WHERE id = $1 AND brand_id = $2")
+        .bind(id).bind(s.brand_id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    families_card(&state, s.brand_id, "Osnovna usluga je obrisana — varijante su opet samostalne pločice.").await
+}
+
 #[derive(Deserialize)]
 pub struct BulkGroupForm {
     #[serde(default)]
     pub ids: Vec<i64>,
     #[serde(default, deserialize_with = "super::empty_as_none")]
     pub group_id: Option<i64>,
+    #[serde(default, deserialize_with = "super::empty_as_none")]
+    pub family_id: Option<i64>,
+    /// Which button submitted: "" / "group" = assign group, "family" = assign family.
+    #[serde(default)]
+    pub action: String,
 }
 
-/// Assign a group to the checked rows (products list bulk bar).
+/// Assign a group — or a family — to the checked rows (products list bulk bar).
 pub async fn bulk_group(
     State(state): State<AppState>,
     s: Session,
@@ -372,6 +509,21 @@ pub async fn bulk_group(
     s.require(s.role.can_manage_catalog())?;
     if f.ids.is_empty() {
         return Err(AppError::Bad("Odaberite barem jedan proizvod.".into()));
+    }
+    if f.action == "family" {
+        // Variant label = whatever follows the last " - " in the name (kratka,
+        // poluduga, …); cleared when the family is removed.
+        let n = sqlx::query(
+            "UPDATE products SET family_id = (SELECT id FROM service_families WHERE id = $3 AND brand_id = $1),
+                    variant_label = CASE WHEN $3::bigint IS NULL THEN ''
+                                         ELSE lower(btrim(COALESCE((regexp_match(name, '\\s-+\\s*([^-]+?)\\s*$'))[1], ''))) END
+             WHERE brand_id = $1 AND id = ANY($2)",
+        )
+        .bind(s.brand_id).bind(&f.ids).bind(f.family_id)
+        .execute(&state.pool)
+        .await?
+        .rows_affected();
+        return Ok((super::toast(&format!("Osnovna usluga dodijeljena ({n}).")), super::hx_redirect("/products")).into_response());
     }
     let n = sqlx::query("UPDATE products SET group_id = $3 WHERE brand_id = $1 AND id = ANY($2)")
         .bind(s.brand_id).bind(&f.ids).bind(f.group_id)
@@ -430,6 +582,7 @@ struct EditDialog {
     p: ProductRow,
     office_name: String,
     groups: Vec<GroupRow>,
+    families: Vec<FamilyRow>,
 }
 
 pub async fn edit_dialog(
@@ -440,7 +593,8 @@ pub async fn edit_dialog(
     s.require(s.role.can_manage_catalog())?;
     let p = load_row(&state, &s, id).await?;
     let groups = load_groups(&state.pool, s.brand_id).await?;
-    super::html(EditDialog { p, office_name: s.office_name.clone(), groups })
+    let families = load_families(&state.pool, s.brand_id).await?;
+    super::html(EditDialog { p, office_name: s.office_name.clone(), groups, families })
 }
 
 fn parse_dec(v: &str, field: &str) -> AppResult<Decimal> {
@@ -618,6 +772,10 @@ pub struct UpdateForm {
     pub group_id: Option<i64>,
     #[serde(default)]
     pub web_visible: bool,
+    #[serde(default, deserialize_with = "super::empty_as_none")]
+    pub family_id: Option<i64>,
+    #[serde(default)]
+    pub variant_label: String,
 }
 
 pub async fn update(
@@ -645,7 +803,9 @@ pub async fn update(
     sqlx::query(
         "UPDATE products SET name=$3, barcode=$4, price=$5, vat_rate=$6, active=$7,
                 kpd=$8, unit=$9, purpose=$10, purchase_price=$11, sku=$12, original_name=$13,
-                group_id = (SELECT id FROM product_groups WHERE id = $14 AND brand_id = $2), web_visible = $15
+                group_id = (SELECT id FROM product_groups WHERE id = $14 AND brand_id = $2), web_visible = $15,
+                family_id = (SELECT id FROM service_families WHERE id = $16 AND brand_id = $2),
+                variant_label = CASE WHEN $16::bigint IS NULL THEN '' ELSE $17 END
          WHERE id = $1 AND brand_id = $2",
     )
     .bind(id)
@@ -663,6 +823,8 @@ pub async fn update(
     .bind(f.original_name.trim())
     .bind(f.group_id)
     .bind(f.web_visible)
+    .bind(f.family_id)
+    .bind(f.variant_label.trim().to_lowercase())
     .execute(&state.pool)
     .await?;
     row_response(&state, &s, id, "Spremljeno.").await
