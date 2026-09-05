@@ -378,14 +378,18 @@ table.data th.sortable a { color: inherit; }
 .pos-chips { display: flex; gap: .4rem; overflow-x: auto; scrollbar-width: none; padding: .1rem .1rem .55rem; margin: 0 -.1rem .35rem; -webkit-overflow-scrolling: touch; }
 .pos-chips::-webkit-scrollbar { display: none; }
 .pos-chips .chip { flex-shrink: 0; gap: .4rem; padding: .3rem .8rem .3rem .65rem; min-height: 42px; }
-.pos-chips .chip-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--g, var(--text-2)); flex-shrink: 0; }
+.pos-chips .chip-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--g, var(--text-2)); flex-shrink: 0; }
 .pos-chips .chip-n { font-size: .72rem; font-weight: 600; color: var(--text-2); opacity: .8; }
-.pos-chips .chip.sel { background: var(--surface); color: var(--text); border-color: var(--g, var(--primary)); box-shadow: inset 0 0 0 1px var(--g, var(--primary)); }
+.pos-chips .chip.sel { background: color-mix(in srgb, var(--g, var(--primary)) 28%, var(--surface)); color: var(--text); border-color: var(--g, var(--primary)); box-shadow: inset 0 0 0 1px var(--g, var(--primary)); }
 .pos-chips .chip.sel .chip-n { color: var(--text); }
-/* Group colour tokens (tile accent + chip dot). */
-.g-slate { --g: #64748b; } .g-blue { --g: #2563eb; } .g-violet { --g: #7c3aed; } .g-pink { --g: #db2777; }
-.g-amber { --g: #d97706; } .g-teal { --g: #0d9488; } .g-indigo { --g: #4f46e5; } .g-red { --g: #dc2626; }
-.g-orange { --g: #ea580c; } .g-green { --g: #16a34a; }
+/* Group colour tokens (tile accent + chip dot) — the same pastels Nimbus
+   Booking paints appointments with (overview.html .appointment-block-N):
+   blue = Šišanje i oblikovanje kose, violet = Bojanje i kemijski procesi,
+   teal = Njega kose i tretmani, orange = Make up, pink = Svečane prigode,
+   red = custom, slate = teren/ostalo. indigo/green/amber have no booking twin. */
+.g-slate { --g: #b0bec5; } .g-blue { --g: #90caf9; } .g-violet { --g: #b39ddb; } .g-pink { --g: #f48fb1; }
+.g-amber { --g: #ffe082; } .g-teal { --g: #80cbc4; } .g-indigo { --g: #9fa8da; } .g-red { --g: #ef9a9a; }
+.g-orange { --g: #ffcc80; } .g-green { --g: #a5d6a7; }
 
 .pos-products { display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: .45rem; }
 /* Tablet band only — must not reach phones, where .pos-layout is one column
@@ -408,7 +412,7 @@ table.data th.sortable a { color: inherit; }
 .pos-product {
   display: grid; grid-template-columns: 42px minmax(0, 1fr); grid-template-rows: auto auto; column-gap: .55rem; row-gap: .12rem;
   align-items: center; min-height: 66px; padding: .5rem .6rem .5rem .55rem;
-  background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--g, var(--border));
+  background: var(--surface); border: 1px solid var(--border); border-left: 6px solid var(--g, var(--border));
   border-radius: var(--radius); cursor: pointer; text-align: left; font: inherit; color: var(--text);
   transition: border-color .1s, transform .05s, background .1s; touch-action: manipulation;
   -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none;
