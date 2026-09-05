@@ -4,6 +4,7 @@
   <div class="dlg-body" tabindex="-1" autofocus>
     <div class="var-grid">
       {% for v in variants %}
+      {% if !v.section.is_empty() %}<div class="var-section">{{ v.section }}</div>{% endif %}
       <button class="var-tile" type="button"
               hx-post="/pos/cart" hx-vals='{"op":"add","product_id":{{ v.id }}}'
               hx-include="#cart-form" hx-target="#cart-panel"

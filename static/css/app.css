@@ -438,6 +438,8 @@ dialog.ctx-dlg.dlg-fam { width: min(800px, calc(100vw - 2rem)); }
 .dlg-fam .dlg-head .chip-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--g, var(--text-2)); flex-shrink: 0; }
 .dlg-fam .dlg-body { padding: 1rem 1.15rem 1.2rem; }
 .var-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: .7rem; }
+.var-section { grid-column: 1 / -1; font-size: .8rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--text-2); padding: .5rem .1rem 0; }
+.var-section:first-child { padding-top: 0; }
 .var-tile {
   display: flex; flex-direction: column; justify-content: center; gap: .3rem; min-height: 112px; padding: 1rem 1.15rem;
   background: var(--surface); border: 1px solid var(--border); border-left: 6px solid var(--g, var(--border));

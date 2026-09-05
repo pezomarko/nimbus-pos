@@ -80,8 +80,10 @@ const FAMILY_SQL: &str = "
     WHERE op.office_id = $1 AND op.active AND p.active AND p.family_id = $2
       AND (o.price_list_id IS NULL OR pli.product_id IS NOT NULL)
       AND p.purpose <> 'salon'
-    ORDER BY CASE lower(p.variant_label) WHEN 'kratka' THEN 1 WHEN 'poluduga' THEN 2 WHEN 'duga' THEN 3
-                                         WHEN 'extra duga' THEN 4 WHEN 'ekstenzije' THEN 5 ELSE 9 END,
+    ORDER BY CASE WHEN position(' · ' IN p.variant_label) > 0 THEN split_part(p.variant_label, ' · ', 1) ELSE '' END,
+             CASE lower(CASE WHEN position(' · ' IN p.variant_label) > 0 THEN split_part(p.variant_label, ' · ', 2) ELSE p.variant_label END)
+                  WHEN 'kratka' THEN 1 WHEN 'poluduga' THEN 2 WHEN 'duga' THEN 3
+                  WHEN 'extra duga' THEN 4 WHEN 'ekstenzije' THEN 5 ELSE 9 END,
              COALESCE(pli.price, p.price), p.sort_key, p.name";
 
 pub struct GroupChip {
@@ -210,6 +212,9 @@ pub struct VariantTile {
     pub id: i64,
     pub label: String,
     pub price_fmt: String,
+    /// Non-empty on the first card of a tier section ("klasično" / "moderno"):
+    /// a variant label of the form "tier · length" splits into section + label.
+    pub section: String,
 }
 
 #[derive(Template)]
@@ -230,19 +235,32 @@ pub async fn family(
     let rows: Vec<(i64, String, String, Decimal, String, String)> =
         sqlx::query_as(FAMILY_SQL).bind(s.office_id).bind(id).fetch_all(&state.pool).await?;
     let (name, color) = rows.first().map(|r| (r.4.clone(), r.5.clone())).ok_or(AppError::NotFound)?;
+    let tiered = rows.iter().any(|r| r.2.contains(" · "));
+    let mut prev_section: Option<String> = None;
     let variants = rows
         .into_iter()
-        .map(|(id, pname, label, price, fname, _)| VariantTile {
-            id,
+        .map(|(id, pname, label, price, fname, _)| {
+            // "tier · length" → section + label; plain labels sit in a "standard" section when tiers exist.
+            let (tier, label) = match label.split_once(" · ") {
+                Some((t, l)) => (t.trim().to_string(), l.trim().to_string()),
+                None => (String::new(), label.trim().to_string()),
+            };
             // Explicit label, else whatever the product name adds to the family name.
-            label: if !label.trim().is_empty() {
+            let label = if !label.is_empty() {
                 label
             } else {
                 let rest = pname.trim().strip_prefix(fname.trim()).unwrap_or(pname.trim());
                 let rest = rest.trim().trim_start_matches('-').trim();
-                if rest.is_empty() { "osnovna".to_string() } else { rest.to_string() }
-            },
-            price_fmt: eur(price),
+                if rest.is_empty() { "standard".to_string() } else { rest.to_string() }
+            };
+            let section_name = if tiered && tier.is_empty() { "standard".to_string() } else { tier };
+            let section = if tiered && prev_section.as_deref() != Some(section_name.as_str()) {
+                section_name.clone()
+            } else {
+                String::new()
+            };
+            prev_section = Some(section_name);
+            VariantTile { id, label, price_fmt: eur(price), section }
         })
         .collect();
     super::html(FamilyDialog { name, color, variants })
