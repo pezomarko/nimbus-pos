@@ -19,8 +19,10 @@
   --shadow: 0 1px 3px rgb(15 23 42 / 0.08), 0 1px 2px rgb(15 23 42 / 0.04);
   --sidebar-w: 232px;
 }
+/* Theme: data-theme=light|dark forces; no attribute (auto) follows the OS.
+   Set early by the inline head script in base.html from localStorage 'nimbus-theme'. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #0f172a;
     --surface: #1e293b;
     --surface-2: #26334a;
@@ -32,7 +34,22 @@
     --danger-soft: #7f1d1d;
     --warn-soft: #78350f;
     --shadow: 0 1px 3px rgb(0 0 0 / 0.4);
+  
   }
+}
+:root[data-theme="dark"] {
+  --bg: #0f172a;
+  --surface: #1e293b;
+  --surface-2: #26334a;
+  --border: #334155;
+  --text: #f1f5f9;
+  --text-2: #94a3b8;
+  --primary-soft: #1e3a5f;
+  --success-soft: #14532d;
+  --danger-soft: #7f1d1d;
+  --warn-soft: #78350f;
+  --shadow: 0 1px 3px rgb(0 0 0 / 0.4);
+  
 }
 * { box-sizing: border-box; }
 html { font-size: 16px; }
@@ -870,13 +887,25 @@ th.price-col { width: 170px; }
   .filter-bar.open .filter-row.more { display: flex; }
 }
 
-/* Dark mode: readable text on the soft status backgrounds */
+/* Dark mode: readable text on the soft status backgrounds (auto = OS dark and not forced light; or forced dark) */
 @media (prefers-color-scheme: dark) {
-  .alert.err, .badge.err { color: #fecaca; }
-  .alert.warn, .badge.warn { color: #fde68a; }
-  .alert.ok, .badge.ok { color: #bbf7d0; }
-  .alert.info, .badge.info { color: #bfdbfe; }
-  .stat .delta.up { color: #86efac; }
-  .stat .delta.down { color: #fca5a5; }
-  .pos-product .pt-thumb img { background: #fff; }
+  :root:not([data-theme="light"]) .alert.err, :root:not([data-theme="light"]) .badge.err { color: #fecaca; }
+  :root:not([data-theme="light"]) .alert.warn, :root:not([data-theme="light"]) .badge.warn { color: #fde68a; }
+  :root:not([data-theme="light"]) .alert.ok, :root:not([data-theme="light"]) .badge.ok { color: #bbf7d0; }
+  :root:not([data-theme="light"]) .alert.info, :root:not([data-theme="light"]) .badge.info { color: #bfdbfe; }
+  :root:not([data-theme="light"]) .stat .delta.up { color: #86efac; }
+  :root:not([data-theme="light"]) .stat .delta.down { color: #fca5a5; }
+  :root:not([data-theme="light"]) .pos-product .pt-thumb img { background: #fff; }
 }
+:root[data-theme="dark"] .alert.err, :root[data-theme="dark"] .badge.err { color: #fecaca; }
+:root[data-theme="dark"] .alert.warn, :root[data-theme="dark"] .badge.warn { color: #fde68a; }
+:root[data-theme="dark"] .alert.ok, :root[data-theme="dark"] .badge.ok { color: #bbf7d0; }
+:root[data-theme="dark"] .alert.info, :root[data-theme="dark"] .badge.info { color: #bfdbfe; }
+:root[data-theme="dark"] .stat .delta.up { color: #86efac; }
+:root[data-theme="dark"] .stat .delta.down { color: #fca5a5; }
+:root[data-theme="dark"] .pos-product .pt-thumb img { background: #fff; }
+
+/* Theme picker (Postavke → Izgled, context menu). */
+.theme-seg { margin: .2rem 0 .4rem; }
+.theme-seg .seg { width: 100%; }
+.theme-seg .seg button { flex: 1; min-height: 44px; }

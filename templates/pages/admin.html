@@ -12,6 +12,7 @@
   <a href="#korisnici" class="tab-link" data-tab="korisnici"><svg class="ic"><use href="#i-users"/></svg> Korisnici</a>
   <a href="#bonovi" class="tab-link" data-tab="bonovi"><svg class="ic"><use href="#i-gift"/></svg> Poklon bonovi</a>
   <a href="#brendovi" class="tab-link" data-tab="brendovi"><svg class="ic"><use href="#i-tag"/></svg> Brendovi</a>
+  <a href="#izgled" class="tab-link" data-tab="izgled"><svg class="ic"><use href="#i-sun"/></svg> Izgled</a>
 </nav>
 
 <section class="tab-pane" data-pane="tvrtke">
@@ -114,6 +115,14 @@
 
 <section class="tab-pane" data-pane="bonovi" hidden>
   {{ vouchers_html|safe }}
+</section>
+
+<section class="tab-pane" data-pane="izgled" hidden>
+  <div class="card" id="theme-card">
+    <h2>Izgled</h2>
+    <p class="muted" style="margin-top:-.4rem">Svijetla ili tamna tema. Postavka vrijedi za <strong>ovaj uređaj</strong> (svaki tablet/telefon posebno); „Automatski” prati postavku sustava.</p>
+    {% include "partials/theme_seg.html" %}
+  </div>
 </section>
 
 <section class="tab-pane" data-pane="brendovi" hidden>

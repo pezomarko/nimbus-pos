@@ -125,6 +125,22 @@ document.addEventListener('htmx:afterSwap', (e) => {
   if (bar && bar.dataset.lines === '0') nimbusCartSheet(false);
 });
 
+// ---- theme (per device): light | dark | auto → <html data-theme> --------------
+function nimbusTheme(v) {
+  if (v === 'light' || v === 'dark') document.documentElement.dataset.theme = v;
+  else { delete document.documentElement.dataset.theme; v = 'auto'; }
+  try { localStorage.setItem('nimbus-theme', v); } catch (e) { /* private mode */ }
+  nimbusThemeSeg(document);
+}
+function nimbusThemeSeg(root) {
+  let v = 'auto';
+  try { v = localStorage.getItem('nimbus-theme') || 'auto'; } catch (e) { /* ignore */ }
+  if (v !== 'light' && v !== 'dark') v = 'auto';
+  (root.querySelectorAll ? root : document).querySelectorAll('[data-theme-seg] button').forEach((b) => b.classList.toggle('sel', b.dataset.themeVal === v));
+}
+document.addEventListener('htmx:load', (e) => nimbusThemeSeg(e.detail.elt || document));
+document.addEventListener('DOMContentLoaded', () => nimbusThemeSeg(document));
+
 // ---- sidebar collapse (icons only — more grid room on tablets) -----------
 // State class sits on <html> so hx-boost body swaps keep it; the inline head
 // script in base.html restores it from localStorage on full page loads.
