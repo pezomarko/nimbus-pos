@@ -428,7 +428,8 @@ table.data th.sortable a { color: inherit; }
 .pos-product .pt-stock.neg { color: var(--danger); font-weight: 600; }
 .pos-product .pt-stock::before { content: 'zal. '; }
 /* Family tile (parent service): price range + plain variant count, popup on tap. */
-.pos-product.fam .pt-meta { justify-content: space-between; }
+.pos-product.fam .pt-meta { justify-content: space-between; flex-wrap: wrap; row-gap: .1rem; }
+.pos-product .pt-price { white-space: nowrap; }
 .pos-product .pt-var { display: inline-flex; align-items: center; gap: .05rem; font-size: .74rem; font-weight: 600; color: var(--text-2); white-space: nowrap; }
 .pos-product .pt-var .ic { width: 15px; height: 15px; }
 /* Variant picker: tablet-first — a wide dialog with big cards (same tile
