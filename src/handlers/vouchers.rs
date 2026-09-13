@@ -101,7 +101,7 @@ pub fn mask_code(canon: &str) -> String {
     if prefix.is_empty() { format!("{b1}-····-{chk}") } else { format!("{prefix}-{b1}-····-{chk}") }
 }
 
-fn today_zg() -> NaiveDate {
+pub(crate) fn today_zg() -> NaiveDate {
     Utc::now().with_timezone(&Zagreb).date_naive()
 }
 
@@ -275,7 +275,7 @@ pub fn tx_kind_hr(k: &str) -> &'static str {
     }
 }
 
-fn verify_url(state: &AppState, code: &str) -> String {
+pub(crate) fn verify_url(state: &AppState, code: &str) -> String {
     format!("{}/bon/{}", state.config.public_url.trim_end_matches('/'), format_code(code))
 }
 
@@ -357,9 +357,10 @@ fn checkbox(v: &str) -> bool {
 
 /// Mint a voucher inside its own transaction: issuer number, unique code,
 /// ledger row. Never touches invoices, stock or invoice_counters.
-async fn create_voucher(
+pub(crate) async fn create_voucher(
     state: &AppState,
-    s: &Session,
+    brand_id: i64,
+    user_id: Option<i64>,
     f: &SellForm,
     issuer_company_id: i64,
     office_id: Option<i64>,
@@ -376,18 +377,18 @@ async fn create_voucher(
     if !email.is_empty() && !email.contains('@') {
         return Err(AppError::Bad("E-mail kupca nije ispravan.".into()));
     }
-    let cfg = brand_cfg(&state.pool, s.brand_id).await?;
+    let cfg = brand_cfg(&state.pool, brand_id).await?;
     let mut holder = match f.holder_customer_id {
-        Some(cid) => Some(brand_customer(&state.pool, s.brand_id, cid).await?),
+        Some(cid) => Some(brand_customer(&state.pool, brand_id, cid).await?),
         None => None,
     };
     // Card given → registry check; a registered card also gives the holder.
     // Holder given without a card → the holder's own card, if they have one.
     let mut card: Option<String> = None;
     if !f.card_uid.trim().is_empty() {
-        let uid = brand_card(&state.pool, s.brand_id, &f.card_uid).await?;
+        let uid = brand_card(&state.pool, brand_id, &f.card_uid).await?;
         if holder.is_none() {
-            holder = card_owner(&state.pool, s.brand_id, &uid).await?.map(|(id, _)| id);
+            holder = card_owner(&state.pool, brand_id, &uid).await?.map(|(id, _)| id);
         }
         card = Some(uid);
     } else if let Some(cid) = holder {
@@ -401,7 +402,7 @@ async fn create_voucher(
                 // Legacy cards not printed from the pool are still real cards.
                 sqlx::query("INSERT INTO loyalty_cards (uid, brand_id, source) VALUES ($1, $2, 'customer') ON CONFLICT DO NOTHING")
                     .bind(&u)
-                    .bind(s.brand_id)
+                    .bind(brand_id)
                     .execute(&state.pool)
                     .await?;
                 card = Some(u);
@@ -453,7 +454,7 @@ async fn create_voucher(
              VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$8::voucher_status,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
              RETURNING id",
         )
-        .bind(s.brand_id)
+        .bind(brand_id)
         .bind(issuer_company_id)
         .bind(number)
         .bind(year)
@@ -466,7 +467,7 @@ async fn create_voucher(
         .bind(f.label.trim())
         .bind(office_id)
         .bind(register_id)
-        .bind(s.sub)
+        .bind(user_id)
         .bind(channel)
         .bind(payment)
         .bind(token)
@@ -500,7 +501,7 @@ async fn create_voucher(
         .bind(issuer_company_id)
         .bind(office_id)
         .bind(register_id)
-        .bind(s.sub)
+        .bind(user_id)
         .bind(channel)
         .execute(&mut *tx)
         .await?;
@@ -568,10 +569,10 @@ pub async fn sell(State(state): State<AppState>, s: Session, Form(f): Form<SellF
         "card" => PaymentMethod::Card,
         _ => return Err(AppError::Bad("Bon se na kasi naplaćuje gotovinom ili karticom.".into())),
     };
-    let id = create_voucher(&state, &s, &f, s.company_id, Some(s.office_id), Some(s.register_id), "pos", Some(payment), true).await?;
+    let id = create_voucher(&state, s.brand_id, Some(s.sub), &f, s.company_id, Some(s.office_id), Some(s.register_id), "pos", Some(payment), true).await?;
     // E-mail the PDF right away when the buyer left an address.
     let (ok, err) = if !f.buyer_email.trim().is_empty() && state.mailer.is_some() {
-        match email_voucher(&state, &s, id, f.buyer_email.trim()).await {
+        match email_voucher(&state, s.brand_id, id, f.buyer_email.trim()).await {
             Ok(r) => (r, String::new()),
             Err(e) => (String::new(), e),
         }
@@ -595,9 +596,9 @@ pub async fn create_transfer(State(state): State<AppState>, s: Session, Form(f):
         return Err(AppError::Bad("Izdavatelj nije tvrtka ovog branda.".into()));
     }
     let paid = checkbox(&f.paid);
-    let id = create_voucher(&state, &s, &f, issuer, None, None, "transfer", Some(PaymentMethod::Transfer), paid).await?;
+    let id = create_voucher(&state, s.brand_id, Some(s.sub), &f, issuer, None, None, "transfer", Some(PaymentMethod::Transfer), paid).await?;
     if paid && !f.buyer_email.trim().is_empty() && state.mailer.is_some() {
-        if let Err(e) = email_voucher(&state, &s, id, f.buyer_email.trim()).await {
+        if let Err(e) = email_voucher(&state, s.brand_id, id, f.buyer_email.trim()).await {
             tracing::warn!(voucher = id, error = %e, "voucher e-mail failed");
         }
     }
@@ -822,17 +823,47 @@ pub async fn receipt_vouchers(pool: &PgPool, invoice_id: i64) -> AppResult<Vec<R
         .collect())
 }
 
-/// Active vouchers of a person — linked to them or loaded on their card:
-/// (sum, count). The cart shows it as a hint.
-pub async fn customer_balance(pool: &PgPool, brand_id: i64, customer_id: i64) -> AppResult<(Decimal, i64)> {
-    let (sum, n): (Option<Decimal>, i64) = sqlx::query_as(
-        "SELECT SUM(v.balance), COUNT(*) FROM vouchers v, customers c
-         WHERE c.id = $2 AND v.brand_id = $1 AND v.status = 'active' AND v.valid_until >= $3 AND v.balance > 0
-           AND (v.holder_customer_id = c.id
-                OR (c.loyalty_card_uid IS NOT NULL AND v.card_uid = upper(trim(c.loyalty_card_uid))))",
+/// Every customer row that is the same person as `customer_id`: the row itself
+/// plus active rows of the brand with the same name and the same e-mail or the
+/// same phone (last nine digits). Legacy imports left many people with several
+/// rows, and a web voucher lands on one of them — the till must find it whichever
+/// row the cashier picks or whichever card is scanned. Phones compare as the
+/// national number without +385 / trunk 0 ("+385 98 804 023" = "098804023").
+pub async fn person_ids(pool: &PgPool, brand_id: i64, customer_id: i64) -> AppResult<Vec<i64>> {
+    let rows: Vec<(i64,)> = sqlx::query_as(
+        "SELECT c2.id FROM customers c1
+           JOIN customers c2 ON c2.brand_id = c1.brand_id AND c2.active
+            AND (c2.id = c1.id
+                 OR (lower(trim(c2.name)) = lower(trim(c1.name))
+                     AND ((c1.email IS NOT NULL AND c1.email <> '' AND lower(trim(c2.email)) = lower(trim(c1.email)))
+                          OR (length(regexp_replace(regexp_replace(coalesce(c1.phone, ''), '\\D', '', 'g'), '^(385)?0*', '')) >= 8
+                              AND regexp_replace(regexp_replace(coalesce(c2.phone, ''), '\\D', '', 'g'), '^(385)?0*', '')
+                                  = regexp_replace(regexp_replace(coalesce(c1.phone, ''), '\\D', '', 'g'), '^(385)?0*', '')))))
+         WHERE c1.id = $2 AND c1.brand_id = $1",
     )
     .bind(brand_id)
     .bind(customer_id)
+    .fetch_all(pool)
+    .await?;
+    let mut ids: Vec<i64> = rows.into_iter().map(|(i,)| i).collect();
+    if ids.is_empty() {
+        ids.push(customer_id);
+    }
+    Ok(ids)
+}
+
+/// Active vouchers of a person — linked to them or loaded on their card:
+/// (sum, count). The cart shows it as a hint.
+pub async fn customer_balance(pool: &PgPool, brand_id: i64, customer_id: i64) -> AppResult<(Decimal, i64)> {
+    let ids = person_ids(pool, brand_id, customer_id).await?;
+    let (sum, n): (Option<Decimal>, i64) = sqlx::query_as(
+        "SELECT SUM(v.balance), COUNT(*) FROM vouchers v
+         WHERE v.brand_id = $1 AND v.status = 'active' AND v.valid_until >= $3 AND v.balance > 0
+           AND (v.holder_customer_id = ANY($2)
+                OR v.card_uid IN (SELECT upper(trim(loyalty_card_uid)) FROM customers WHERE id = ANY($2) AND loyalty_card_uid IS NOT NULL))",
+    )
+    .bind(brand_id)
+    .bind(&ids)
     .bind(today_zg())
     .fetch_one(pool)
     .await?;
@@ -886,7 +917,14 @@ pub async fn lookup(State(state): State<AppState>, s: Session, Query(q): Query<L
         total_raw: format!("{total:.2}"),
     };
     let today = today_zg();
-    let raw = q.code.trim();
+    // A scanned voucher QR carries the public verify URL — keep only the code.
+    let raw_in = q.code.trim();
+    // A scanned loyalty card carries https://studiomarcela.hr/loyalty/<UID>.
+    let raw = match (raw_in.rfind("/bon/"), raw_in.rfind("/loyalty/")) {
+        (Some(i), _) => raw_in[i + 5..].trim_matches('/'),
+        (None, Some(i)) => raw_in[i + 9..].trim_matches('/'),
+        (None, None) => raw_in,
+    };
     // 1) a voucher code; 2) a loyalty card (registry — registered to a person
     // or not); 3) the cart's customer. Vouchers are found by card and by person.
     let mut customer: Option<(i64, String, Option<String>)> = None;
@@ -934,16 +972,22 @@ pub async fn lookup(State(state): State<AppState>, s: Session, Query(q): Query<L
         return super::html(out);
     }
     if customer.is_some() || card.is_some() {
-        let cid = customer.as_ref().map(|c| c.0);
+        // The person = every duplicate row of them (same name + e-mail/phone), so
+        // a web voucher on one row is found from any row or from their card.
+        let persons: Vec<i64> = match customer.as_ref().map(|c| c.0) {
+            Some(cid) => person_ids(&state.pool, s.brand_id, cid).await?,
+            None => vec![],
+        };
         out.customer_name = customer.as_ref().map(|c| c.1.clone()).unwrap_or_default();
         out.card_uid = card.clone().unwrap_or_default();
         let rows: Vec<(i64,)> = sqlx::query_as(
             "SELECT id FROM vouchers WHERE brand_id = $1
-               AND (($2::bigint IS NOT NULL AND holder_customer_id = $2) OR ($4::text IS NOT NULL AND card_uid = $4))
+               AND (holder_customer_id = ANY($2) OR ($4::text IS NOT NULL AND card_uid = $4)
+                    OR card_uid IN (SELECT upper(trim(loyalty_card_uid)) FROM customers WHERE id = ANY($2) AND loyalty_card_uid IS NOT NULL))
                AND status = 'active' AND balance > 0 AND valid_until >= $3 ORDER BY valid_until, id",
         )
         .bind(s.brand_id)
-        .bind(cid)
+        .bind(&persons)
         .bind(today)
         .bind(&card)
         .fetch_all(&state.pool)
@@ -1266,12 +1310,12 @@ pub async fn potvrda(State(state): State<AppState>, s: Session, Path(id): Path<i
     Ok(crate::pdf::response(&name, bytes))
 }
 
-async fn email_voucher(state: &AppState, s: &Session, id: i64, to: &str) -> Result<String, String> {
+pub(crate) async fn email_voucher(state: &AppState, brand_id: i64, id: i64, to: &str) -> Result<String, String> {
     let Some(mailer) = state.mailer.as_ref() else {
         return Err("Slanje e-maila nije konfigurirano na poslužitelju.".into());
     };
-    let v = load_voucher(&state.pool, s.brand_id, id).await.map_err(|e| e.to_string())?;
-    let cfg = brand_cfg(&state.pool, s.brand_id).await.map_err(|e| e.to_string())?;
+    let v = load_voucher(&state.pool, brand_id, id).await.map_err(|e| e.to_string())?;
+    let cfg = brand_cfg(&state.pool, brand_id).await.map_err(|e| e.to_string())?;
     let (pdf_name, pdf) = voucher_pdf(state, &cfg, &v).map_err(|e| e.to_string())?;
     let footer = format!("{} · {} · OIB: {}", v.issuer_name, v.issuer_addr, v.issuer_oib);
     let result = crate::mailer::send_document(
@@ -1321,7 +1365,7 @@ pub struct EmailForm {
 
 pub async fn email_send(State(state): State<AppState>, s: Session, Path(id): Path<i64>, Form(f): Form<EmailForm>) -> AppResult<Html<String>> {
     s.require(s.role.can_sell() || s.role.can_view_reports())?;
-    match email_voucher(&state, &s, id, f.to.trim()).await {
+    match email_voucher(&state, s.brand_id, id, f.to.trim()).await {
         Ok(resp) => Ok(Html(format!(
             "<div class=\"alert ok\">Bon poslan na {} ({}).</div>",
             askama::filters::escape(askama::Html, f.to.trim()).map(|v| v.to_string()).unwrap_or_default(),
@@ -1738,7 +1782,7 @@ pub async fn activate(State(state): State<AppState>, s: Session, Path(id): Path<
     .await?;
     tx.commit().await?;
     if !v.buyer_email.is_empty() && state.mailer.is_some() {
-        if let Err(e) = email_voucher(&state, &s, id, &v.buyer_email).await {
+        if let Err(e) = email_voucher(&state, s.brand_id, id, &v.buyer_email).await {
             tracing::warn!(voucher = id, error = %e, "voucher e-mail failed");
         }
     }

@@ -346,8 +346,7 @@ pub fn receipt_bytes(r: &crate::handlers::invoices::Receipt, cfg: &PrinterCfg) -
         d.kv("Medjuzbroj", &format!("{} EUR", r.subtotal));
         d.kv("Popust", &format!("-{} EUR", r.discount));
     }
-    d.size(0x11).kv_big("UKUPNO", &format!("{} EUR", r.total));
-    d.size(0);
+    d.kv_big("UKUPNO", &format!("{} EUR", r.total));
     if !r.voucher_lines.is_empty() {
         for (label, amount, rest) in &r.voucher_lines {
             d.kv(label, &format!("{amount} EUR"));
@@ -358,7 +357,11 @@ pub fn receipt_bytes(r: &crate::handlers::invoices::Receipt, cfg: &PrinterCfg) -
         }
     }
     if !r.tip.is_empty() {
-        d.kv("Napojnica (nije u racunu)", &format!("{} EUR", r.tip));
+        // Shorter label on 58 mm paper so the amount is never clipped.
+        let label = if cfg.width < 42 { "Napojnica (izvan rn)" } else { "Napojnica (nije u racunu)" };
+        d.kv(label, &format!("{} EUR", r.tip));
+        // What the terminal / the drawer actually takes: receipt + tip.
+        d.bold(true).kv(&r.charge_label, &format!("{} EUR", r.charge)).bold(false);
     }
     if !r.tendered.is_empty() {
         d.kv("Uplaceno", &format!("{} EUR", r.tendered));
@@ -412,11 +415,21 @@ pub fn drawer_only_bytes(cfg: &PrinterCfg) -> Vec<u8> {
 
 impl Doc {
     /// kv() at double character size: the effective line width halves.
+    /// When the pair does not fit the halved line (58 mm paper = 32 columns,
+    /// so 16 at double width) it falls back to double height only, so
+    /// "UKUPNO 1.234,56 EUR" never gets clipped to "UKUP".
     fn kv_big(&mut self, left: &str, right: &str) -> &mut Self {
         let full = self.width;
-        self.width = full / 2;
+        let needed = left.chars().count() + right.chars().count() + 1;
+        if needed <= full / 2 {
+            self.size(0x11);
+            self.width = full / 2;
+        } else {
+            self.size(0x01);
+        }
         self.kv(left, right);
         self.width = full;
+        self.size(0);
         self
     }
 }
@@ -471,7 +484,7 @@ pub fn test_slip_bytes(t: &TestSlip, cfg: &PrinterCfg) -> Vec<u8> {
     d.rule();
     d.bold(true).line("Podebljano").bold(false);
     d.size(0x01).line("Dvostruka visina").size(0);
-    d.size(0x11).kv_big("UKUPNO", "12,34 EUR").size(0);
+    d.kv_big("UKUPNO", "12,34 EUR");
     d.rule();
     if !t.qr_data.is_empty() {
         d.align(Align::Center).qr(&t.qr_data, 5).align(Align::Left);
@@ -533,6 +546,36 @@ pub fn simple_doc_bytes(sd: &SimpleDoc, cfg: &PrinterCfg) -> Vec<u8> {
     d.finish(cfg)
 }
 
+/// Potvrda o napojnici: a short slip tying a tip to its receipt (printed
+/// when the tip is recorded after the sale; the terminal slip is stapled to it).
+pub fn tip_slip_bytes(t: &crate::handlers::invoices::TipSlip, cfg: &PrinterCfg) -> Vec<u8> {
+    let status = match t.state.as_str() {
+        "ok" => "Prijavljena Poreznoj upravi.",
+        "pending" => "Prijava Poreznoj upravi u tijeku.",
+        "error" => "Prijava Poreznoj upravi se ponavlja.",
+        _ => "",
+    };
+    let sd = SimpleDoc {
+        title: "POTVRDA O NAPOJNICI".into(),
+        header: vec![t.company.clone(), t.company_addr.clone(), format!("OIB: {}", t.company_oib), t.office.clone()],
+        meta: vec![
+            ("Uz racun br".into(), t.display_number.clone()),
+            ("Racun izdan".into(), t.issued.clone()),
+            ("Napojnica primljena".into(), t.recorded.clone()),
+            ("Operater".into(), t.operator.clone()),
+            ("Nacin placanja".into(), t.method.to_string()),
+        ],
+        items: vec![],
+        totals: vec![("NAPOJNICA".into(), format!("{} EUR", t.tip))],
+        footer: format!(
+            "Napojnica nije dio racuna i ne ulazi u promet.{}{}",
+            if status.is_empty() { String::new() } else { format!(" {status}") },
+            if t.jir.is_empty() { String::new() } else { format!(" JIR racuna: {}", t.jir) }
+        ),
+    };
+    simple_doc_bytes(&sd, cfg)
+}
+
 // ---------- register (cash drawer) report ----------
 
 pub struct RegisterReport {
@@ -568,8 +611,7 @@ pub fn register_report_bytes(r: &RegisterReport, cfg: &PrinterCfg) -> Vec<u8> {
         d.kv(&format!("{label} ({count})"), &format!("{amount} EUR"));
     }
     d.rule();
-    d.size(0x11).kv_big("UKUPNO", &format!("{} EUR", r.total));
-    d.size(0);
+    d.kv_big("UKUPNO", &format!("{} EUR", r.total));
     d.kv("Broj racuna", &r.invoice_count.to_string());
     if !r.tips.is_empty() {
         d.rule();

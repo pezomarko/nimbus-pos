@@ -170,6 +170,10 @@ pub fn service_invoice_path(state: &AppState, invoice_id: i64) -> String {
     format!("/print/invoice/{invoice_id}/{}", sign(&state.config.jwt_secret, &format!("invoice:{invoice_id}")))
 }
 
+pub fn service_tip_path(state: &AppState, invoice_id: i64) -> String {
+    format!("/print/tip/{invoice_id}/{}", sign(&state.config.jwt_secret, &format!("tip:{invoice_id}")))
+}
+
 pub fn service_register_path(state: &AppState, register_id: i64) -> String {
     let msg = format!("register:{register_id}:{}", today_zagreb());
     format!("/print/register/{register_id}/{}", sign(&state.config.jwt_secret, &msg))
@@ -217,6 +221,20 @@ pub async fn service_invoice(
     let receipt = super::invoices::load_receipt(&state, id).await?;
     let title = format!("Račun {}", receipt.display_number);
     let body = receipt.render().map_err(|e| AppError::Bad(e.to_string()))?;
+    super::html(PrintServicePage { title, body })
+}
+
+/// GET /print/tip/{id}/{sig} — potvrda o napojnici for the print-service app (no session).
+pub async fn service_tip(
+    State(state): State<AppState>,
+    Path((id, sig)): Path<(i64, String)>,
+) -> AppResult<Html<String>> {
+    if !sig_ok(&state.config.jwt_secret, &format!("tip:{id}"), &sig) {
+        return Err(AppError::NotFound);
+    }
+    let slip = super::invoices::load_tip_slip(&state, id).await?;
+    let title = format!("Napojnica uz račun {}", slip.display_number);
+    let body = slip.render().map_err(|e| AppError::Bad(e.to_string()))?;
     super::html(PrintServicePage { title, body })
 }
 
@@ -343,6 +361,77 @@ async fn invoice_in_brand(state: &AppState, s: &Session, id: i64) -> AppResult<(
         return Err(AppError::NotFound);
     }
     Ok(())
+}
+
+/// Print controls for the potvrda o napojnici of an invoice.
+pub async fn buttons_for_tip(state: &AppState, s: &Session, invoice_id: i64) -> AppResult<String> {
+    let cfg = load_printer(&state.pool, s.register_id).await?;
+    let bytes = if cfg.mode == "rawbt" {
+        let slip = super::invoices::load_tip_slip(state, invoice_id).await?;
+        escpos::tip_slip_bytes(&slip, &cfg)
+    } else {
+        Vec::new()
+    };
+    let service_href = if cfg.mode == "escpos_service" {
+        service_link(state, &service_tip_path(state, invoice_id))
+    } else {
+        String::new()
+    };
+    let tpl = PrintButtons {
+        auto: false,
+        label: "Ispiši potvrdu o napojnici".into(),
+        epos_addr: cfg.addr.clone().unwrap_or_default(),
+        mode: cfg.mode,
+        print_path: format!("/invoices/{invoice_id}/tip/print"),
+        escpos_path: format!("/invoices/{invoice_id}/tip/escpos"),
+        rawbt_href: if bytes.is_empty() {
+            String::new()
+        } else {
+            format!("rawbt:base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))
+        },
+        service_href,
+        browser_fallback: false,
+    };
+    tpl.render().map_err(|e| AppError::Bad(e.to_string()))
+}
+
+/// Raw ESC/POS stream of the potvrda o napojnici.
+pub async fn tip_escpos(
+    State(state): State<AppState>,
+    s: Session,
+    Path(id): Path<i64>,
+) -> AppResult<Response> {
+    invoice_in_brand(&state, &s, id).await?;
+    let cfg = load_printer(&state.pool, s.register_id).await?;
+    let slip = super::invoices::load_tip_slip(&state, id).await?;
+    Ok(escpos_response(escpos::tip_slip_bytes(&slip, &cfg)))
+}
+
+/// Server-side print of the potvrda o napojnici to the register's printer.
+pub async fn tip_print(
+    State(state): State<AppState>,
+    s: Session,
+    Path(id): Path<i64>,
+) -> AppResult<impl IntoResponse> {
+    invoice_in_brand(&state, &s, id).await?;
+    let cfg = load_printer(&state.pool, s.register_id).await?;
+    let slip = super::invoices::load_tip_slip(&state, id).await?;
+    let bytes = escpos::tip_slip_bytes(&slip, &cfg);
+    deliver(&state, &cfg, &format!("Napojnica uz račun {}", slip.display_number), bytes).await?;
+    Ok((super::toast("Potvrda o napojnici poslana na pisač."), Html(String::new())))
+}
+
+/// Browser-printable potvrda o napojnici (session-scoped).
+pub async fn tip_slip_page(
+    State(state): State<AppState>,
+    s: Session,
+    Path(id): Path<i64>,
+) -> AppResult<Html<String>> {
+    invoice_in_brand(&state, &s, id).await?;
+    let slip = super::invoices::load_tip_slip(&state, id).await?;
+    let title = format!("Napojnica uz račun {}", slip.display_number);
+    let body = slip.render().map_err(|e| AppError::Bad(e.to_string()))?;
+    super::html(PrintServicePage { title, body })
 }
 
 pub fn escpos_response(bytes: Vec<u8>) -> Response {

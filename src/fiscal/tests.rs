@@ -45,7 +45,6 @@ fn test_invoice() -> FiscalInvoice {
         payment: PaymentMethod::Cash,
         operator_oib: "98765432109".into(),
         late_delivery: false,
-        tip: None,
     }
 }
 
@@ -125,25 +124,40 @@ fn signed_xml_verifies_and_has_expected_shape() {
 }
 
 #[test]
-fn tip_is_reported_but_stays_out_of_zki_and_total() {
+fn tip_goes_out_as_its_own_message_not_inside_the_receipt() {
     let ctx = test_context();
-    let mut inv = test_invoice();
-    let zki_without = compute_zki(&ctx, &inv).unwrap();
-    inv.tip = Some((dec!(2.00), PaymentMethod::Card));
-    // ZKI ignores the tip: same signature input either way.
-    assert_eq!(compute_zki(&ctx, &inv).unwrap(), zki_without);
+    let inv = test_invoice();
+    let zki = compute_zki(&ctx, &inv).unwrap();
     let msg_id = uuid::Uuid::new_v4();
-    let xml = build_racun_zahtjev(&ctx, &inv, &zki_without, &msg_id);
-    assert!(xml.contains(
-        "<tns:Napojnica><tns:iznosNapojnice>2.00</tns:iznosNapojnice>\
-<tns:nacinPlacanjaNapojnice>K</tns:nacinPlacanjaNapojnice></tns:Napojnica>"
-    ));
+    // The receipt message never carries a tip (spec §2.3: separate method).
+    let racun = build_racun_zahtjev(&ctx, &inv, &zki, &msg_id);
+    assert!(!racun.contains("Napojnica"));
+    assert!(racun.contains("<tns:IznosUkupno>125.50</tns:IznosUkupno>"));
+
+    let tip = FiscalTip { amount: dec!(2.00), method: PaymentMethod::Card };
+    let xml = build_napojnica_zahtjev(&ctx, &inv, &zki, &tip, &msg_id);
+    assert!(xml.starts_with(&format!("<tns:NapojnicaZahtjev xmlns:tns=\"{NS_F73}\" Id=\"NapojnicaZahtjev\">")));
+    // Same receipt data as the fiscalized receipt (CIS compares: s010).
+    assert!(xml.contains("<tns:BrOznRac>17</tns:BrOznRac>"));
     assert!(xml.contains("<tns:IznosUkupno>125.50</tns:IznosUkupno>"));
-    // The element sits after NakDost, at the end of Racun.
-    assert!(xml.contains("</tns:NakDost><tns:Napojnica>"));
-    // No tip → no element.
-    inv.tip = None;
-    assert!(!build_racun_zahtjev(&ctx, &inv, &zki_without, &msg_id).contains("Napojnica"));
+    assert!(xml.contains(&format!("<tns:ZastKod>{zki}</tns:ZastKod>")));
+    // The tip element sits after NakDost, at the end of Racun, and the
+    // total is untouched by it.
+    assert!(xml.contains(
+        "</tns:NakDost><tns:Napojnica><tns:iznosNapojnice>2.00</tns:iznosNapojnice>\
+<tns:nacinPlacanjaNapojnice>K</tns:nacinPlacanjaNapojnice></tns:Napojnica></tns:Racun>"
+    ));
+    // Signs like the receipt message (enveloped, referenced by Id).
+    let signed = xmldsig::sign_enveloped(&xml, "NapojnicaZahtjev", &ctx.key, &ctx.cert).unwrap();
+    assert!(signed.contains("<Reference URI=\"#NapojnicaZahtjev\">"));
+    assert!(signed.ends_with("</Signature></tns:NapojnicaZahtjev>"));
+}
+
+#[test]
+fn tip_window_is_two_calendar_days() {
+    assert!(tip_window_open(Utc::now()));
+    assert!(tip_window_open(Utc::now() - chrono::Duration::hours(47)));
+    assert!(!tip_window_open(Utc::now() - chrono::Duration::days(3)));
 }
 
 #[test]

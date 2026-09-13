@@ -229,7 +229,7 @@ async fn panel_html(state: &AppState, s: &Session, t: &Target, headers: &HeaderM
         office_name: t.office.clone(),
         company_name: t.company.clone(),
         foreign: t.foreign,
-        can_edit: s.role.can_manage_catalog(),
+        can_edit: true, // own device always; foreign registers already passed resolve()
         q: t.q.clone(),
         mode_label: mode_label(&cfg),
         mode: raw.mode.clone(),
@@ -383,9 +383,9 @@ pub async fn save_settings(
     headers: HeaderMap,
     Form(f): Form<SettingsForm>,
 ) -> AppResult<impl IntoResponse> {
-    // Office managers may fix the printer on their own device; other
-    // registers stay admin-only (enforced in resolve()).
-    s.require(s.role.can_manage_catalog())?;
+    // Anyone may fix the printer on their own device (Pezo, 13.9.2026: the
+    // salon tablets log in as cashiers); other registers stay admin-only
+    // (enforced in resolve()).
     let t = resolve(&state, &s, Some(f.register_id)).await?;
 
     if !MODES.contains(&f.printer_mode.as_str()) {

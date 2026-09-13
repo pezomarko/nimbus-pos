@@ -1,7 +1,10 @@
 use argon2::password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use argon2::Argon2;
-use axum::extract::FromRequestParts;
+use axum::extract::{FromRequestParts, Request, State};
+use axum::http::header::SET_COOKIE;
 use axum::http::request::Parts;
+use axum::middleware::Next;
+use axum::response::Response;
 use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
 use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
@@ -10,7 +13,11 @@ use crate::error::AppError;
 use crate::AppState;
 
 pub const COOKIE: &str = "nimbus_auth";
-const TOKEN_HOURS: i64 = 13; // covers a full shift; stateless, so no server-side session
+/// Sessions are effectively indefinite (Pezo, 13.9.2026: tablets must not log
+/// out every morning). Revocation is per request instead: the extractor checks
+/// that the signed-in account and the current operator are still active and
+/// that the account's `session_epoch` has not moved (bumped on password change).
+const TOKEN_HOURS: i64 = 24 * 365 * 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, sqlx::Type)]
 #[sqlx(type_name = "user_role", rename_all = "lowercase")]
@@ -55,6 +62,26 @@ impl Role {
     pub fn can_sell(&self) -> bool {
         matches!(self, Role::Admin | Role::Owner | Role::Manager | Role::Cashier)
     }
+    /// Privilege rank — higher means more rights. Used so that "Tko prodaje?"
+    /// can never hand a session a role above the account that logged in.
+    pub fn rank(&self) -> u8 {
+        match self {
+            Role::Admin => 4,
+            Role::Owner => 3,
+            Role::Manager => 2,
+            Role::Cashier => 1,
+            Role::Accountant => 0,
+        }
+    }
+    /// Selling roles that a login with this role may switch to as operator:
+    /// the same rank or below, never up (an admin is reachable only through
+    /// the admin's own login).
+    pub fn switchable_roles(&self) -> Vec<Role> {
+        [Role::Admin, Role::Owner, Role::Manager, Role::Cashier]
+            .into_iter()
+            .filter(|r| r.rank() <= self.rank())
+            .collect()
+    }
 }
 
 /// The authenticated session — everything needed per-request without a DB hit.
@@ -76,6 +103,23 @@ pub struct Session {
     /// Avatar palette index (`.av-N`); `default` keeps pre-avatar cookies valid.
     #[serde(default)]
     pub avatar_tone: u8,
+    /// The account that authenticated (a salon login, an admin…); `sub` may
+    /// be a switched-in operator. 0 = same as `sub` (pre-field cookies).
+    #[serde(default)]
+    pub login_sub: i64,
+    /// Role of the account that authenticated; the operator switch can only
+    /// go to this rank or below. `None` = pre-field cookies (use `role`).
+    #[serde(default)]
+    pub login_role: Option<Role>,
+    /// Set when the signed-in account is a cashier with a home office (the
+    /// salon logins): the session can never move to another office, and a
+    /// switched-in operator never lifts it above cashier rights. Receipts
+    /// issued from salon A's tablet are always salon A's.
+    #[serde(default)]
+    pub office_locked: bool,
+    /// `users.session_epoch` of the signed-in account at login time.
+    #[serde(default)]
+    pub epoch: i32,
     pub exp: i64,
 }
 
@@ -87,6 +131,22 @@ pub fn is_oib(v: &str) -> bool {
 impl Session {
     pub fn require(&self, ok: bool) -> Result<(), AppError> {
         if ok { Ok(()) } else { Err(AppError::Forbidden) }
+    }
+
+    /// Id of the account that logged in (see `login_sub`).
+    pub fn login_id(&self) -> i64 {
+        if self.login_sub == 0 { self.sub } else { self.login_sub }
+    }
+
+    /// Role of the account that logged in (see `login_role`).
+    pub fn login_role(&self) -> Role {
+        self.login_role.unwrap_or(self.role)
+    }
+
+    /// The role a switched-in operator gets on this session: a locked (salon)
+    /// session stays at cashier rights whoever is selling.
+    pub fn effective_role(&self, operator_role: Role) -> Role {
+        if self.office_locked { Role::Cashier } else { operator_role }
     }
 
     /// The operator's OIB as fiskalizacija needs it (`OibOper`, 11 digits).
@@ -124,13 +184,46 @@ impl FromRequestParts<AppState> for Session {
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
         let jar = CookieJar::from_headers(&parts.headers);
         let token = jar.get(COOKIE).map(|c| c.value().to_string()).ok_or(AppError::Unauthorized)?;
-        decode::<Session>(
+        let mut s = decode::<Session>(
             &token,
             &DecodingKey::from_secret(state.config.jwt_secret.as_bytes()),
             &Validation::default(),
         )
         .map(|d| d.claims)
-        .map_err(|_| AppError::Unauthorized)
+        .map_err(|_| AppError::Unauthorized)?;
+        // Long-lived cookies need a live check: both the signed-in account and
+        // the current operator must still be active, and the account's epoch
+        // must match (a password change signs every device of it out).
+        let login_id = s.login_id();
+        let rows: Vec<(i64, bool, i32)> =
+            sqlx::query_as("SELECT id, active, session_epoch FROM users WHERE id = ANY($1)")
+                .bind(vec![s.sub, login_id])
+                .fetch_all(&state.pool)
+                .await
+                .map_err(|_| AppError::Unauthorized)?;
+        let ok = |id: i64| rows.iter().find(|r| r.0 == id).is_some_and(|r| r.1);
+        let epoch_ok = rows.iter().find(|r| r.0 == login_id).is_some_and(|r| r.2 == s.epoch);
+        if !(ok(s.sub) && ok(login_id) && epoch_ok) {
+            return Err(AppError::Unauthorized);
+        }
+        // A register can be retired while a tablet stays signed in (13.9.2026:
+        // the salons went back to Blagajna 4 to continue the wshp numbering).
+        // Sell on the office's active register, never on a retired one.
+        let reg: Option<(i64,)> = sqlx::query_as(
+            "SELECT r.id FROM registers r
+             WHERE r.office_id = $2 AND r.active
+             ORDER BY (r.id = $1) DESC, r.device_code
+             LIMIT 1",
+        )
+        .bind(s.register_id)
+        .bind(s.office_id)
+        .fetch_optional(&state.pool)
+        .await
+        .map_err(|_| AppError::Unauthorized)?;
+        if let Some((rid,)) = reg {
+            s.register_id = rid;
+        }
+        Ok(s)
     }
 }
 
@@ -148,6 +241,46 @@ pub fn issue_cookie(state: &AppState, mut session: Session) -> Result<Cookie<'st
     cookie.set_same_site(SameSite::Lax);
     cookie.set_max_age(time_dur(TOKEN_HOURS));
     Ok(cookie)
+}
+
+/// Sliding refresh (router middleware): a request that carries a valid
+/// cookie with less than half of `TOKEN_HOURS` left gets a fresh cookie on
+/// the response, unless the handler set one itself (login, logout, switch).
+/// This turns the old short-lived cookies into indefinite sessions on their
+/// next request instead of forcing one more login. Revocation is unaffected:
+/// the re-issued claims keep `sub`/`login_sub`/`epoch`, so the per-request
+/// DB check in the extractor still applies to them.
+pub async fn refresh_cookie(State(state): State<AppState>, req: Request, next: Next) -> Response {
+    let token = CookieJar::from_headers(req.headers()).get(COOKIE).map(|c| c.value().to_string());
+    let mut resp = next.run(req).await;
+    let Some(token) = token else { return resp };
+    // Errors, the handler's own cookies (login/logout/switch) and the
+    // extractor's "not signed in" redirect (a revoked cookie) never refresh.
+    let to_login = resp
+        .headers()
+        .get(axum::http::header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|l| l.starts_with("/login"));
+    if resp.status().is_client_error() || resp.status().is_server_error() || to_login || resp.headers().contains_key(SET_COOKIE) {
+        return resp;
+    }
+    let Ok(data) = decode::<Session>(
+        &token,
+        &DecodingKey::from_secret(state.config.jwt_secret.as_bytes()),
+        &Validation::default(),
+    ) else {
+        return resp;
+    };
+    let remaining = data.claims.exp - chrono::Utc::now().timestamp();
+    if remaining >= TOKEN_HOURS * 3600 / 2 {
+        return resp;
+    }
+    if let Ok(cookie) = issue_cookie(&state, data.claims) {
+        if let Ok(v) = cookie.to_string().parse() {
+            resp.headers_mut().append(SET_COOKIE, v);
+        }
+    }
+    resp
 }
 
 fn time_dur(hours: i64) -> time::Duration {

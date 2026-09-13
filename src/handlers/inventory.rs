@@ -165,7 +165,7 @@ async fn main_fragment(state: &AppState, s: &Session, q: ListQuery) -> AppResult
 
     Ok(MainFragment {
         low_only: q.low,
-        can_adjust: s.role.can_manage_catalog(),
+        can_adjust: s.role.can_sell() || s.role.can_manage_catalog(),
         rows: rows
             .into_iter()
             .map(|(id, name, stock, desired, value)| StockRow {
@@ -249,7 +249,7 @@ pub async fn adjust_dialog(
     s: Session,
     Query(p): Query<DialogQuery>,
 ) -> AppResult<Html<String>> {
-    s.require(s.role.can_manage_catalog())?;
+    s.require(s.role.can_sell() || s.role.can_manage_catalog())?;
     let row: Option<(String, String, Option<Decimal>)> = sqlx::query_as(
         "SELECT p.name, p.unit, op.stock
          FROM products p
@@ -292,7 +292,7 @@ pub async fn adjust(
     s: Session,
     Form(f): Form<AdjustForm>,
 ) -> AppResult<impl IntoResponse> {
-    s.require(s.role.can_manage_catalog())?;
+    s.require(s.role.can_sell() || s.role.can_manage_catalog())?;
     let delta: Decimal = f
         .delta
         .trim()

@@ -72,6 +72,7 @@
         {% if s.role.can_sell() || s.role.can_view_reports() %}<a class="quick" href="/bonovi"><svg class="ic"><use href="#i-gift"/></svg><span>Poklon bonovi</span></a>{% endif %}
         <a class="quick" href="/orders"><svg class="ic"><use href="#i-truck"/></svg><span>Naruči robu{% if open_orders > 0 %} <span class="badge info">{{ open_orders }}</span>{% endif %}</span></a>
         <a class="quick" href="/inventory"><svg class="ic"><use href="#i-clipboard"/></svg><span>Zalihe{% if low_stock > 0 %} <span class="badge warn">{{ low_stock }} nisko</span>{% endif %}</span></a>
+        {% if s.role.can_sell() || s.role.can_manage_catalog() %}<a class="quick" href="/inventory/count"><svg class="ic"><use href="#i-check"/></svg><span>Inventura</span></a>{% endif %}
       </div>
     </div>
   </div>

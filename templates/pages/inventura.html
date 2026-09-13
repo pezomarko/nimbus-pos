@@ -1,30 +1,277 @@
 {% extends "shell.html" %}
 {% block title %}Inventura — Nimbus POS{% endblock %}
 {% block content %}
-<a class="back" href="/docs"><svg class="ic"><use href="#i-arrow-left"/></svg> Dokumenti</a>
-<div class="page-head"><div><h1>Inventura</h1><div class="sub">{{ s.office_name }}</div></div></div>
-<p class="muted">Unesite stvarno izbrojene količine. Prazno polje = artikl se preskače.
-Razlike se knjiže kao korekcije zalihe, a cijeli popis se arhivira kao dokument Inventura.</p>
-<form method="post" action="/inventory/count">
-  <div class="card table-wrap" style="max-height:65vh;overflow-y:auto">
-    <table class="data">
-      <thead><tr><th>Proizvod</th><th class="num">Knjižno stanje</th><th class="num" style="width:140px">Izbrojeno</th></tr></thead>
-      <tbody>
-        {% for r in rows %}
-        <tr>
-          <td>{{ r.1 }}<input type="hidden" name="cp" value="{{ r.0 }}"></td>
-          <td class="num">{{ r.2 }}</td>
-          <td class="num"><input name="cq" inputmode="decimal" placeholder="{{ r.2 }}" style="text-align:right"></td>
-        </tr>
-        {% endfor %}
-        {% if rows.is_empty() %}<tr><td colspan="3" class="muted">Nema proizvoda u poslovnici.</td></tr>{% endif %}
-      </tbody>
-    </table>
+<div class="inv" id="inv" data-office="{{ s.office_id }}">
+
+<header class="inv-head">
+  <div class="inv-head-top">
+    <div class="inv-title">
+      <a class="back" href="/inventory"><svg class="ic"><use href="#i-arrow-left"/></svg> Zalihe</a>
+      <h1>Inventura <span class="inv-office">{{ s.office_name }}</span></h1>
+    </div>
+    <div class="inv-head-actions">
+      <div class="inv-progress" title="Uneseno artikala u ovoj kartici"><b id="inv-cnt">0</b><span class="inv-of">/ <span id="inv-total">0</span></span></div>
+      <button type="button" class="btn success inv-finish" id="inv-review-btn" onclick="invReview()"><svg class="ic"><use href="#i-check"/></svg><span>Zaključi</span></button>
+    </div>
   </div>
-  <div class="card">
-    <label class="field"><span>Napomena</span><input name="note" placeholder="npr. godišnja inventura"></label>
-    <button class="btn success lg" type="submit"
-            onclick="return confirm('Proknjižiti inventuru? Razlike će korigirati zalihu.')"><svg class="ic"><use href="#i-check"/></svg> Zaključi inventuru</button>
+
+  <div class="inv-head-tools">
+    <div class="seg inv-seg" role="tablist">
+      <button type="button" class="sel" role="tab" data-p="retail" onclick="invScope('retail')">Prodajni <span class="n">{{ n_retail }}</span></button>
+      <button type="button" role="tab" data-p="salon" onclick="invScope('salon')">Profesionalni <span class="n">{{ n_salon }}</span></button>
+    </div>
+    <label class="search-field inv-search" id="inv-search"><svg class="ic"><use href="#i-search"/></svg>
+      <input id="inv-q" type="search" placeholder="Naziv, šifra ili barkod" autocomplete="off" oninput="invFilter()"></label>
+    <button type="button" class="inv-search-btn" id="inv-search-btn" aria-label="Pretraga" onclick="invSearchToggle()"><svg class="ic"><use href="#i-search"/></svg></button>
   </div>
+
+  <div class="inv-chips" id="inv-chips">
+    <button type="button" class="chip sel" data-g="all" onclick="invChip(this)">Sve <span class="n"></span></button>
+    {% for g in groups %}
+    <button type="button" class="chip g-{{ g.color }}" data-g="{{ g.id }}" data-nr="{{ g.n_retail }}" data-ns="{{ g.n_salon }}" onclick="invChip(this)"><span class="chip-dot"></span>{{ g.name }} <span class="n"></span></button>
+    {% endfor %}
+    <button type="button" class="chip inv-chip-todo" data-g="todo" onclick="invChip(this)"><svg class="ic"><use href="#i-filter"/></svg>Bez unosa <span class="n" id="inv-todo"></span></button>
+  </div>
+  <div class="inv-track" aria-hidden="true"><div class="inv-fill" id="inv-fill"></div></div>
+</header>
+
+<form id="inv-form" method="post" action="/inventory/count" onsubmit="return invSubmit(event)">
+  <div class="inv-list" id="inv-list">
+    {% for r in rows %}
+    {% if r.sec %}<div class="inv-sec g-{{ r.color }}" data-g="{{ r.group_id }}"><span class="chip-dot"></span>{{ r.group }}</div>{% endif %}
+    <div class="inv-row g-{{ r.color }}" data-id="{{ r.id }}" data-g="{{ r.group_id }}" data-p="{{ r.scope }}" data-s="{{ r.search }}" data-name="{{ r.name }}" data-book="{{ r.book }}">
+      {% if let Some(v) = r.img_v %}
+      <button type="button" class="inv-pic" onclick="invZoom({{ r.id }}, {{ v }}, this.closest('.inv-row').dataset.name)" aria-label="Povećaj sliku">
+        <img src="/products/{{ r.id }}/image?size=thumb&v={{ v }}" alt="" loading="lazy" decoding="async" draggable="false">
+      </button>
+      {% else %}
+      <div class="inv-pic inv-pic-empty"><span class="inv-label">{{ r.label }}</span></div>
+      {% endif %}
+      <div class="inv-info">
+        <div class="inv-name">{{ r.name }}</div>
+        <div class="inv-meta">{% if !r.sku.is_empty() %}<span class="inv-sku">{{ r.sku }}</span>{% endif %}<span class="inv-book-sm">Knjižno <b>{{ r.book }}</b> <span class="inv-delta"></span></span></div>
+      </div>
+      <div class="inv-book"><span class="inv-book-lbl">Knjižno</span><span class="inv-book-val">{{ r.book }} <small>{{ r.unit }}</small></span><span class="inv-delta"></span></div>
+      <div class="inv-qty">
+        <button type="button" class="inv-step" data-d="-1" aria-label="Manje" tabindex="-1"><svg class="ic"><use href="#i-minus"/></svg></button>
+        <input type="hidden" name="cp" value="{{ r.id }}">
+        <input class="inv-in" name="cq" inputmode="decimal" placeholder="–" autocomplete="off" enterkeyhint="next" aria-label="Izbrojeno {{ r.name }}">
+        <button type="button" class="inv-step" data-d="1" aria-label="Više" tabindex="-1"><svg class="ic"><use href="#i-plus"/></svg></button>
+      </div>
+    </div>
+    {% endfor %}
+    {% if rows.is_empty() %}<div class="empty"><svg class="ic"><use href="#i-package"/></svg><strong>Nema proizvoda u poslovnici</strong>Asortiman se dodjeljuje u Proizvodima.</div>{% endif %}
+    <div class="empty" id="inv-none" hidden><svg class="ic"><use href="#i-check"/></svg><strong id="inv-none-t">Ništa ne odgovara</strong><span id="inv-none-s">Promijenite pretragu ili grupu.</span></div>
+  </div>
+
+  <dialog id="inv-review" class="dlg-dismiss ctx-dlg dlg-wide inv-review">
+    <div class="dlg-head"><h3>Zaključenje inventure</h3></div>
+    <button class="dlg-close" type="button" onclick="this.closest('dialog').close()" aria-label="Zatvori">×</button>
+    <div class="dlg-body" tabindex="-1">
+      <div class="inv-review-stats" id="inv-review-stats"></div>
+      <div class="inv-review-opts">
+        <label class="check"><input type="checkbox" name="zero_retail" value="1" id="inv-zero-r" onchange="invReviewRender()"> Prodajni artikli bez unosa = 0 <span class="muted">(potpuni popis police)</span></label>
+        {% if n_salon > 0 %}<label class="check"><input type="checkbox" name="zero_salon" value="1" id="inv-zero-s" onchange="invReviewRender()"> Profesionalni artikli bez unosa = 0</label>{% endif %}
+      </div>
+      <div class="table-wrap inv-review-wrap">
+        <table class="data"><thead><tr><th>Proizvod</th><th class="num">Knjižno</th><th class="num">Izbrojeno</th><th class="num">Razlika</th></tr></thead>
+        <tbody id="inv-review-rows"></tbody></table>
+      </div>
+      <label class="field" style="margin-top:.8rem"><span>Napomena</span><input name="note" placeholder="npr. mjesečna inventura, popisala Ana"></label>
+      <p class="muted inv-review-note">Razlike se trajno knjiže u povijest zalihe s vašim imenom; cijeli popis se arhivira kao dokument Inventura.</p>
+      <div class="form-row">
+        <button class="btn secondary" type="button" onclick="document.getElementById('inv-review').close()">Natrag na popis</button>
+        <button class="btn success" type="submit"><svg class="ic"><use href="#i-check"/></svg> Zaključi inventuru</button>
+      </div>
+    </div>
+  </dialog>
 </form>
+
+<dialog id="inv-zoom" class="dlg-dismiss ctx-dlg inv-zoom" onclick="this.close()">
+  <button class="dlg-close" type="button" aria-label="Zatvori">×</button>
+  <img id="inv-zoom-img" src="" alt="">
+  <div class="inv-zoom-name" id="inv-zoom-name"></div>
+</dialog>
+</div>
+
+<script>
+(function () {
+  const KEY = 'nimbus_inv_{{ s.office_id }}';
+  const list = document.getElementById('inv-list');
+  const rows = Array.from(list.querySelectorAll('.inv-row'));
+  const secs = Array.from(list.querySelectorAll('.inv-sec'));
+  const $ = id => document.getElementById(id);
+  let scope = 'retail', group = 'all';
+  if (!rows.some(r => r.dataset.p === 'retail') && rows.some(r => r.dataset.p === 'salon')) scope = 'salon';
+
+  const parse = v => { v = String(v ?? '').trim().replace(',', '.'); if (v === '') return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
+  const fmt = n => Number.isInteger(n) ? String(n) : String(Math.round(n * 1000) / 1000).replace('.', ',');
+  const esc = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const inScope = r => r.dataset.p === scope;
+
+  function load() { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) { return {}; } }
+  function save() {
+    const d = {};
+    rows.forEach(r => { const v = r.querySelector('.inv-in').value.trim(); if (v !== '') d[r.dataset.id] = v; });
+    try { localStorage.setItem(KEY, JSON.stringify(d)); } catch (e) {}
+  }
+  function refresh(r) {
+    const inp = r.querySelector('.inv-in');
+    const n = parse(inp.value);
+    const typed = inp.value.trim() !== '';
+    const done = typed && n !== null;
+    r.classList.toggle('done', done);
+    r.classList.toggle('bad', typed && n === null);
+    const book = parse(r.dataset.book) ?? 0;
+    const d = done ? n - book : 0;
+    r.classList.toggle('diff', done && d !== 0);
+    r.querySelectorAll('.inv-delta').forEach(el => {
+      el.textContent = d === 0 ? '' : (d > 0 ? '+' : '−') + fmt(Math.abs(d));
+      el.classList.toggle('up', d > 0);
+      el.classList.toggle('dn', d < 0);
+    });
+  }
+  function counts() {
+    const vis = rows.filter(inScope);
+    const done = vis.filter(r => r.classList.contains('done')).length;
+    const total = vis.length;
+    $('inv-cnt').textContent = done;
+    $('inv-total').textContent = total;
+    $('inv-todo').textContent = total - done;
+    $('inv-fill').style.width = (total ? Math.round(done / total * 100) : 0) + '%';
+    $('inv-fill').classList.toggle('full', total > 0 && done === total);
+    const allDone = rows.filter(r => r.classList.contains('done')).length;
+    $('inv-review-btn').querySelector('span').textContent = allDone ? 'Zaključi (' + allDone + ')' : 'Zaključi';
+    if (group === 'todo') window.invFilter();
+  }
+  function chips() {
+    const key = scope === 'salon' ? 'ns' : 'nr';
+    let all = 0;
+    document.querySelectorAll('#inv-chips .chip[data-nr]').forEach(c => {
+      const n = Number(c.dataset[key] || 0);
+      all += n;
+      c.hidden = n === 0;
+      c.querySelector('.n').textContent = n;
+      if (n === 0 && c.classList.contains('sel')) { c.classList.remove('sel'); group = 'all'; document.querySelector('#inv-chips .chip[data-g=all]').classList.add('sel'); }
+    });
+    document.querySelector('#inv-chips .chip[data-g=all] .n').textContent = all;
+  }
+
+  window.invFilter = function () {
+    const q = $('inv-q').value.trim().toLowerCase();
+    let shown = 0;
+    const seen = new Set();
+    rows.forEach(r => {
+      const okS = inScope(r);
+      const okG = group === 'all' || (group === 'todo' ? !r.classList.contains('done') : r.dataset.g === group);
+      const okQ = !q || r.dataset.s.includes(q);
+      const show = okS && okG && okQ;
+      r.hidden = !show;
+      if (show) { shown++; seen.add(r.dataset.g); }
+    });
+    secs.forEach(s => { s.hidden = !seen.has(s.dataset.g) || !!q; });
+    const none = $('inv-none');
+    none.hidden = shown > 0 || rows.length === 0;
+    if (group === 'todo' && !q) { $('inv-none-t').textContent = 'Sve je uneseno'; $('inv-none-s').textContent = 'Svaki artikl u ovoj kartici ima količinu.'; }
+    else { $('inv-none-t').textContent = 'Ništa ne odgovara'; $('inv-none-s').textContent = 'Promijenite pretragu ili grupu.'; }
+  };
+  window.invChip = function (btn) {
+    document.querySelectorAll('#inv-chips .chip').forEach(c => c.classList.toggle('sel', c === btn));
+    group = btn.dataset.g;
+    window.invFilter();
+  };
+  window.invScope = function (p) {
+    scope = p;
+    document.querySelectorAll('.inv-seg button').forEach(b => b.classList.toggle('sel', b.dataset.p === p));
+    document.getElementById('inv').dataset.scope = p;
+    chips(); counts(); window.invFilter();
+    window.scrollTo({ top: 0 });
+  };
+  window.invSearchToggle = function () {
+    const box = $('inv-search');
+    const open = box.classList.toggle('open');
+    if (open) $('inv-q').focus(); else { $('inv-q').value = ''; window.invFilter(); }
+  };
+
+  list.addEventListener('click', e => {
+    const b = e.target.closest('.inv-step');
+    if (!b) return;
+    const r = b.closest('.inv-row');
+    const inp = r.querySelector('.inv-in');
+    const cur = parse(inp.value);
+    const d = Number(b.dataset.d);
+    const next = cur === null ? (d > 0 ? 1 : 0) : Math.max(0, cur + d);
+    inp.value = fmt(next);
+    refresh(r); counts(); save();
+    if (navigator.vibrate) navigator.vibrate(8);
+  });
+  list.addEventListener('input', e => {
+    if (!e.target.classList.contains('inv-in')) return;
+    refresh(e.target.closest('.inv-row')); counts(); save();
+  });
+  list.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' || !e.target.classList.contains('inv-in')) return;
+    e.preventDefault();
+    const vis = rows.filter(r => !r.hidden);
+    const i = vis.indexOf(e.target.closest('.inv-row'));
+    const nx = vis[i + 1];
+    if (nx) { const n = nx.querySelector('.inv-in'); n.focus(); n.select(); nx.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+    else e.target.blur();
+  });
+  list.addEventListener('focusin', e => { if (e.target.classList.contains('inv-in')) e.target.select(); });
+
+  window.invZoom = function (id, v, name) {
+    $('inv-zoom-img').src = '/products/' + id + '/image?size=large&v=' + v;
+    $('inv-zoom-name').textContent = name;
+    $('inv-zoom').showModal();
+  };
+
+  window.invReviewRender = function () {
+    const zr = $('inv-zero-r').checked;
+    const zs = $('inv-zero-s') ? $('inv-zero-s').checked : false;
+    const tb = $('inv-review-rows');
+    let html = '', counted = 0, diffs = 0, zeroed = 0, plus = 0, minus = 0;
+    rows.forEach(r => {
+      const inp = r.querySelector('.inv-in');
+      let n = parse(inp.value);
+      const empty = inp.value.trim() === '';
+      if (empty) { if (!(r.dataset.p === 'salon' ? zs : zr)) return; n = 0; zeroed++; }
+      if (n === null) return;
+      counted++;
+      const book = parse(r.dataset.book) ?? 0;
+      const d = n - book;
+      if (d !== 0) diffs++;
+      if (d > 0) plus += d; else minus -= d;
+      const cls = d > 0 ? 'inv-up' : (d < 0 ? 'inv-dn' : 'muted');
+      html += '<tr' + (empty ? ' class="muted"' : '') + '><td>' + esc(r.dataset.name) + '</td><td class="num">' + fmt(book) + '</td><td class="num"><b>' + fmt(n) + '</b></td><td class="num ' + cls + '">' + (d > 0 ? '+' : '') + fmt(d) + '</td></tr>';
+    });
+    tb.innerHTML = html || '<tr><td colspan="4" class="muted">Nijedna količina nije unesena.</td></tr>';
+    const stat = (v, l, cls) => '<div class="inv-stat ' + (cls || '') + '"><b>' + v + '</b><span>' + l + '</span></div>';
+    $('inv-review-stats').innerHTML =
+      stat(counted, 'u popisu') + stat(diffs, 's razlikom', diffs ? 'warn' : '') + stat((plus ? '+' : '') + fmt(plus), 'višak', plus ? 'up' : '') + stat((minus ? '−' : '') + fmt(minus), 'manjak', minus ? 'dn' : '') +
+      (zeroed ? stat(zeroed, 'bez unosa → 0') : '') + stat(rows.length - counted, 'bez unosa, preskače se');
+    document.querySelector('#inv-review button[type=submit]').disabled = counted === 0;
+  };
+  window.invReview = function () {
+    const bad = rows.find(r => r.classList.contains('bad'));
+    if (bad) { if (bad.dataset.p !== scope) window.invScope(bad.dataset.p); bad.hidden = false; bad.scrollIntoView({ block: 'center' }); bad.querySelector('.inv-in').focus(); return; }
+    window.invReviewRender();
+    $('inv-review').showModal();
+  };
+  window.invSubmit = function () {
+    try { localStorage.removeItem(KEY); } catch (e) {}
+    document.querySelector('#inv-review button[type=submit]').disabled = true;
+    return true;
+  };
+
+  // Restore an unfinished count of this office (phone locked, page reloaded).
+  const draft = load();
+  let restored = 0;
+  rows.forEach(r => { const v = draft[r.dataset.id]; if (v !== undefined) { r.querySelector('.inv-in').value = v; restored++; } refresh(r); });
+  document.querySelectorAll('.inv-seg button').forEach(b => b.classList.toggle('sel', b.dataset.p === scope));
+  document.getElementById('inv').dataset.scope = scope;
+  chips(); counts(); window.invFilter();
+  if (restored && typeof showToast === 'function') showToast('Nastavljen ranije započeti popis (' + restored + ' unosa).');
+})();
+</script>
 {% endblock %}

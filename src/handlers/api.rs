@@ -32,13 +32,13 @@ pub struct ApiError {
 }
 
 impl ApiError {
-    fn new(status: StatusCode, msg: impl Into<String>) -> Self {
+    pub(crate) fn new(status: StatusCode, msg: impl Into<String>) -> Self {
         Self { status, msg: msg.into() }
     }
-    fn bad(msg: impl Into<String>) -> Self {
+    pub(crate) fn bad(msg: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_REQUEST, msg)
     }
-    fn not_found(msg: impl Into<String>) -> Self {
+    pub(crate) fn not_found(msg: impl Into<String>) -> Self {
         Self::new(StatusCode::NOT_FOUND, msg)
     }
 }
@@ -62,7 +62,7 @@ impl IntoResponse for ApiError {
     }
 }
 
-type ApiResult<T> = Result<T, ApiError>;
+pub(crate) type ApiResult<T> = Result<T, ApiError>;
 
 // ---------------------------------------------------------------- auth
 
@@ -115,16 +115,16 @@ impl FromRequestParts<AppState> for ApiKey {
 // ---------------------------------------------------------------- data
 
 #[derive(sqlx::FromRow)]
-struct Cust {
-    id: i64,
-    name: String,
-    loyalty_card_uid: Option<String>,
-    user_uuid: Option<String>,
-    email: Option<String>,
-    phone: Option<String>,
-    address: String,
-    loyalty_member: bool,
-    created_at: DateTime<Utc>,
+pub(crate) struct Cust {
+    pub id: i64,
+    pub name: String,
+    pub loyalty_card_uid: Option<String>,
+    pub user_uuid: Option<String>,
+    pub email: Option<String>,
+    pub phone: Option<String>,
+    pub address: String,
+    pub loyalty_member: bool,
+    pub created_at: DateTime<Utc>,
 }
 
 const CUST_SQL: &str = "SELECT id, name, loyalty_card_uid, user_uuid, email, phone, address,
@@ -142,12 +142,12 @@ async fn by_id(pool: &PgPool, id: i64) -> ApiResult<Option<Cust>> {
     Ok(sqlx::query_as(&format!("{CUST_SQL} AND id = $1")).bind(id).fetch_optional(pool).await?)
 }
 
-async fn by_uuid(pool: &PgPool, uuid: &str) -> ApiResult<Option<Cust>> {
+pub(crate) async fn by_uuid(pool: &PgPool, uuid: &str) -> ApiResult<Option<Cust>> {
     Ok(sqlx::query_as(&format!("{CUST_SQL} AND user_uuid = $1")).bind(uuid).fetch_optional(pool).await?)
 }
 
 /// Members first, then the oldest row — the legacy `getByEmail` also returned one.
-async fn by_email(pool: &PgPool, email: &str) -> ApiResult<Option<Cust>> {
+pub(crate) async fn by_email(pool: &PgPool, email: &str) -> ApiResult<Option<Cust>> {
     Ok(sqlx::query_as(&format!(
         "{CUST_SQL} AND lower(email) = lower($1) ORDER BY loyalty_member DESC, id LIMIT 1"
     ))
@@ -161,8 +161,8 @@ pub fn phone_digits(p: &str) -> String {
     p.chars().filter(|c| c.is_ascii_digit()).collect()
 }
 
-/// Exact match first, then the last nine digits (national number without prefix).
-async fn by_phone(pool: &PgPool, phone: &str) -> ApiResult<Option<Cust>> {
+/// Exact match first, then the national number (digits without +385 / leading 0).
+pub(crate) async fn by_phone(pool: &PgPool, phone: &str) -> ApiResult<Option<Cust>> {
     if let Some(c) = sqlx::query_as::<_, Cust>(&format!(
         "{CUST_SQL} AND trim(phone) = $1 ORDER BY loyalty_member DESC, id LIMIT 1"
     ))
@@ -172,16 +172,17 @@ async fn by_phone(pool: &PgPool, phone: &str) -> ApiResult<Option<Cust>> {
     {
         return Ok(Some(c));
     }
+    // National number without +385 / trunk 0: "+385 98 804 023" = "098804023" = "98804023".
     let digits = phone_digits(phone);
-    if digits.len() < 9 {
+    let national = digits.strip_prefix("385").unwrap_or(&digits).trim_start_matches('0');
+    if national.len() < 8 {
         return Ok(None);
     }
-    let tail = &digits[digits.len() - 9..];
     Ok(sqlx::query_as(&format!(
-        "{CUST_SQL} AND right(regexp_replace(coalesce(phone, ''), '\\D', '', 'g'), 9) = $1
+        "{CUST_SQL} AND regexp_replace(regexp_replace(coalesce(phone, ''), '\\D', '', 'g'), '^(385)?0*', '') = $1
          ORDER BY loyalty_member DESC, id LIMIT 1"
     ))
-    .bind(tail)
+    .bind(national)
     .fetch_optional(pool)
     .await?)
 }

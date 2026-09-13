@@ -18,6 +18,9 @@
 {% endif %}
 <a class="{{ cls }}{% if active == "inventory" %} active{% endif %}" href="/inventory"><svg class="ic"><use href="#i-clipboard"/></svg><span class="nav-label">Zalihe</span></a>
 <a class="{{ cls }}{% if active == "orders" %} active{% endif %}" href="/orders"><svg class="ic"><use href="#i-truck"/></svg><span class="nav-label">Narudžbe</span></a>
+{% if s.role.can_sell() || s.role.can_view_reports() %}
+<a class="{{ cls }}{% if active == "web_orders" %} active{% endif %}" href="/web-narudzbe"><svg class="ic"><use href="#i-cart"/></svg><span class="nav-label">Web narudžbe</span></a>
+{% endif %}
 <a class="{{ cls }}{% if active == "docs" %} active{% endif %}" href="/docs"><svg class="ic"><use href="#i-file"/></svg><span class="nav-label">Dokumenti</span></a>
 {% if s.role.can_view_reports() %}
 <div class="nav-group">Uprava</div>
@@ -54,10 +57,14 @@
       {% else %}
       <div class="ctx-static"><span class="avatar sm av-{{ s.avatar_tone }}">{{ s.initials() }}</span><span class="ctx-label">{{ s.name }}</span></div>
       {% endif %}
+      {% if s.office_locked %}
+      <div class="ctx-static" title="Blagajna ove poslovnice"><svg class="ic"><use href="#i-pin"/></svg><span class="ctx-label">{{ s.office_name }}</span></div>
+      {% else %}
       <button class="ctx-btn" type="button" title="Promjena poslovnice"
               hx-get="/context/offices" hx-target="#ctx-modal" hx-swap="innerHTML">
         <svg class="ic"><use href="#i-pin"/></svg><span class="ctx-label">{{ s.office_name }}</span><svg class="ic ctx-chev"><use href="#i-switch"/></svg>
       </button>
+      {% endif %}
       <div class="ctx-meta">{{ s.role.label() }} · {{ s.company_name }}</div>
       <form method="post" action="/logout" class="ctx-logout">
         <button class="ctx-btn" type="submit" title="Odjava"><svg class="ic"><use href="#i-logout"/></svg><span class="ctx-label">Odjava</span></button>
@@ -99,12 +106,19 @@
         <span class="op-text"><span class="op-name">{{ s.name }}</span><span class="muted op-hint">{{ s.role.label() }}</span></span>
       </div>
       {% endif %}
+      {% if s.office_locked %}
+      <div class="op-row is-current">
+        <span class="op-glyph"><svg class="ic"><use href="#i-pin"/></svg></span>
+        <span class="op-text"><span class="op-name">{{ s.office_name }}</span><span class="muted op-hint">Blagajna ove poslovnice · {{ s.company_name }}</span></span>
+      </div>
+      {% else %}
       <button class="op-row" type="button" hx-get="/context/offices" hx-target="#ctx-modal" hx-swap="innerHTML"
               onclick="document.getElementById('more-sheet').close()">
         <span class="op-glyph"><svg class="ic"><use href="#i-pin"/></svg></span>
         <span class="op-text"><span class="op-name">{{ s.office_name }}</span><span class="muted op-hint">Promjena poslovnice · {{ s.company_name }}</span></span>
         <span class="op-go">›</span>
       </button>
+      {% endif %}
     </div>
     <div class="more-grid">
       {% call navlinks("more-item") %}

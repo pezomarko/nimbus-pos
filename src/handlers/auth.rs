@@ -30,16 +30,16 @@ pub async fn login(
     jar: CookieJar,
     Form(form): Form<LoginForm>,
 ) -> AppResult<impl IntoResponse> {
-    let row: Option<(i64, String, String, Role, Option<i64>, Option<i64>, Option<String>, i16)> =
+    let row: Option<(i64, String, String, Role, Option<i64>, Option<i64>, Option<String>, i16, i32)> =
         sqlx::query_as(
-            "SELECT id, password_hash, display_name, role, brand_id, office_id, oib, avatar_tone
+            "SELECT id, password_hash, display_name, role, brand_id, office_id, oib, avatar_tone, session_epoch
              FROM users WHERE username = $1 AND active",
         )
         .bind(form.username.trim())
         .fetch_optional(&state.pool)
         .await?;
 
-    let Some((id, hash, name, role, brand_id, office_id, oib, tone)) = row else {
+    let Some((id, hash, name, role, brand_id, office_id, oib, tone, epoch)) = row else {
         return fail().await;
     };
     if !verify_password(&form.password, &hash) {
@@ -88,6 +88,11 @@ pub async fn login(
         register_id: rid,
         oib: oib.map(|v| v.trim().to_string()),
         avatar_tone: crate::avatar::tone(tone),
+        login_sub: id,
+        login_role: Some(role),
+        // Salon logins (cashier with a home office) are bound to that office.
+        office_locked: role == Role::Cashier && office_id.is_some(),
+        epoch,
         exp: 0,
     };
     let cookie = issue_cookie(&state, session)?;
@@ -133,8 +138,13 @@ struct OfficesDialog {
 }
 
 /// Admins roam all offices; owners, managers and accountants across their
-/// brand; cashiers only when they are brand floaters (no home office).
+/// brand; cashiers only when they are brand floaters (no home office). A
+/// session that signed in as a salon account is locked to its office for good,
+/// whoever is switched in as operator.
 async fn may_switch_office(state: &AppState, s: &Session) -> AppResult<bool> {
+    if s.office_locked {
+        return Ok(false);
+    }
     Ok(match s.role {
         Role::Admin | Role::Owner | Role::Manager | Role::Accountant => true,
         Role::Cashier => {
@@ -217,6 +227,7 @@ struct CtxMenuDialog {
     company_name: String,
     role_label: &'static str,
     can_sell: bool,
+    office_locked: bool,
 }
 
 /// Fragment: compact operator/office menu — the mobile bottom bar and the POS
@@ -225,6 +236,7 @@ struct CtxMenuDialog {
 pub async fn context_menu(s: Session) -> AppResult<Html<String>> {
     super::html(CtxMenuDialog {
         can_sell: s.role.can_sell(),
+        office_locked: s.office_locked,
         role_label: s.role.label(),
         initials: s.initials(),
         tone: s.avatar_tone,

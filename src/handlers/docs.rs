@@ -503,25 +503,128 @@ pub async fn thermal_print(
 struct InventuraPage {
     s: Session,
     active: &'static str,
-    rows: Vec<(i64, String, String)>, // product id, name, book stock
+    rows: Vec<InvRow>,
+    groups: Vec<InvGroup>,
+    n_retail: usize,
+    n_salon: usize,
 }
 
+/// One countable article of the current office. `label` is what the picture
+/// slot shows when there is no photo: the shade code for Silky Color tubes
+/// (staff know "7.33" better than the row name), initials otherwise.
+pub struct InvRow {
+    pub id: i64,
+    pub name: String,
+    pub sku: String,
+    pub unit: String,
+    pub book: String,
+    pub img_v: Option<i64>,
+    pub label: String,
+    pub group_id: i64,
+    pub group: String,
+    pub color: String,
+    pub search: String, // lower-cased name + sku + barcode
+    /// "retail" (take-home, priced in the magazine/web shop) or "salon"
+    /// (professional: colour tubes, hidrogen, 1000 ml) — the two tabs.
+    pub scope: &'static str,
+    /// First row of its group in list order → the list prints a section label.
+    pub sec: bool,
+}
+
+pub struct InvGroup {
+    pub id: i64,
+    pub name: String,
+    pub color: String,
+    pub n_retail: usize,
+    pub n_salon: usize,
+}
+
+fn inv_label(name: &str) -> String {
+    let n = name.trim();
+    if let Some(rest) = n.strip_prefix("Silky Color ") {
+        let code = rest.split_whitespace().next().unwrap_or("");
+        if !code.is_empty() {
+            return code.to_string();
+        }
+    }
+    let mut it = n.split_whitespace().filter(|w| w.chars().any(|c| c.is_alphanumeric()));
+    let mut out = String::new();
+    for w in it.by_ref().take(2) {
+        if let Some(c) = w.chars().next() {
+            out.extend(c.to_uppercase());
+        }
+    }
+    out
+}
+
+/// Popis robe: every active retail article of the office with its picture,
+/// grouped like the till. Open to everyone who sells (the salon logins are
+/// cashiers) — the count itself is fully audited (movement per difference
+/// with the user, plus the archived Inventura document).
 pub async fn inventura_page(State(state): State<AppState>, s: Session) -> AppResult<Html<String>> {
-    s.require(s.role.can_manage_catalog())?;
-    let rows: Vec<(i64, String, Decimal)> = sqlx::query_as(
-        "SELECT p.id, p.name, op.stock
-         FROM office_products op JOIN products p ON p.id = op.product_id
-         WHERE op.office_id = $1 AND op.active AND p.active AND NOT p.is_service
-         ORDER BY p.name",
+    s.require(s.role.can_sell() || s.role.can_manage_catalog())?;
+    #[allow(clippy::type_complexity)]
+    let rows: Vec<(i64, String, String, String, Decimal, Option<i64>, Option<i64>, Option<String>, Option<String>, Option<String>, String)> = sqlx::query_as(
+        "SELECT p.id, p.name, p.sku, p.unit, op.stock,
+                extract(epoch FROM pi.updated_at)::bigint,
+                g.id, g.name, g.color, p.barcode, p.purpose
+         FROM office_products op
+         JOIN products p ON p.id = op.product_id
+         LEFT JOIN product_images pi ON pi.product_id = p.id
+         LEFT JOIN product_groups g ON g.id = p.group_id
+         WHERE op.office_id = $1 AND op.active AND p.active AND p.deleted_at IS NULL AND NOT p.is_service
+         ORDER BY COALESCE(g.sort_key, 999), p.sort_key, p.name",
     )
     .bind(s.office_id)
     .fetch_all(&state.pool)
     .await?;
-    super::html(InventuraPage {
-        s,
-        active: "docs",
-        rows: rows.into_iter().map(|(id, n, st)| (id, n, st.normalize().to_string())).collect(),
-    })
+    let mut groups: Vec<InvGroup> = vec![];
+    let (mut n_retail, mut n_salon) = (0usize, 0usize);
+    let mut last_group_len = 0usize;
+    let rows: Vec<InvRow> = rows
+        .into_iter()
+        .map(|(id, name, sku, unit, stock, img_v, gid, gname, gcolor, barcode, purpose)| {
+            let group_id = gid.unwrap_or(0);
+            let group = gname.unwrap_or_else(|| "Ostalo".into());
+            let color = gcolor.unwrap_or_else(|| "slate".into());
+            let scope = if purpose == "salon" { "salon" } else { "retail" };
+            if scope == "salon" {
+                n_salon += 1;
+            } else {
+                n_retail += 1;
+            }
+            let g = match groups.iter_mut().position(|g| g.id == group_id) {
+                Some(i) => &mut groups[i],
+                None => {
+                    groups.push(InvGroup { id: group_id, name: group.clone(), color: color.clone(), n_retail: 0, n_salon: 0 });
+                    groups.last_mut().expect("just pushed")
+                }
+            };
+            if scope == "salon" {
+                g.n_salon += 1;
+            } else {
+                g.n_retail += 1;
+            }
+            let sec = groups.len() != last_group_len;
+            last_group_len = groups.len();
+            InvRow {
+                scope,
+                sec,
+                label: inv_label(&name),
+                search: format!("{} {} {}", name, sku, barcode.unwrap_or_default()).to_lowercase(),
+                id,
+                name,
+                sku,
+                unit,
+                book: stock.normalize().to_string(),
+                img_v,
+                group_id,
+                group,
+                color,
+            }
+        })
+        .collect();
+    super::html(InventuraPage { s, active: "inventory", rows, groups, n_retail, n_salon })
 }
 
 #[derive(Deserialize)]
@@ -533,65 +636,62 @@ pub struct InventuraForm {
     pub cq: Vec<String>,
     #[serde(default)]
     pub note: String,
+    /// "1" = retail (take-home) articles left empty count as 0 — a full count
+    /// of the shelf. Professional stock has its own switch so a salon can
+    /// close a sales-only count without zeroing 150 colour tubes.
+    #[serde(default)]
+    pub zero_retail: String,
+    #[serde(default)]
+    pub zero_salon: String,
 }
 
-/// Complete a stock count: differences become 'inventory' movements, the
-/// whole count is archived as an Inventura document.
 pub async fn inventura_commit(
     State(state): State<AppState>,
     s: Session,
     Form(f): Form<InventuraForm>,
 ) -> AppResult<impl IntoResponse> {
-    s.require(s.role.can_manage_catalog())?;
+    s.require(s.role.can_sell() || s.role.can_manage_catalog())?;
+    if f.cp.len() != f.cq.len() {
+        return Err(AppError::Bad("Neispravan obrazac inventure.".into()));
+    }
+    let zero_retail = f.zero_retail == "1";
+    let zero_salon = f.zero_salon == "1";
     let mut items = vec![];
+    let mut changes: Vec<(i64, Decimal, Decimal)> = vec![]; // product, delta, counted
     let mut tx = state.pool.begin().await?;
     for (pid, raw) in f.cp.iter().zip(f.cq.iter()) {
         let raw = raw.trim();
-        if raw.is_empty() {
-            continue;
-        }
-        let counted: Decimal = raw
-            .replace(',', ".")
-            .parse()
-            .map_err(|_| AppError::Bad(format!("Neispravna količina: {raw}")))?;
-        if counted < Decimal::ZERO {
-            return Err(AppError::Bad("Popisana količina ne može biti negativna.".into()));
-        }
-        let row: Option<(String, String, Decimal, Decimal, Decimal)> = sqlx::query_as(
-            "SELECT p.name, p.unit, p.vat_rate, op.stock, COALESCE(pli.price, p.price)
+        let row: Option<(String, String, Decimal, Decimal, Decimal, String)> = sqlx::query_as(
+            "SELECT p.name, p.unit, p.vat_rate, op.stock, COALESCE(pli.price, p.price), p.purpose
              FROM office_products op
              JOIN products p ON p.id = op.product_id
              JOIN offices o ON o.id = op.office_id
              LEFT JOIN price_list_items pli ON pli.price_list_id = o.price_list_id AND pli.product_id = p.id
-             WHERE op.office_id = $1 AND op.product_id = $2
+             WHERE op.office_id = $1 AND op.product_id = $2 AND op.active AND NOT p.is_service
              FOR UPDATE OF op",
         )
         .bind(s.office_id)
         .bind(pid)
         .fetch_optional(&mut *tx)
         .await?;
-        let Some((name, unit, vat, book, retail)) = row else { continue };
+        let Some((name, unit, vat, book, retail, purpose)) = row else { continue };
+        let counted: Decimal = if raw.is_empty() {
+            let zero = if purpose == "salon" { zero_salon } else { zero_retail };
+            if !zero {
+                continue;
+            }
+            Decimal::ZERO
+        } else {
+            raw.replace(',', ".")
+                .parse()
+                .map_err(|_| AppError::Bad(format!("Neispravna količina: {raw}")))?
+        };
+        if counted < Decimal::ZERO {
+            return Err(AppError::Bad("Popisana količina ne može biti negativna.".into()));
+        }
         let delta = counted - book;
         if !delta.is_zero() {
-            sqlx::query(
-                "UPDATE office_products SET stock = $3 WHERE office_id = $1 AND product_id = $2",
-            )
-            .bind(s.office_id)
-            .bind(pid)
-            .bind(counted)
-            .execute(&mut *tx)
-            .await?;
-            sqlx::query(
-                "INSERT INTO stock_movements (office_id, product_id, user_id, kind, qty, stock_after, note)
-                 VALUES ($1, $2, $3, 'inventory', $4, $5, 'inventura')",
-            )
-            .bind(s.office_id)
-            .bind(pid)
-            .bind(s.sub)
-            .bind(delta)
-            .bind(counted)
-            .execute(&mut *tx)
-            .await?;
+            changes.push((*pid, delta, counted));
         }
         items.push(DocItemInput {
             product_id: Some(*pid),
@@ -607,7 +707,7 @@ pub async fn inventura_commit(
     if items.is_empty() {
         return Err(AppError::Bad("Nijedna količina nije unesena.".into()));
     }
-    let (doc_id, _) = create_doc(
+    let (doc_id, number) = create_doc(
         &mut tx,
         NewDoc {
             kind: "inventura",
@@ -623,6 +723,29 @@ pub async fn inventura_commit(
         &items,
     )
     .await?;
+    // Differences are booked only after the document exists, so every
+    // movement in the ledger names the Inventura it came from.
+    let note = format!("Inventura {number}");
+    for (pid, delta, counted) in changes {
+        sqlx::query("UPDATE office_products SET stock = $3 WHERE office_id = $1 AND product_id = $2")
+            .bind(s.office_id)
+            .bind(pid)
+            .bind(counted)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO stock_movements (office_id, product_id, user_id, kind, qty, stock_after, note)
+             VALUES ($1, $2, $3, 'inventory', $4, $5, $6)",
+        )
+        .bind(s.office_id)
+        .bind(pid)
+        .bind(s.sub)
+        .bind(delta)
+        .bind(counted)
+        .bind(&note)
+        .execute(&mut *tx)
+        .await?;
+    }
     tx.commit().await?;
     Ok(Redirect::to(&format!("/docs/{doc_id}")))
 }

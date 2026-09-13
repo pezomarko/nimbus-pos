@@ -189,7 +189,6 @@ function nimbusConfirmPay(method, partnerId, partnerName, voucher) {
   // (a stale buyer_ref would otherwise be stored on a cash invoice).
   const tendered = document.getElementById('cash-tendered');
   if (tendered) tendered.value = '';
-  nimbusQuickCash(voucher);
   const buyerRef = document.getElementById('confirm-buyer-ref');
   if (buyerRef) buyerRef.value = '';
   document.getElementById('cash-change').textContent = '';
@@ -197,24 +196,39 @@ function nimbusConfirmPay(method, partnerId, partnerName, voucher) {
   const tipInput = document.querySelector('#cart-form input[name="tip"]');
   const tip = parseFloat(((tipInput && tipInput.value) || '0').replace(',', '.'));
   const tipRow = document.getElementById('confirm-tip');
+  const chargeRow = document.getElementById('confirm-charge');
+  const showTip = !isPartner && tip > 0;
   if (tipRow) {
-    tipRow.hidden = isPartner || !(tip > 0);
-    if (tip > 0) {
+    tipRow.hidden = !showTip;
+    if (showTip) {
       document.getElementById('confirm-tip-amt').textContent =
         tip.toFixed(2).replace('.', ',') + ' €';
     }
   }
+  // Receipt + tip = the one amount keyed into the terminal / taken in cash.
+  if (chargeRow) {
+    chargeRow.hidden = !showTip;
+    if (showTip) {
+      const totalEl = document.getElementById('pos-total');
+      const due = parseFloat((totalEl && totalEl.dataset.total) || '0') - (voucher ? parseFloat(voucher.amount || '0') : 0) + tip;
+      document.getElementById('confirm-charge-label').textContent =
+        method === 'card' ? 'Za naplatu karticom' : (method === 'cash' ? 'Za naplatu gotovinom' : 'Za naplatu');
+      document.getElementById('confirm-charge-amt').textContent = due.toFixed(2).replace('.', ',') + ' €';
+    }
+  }
+  nimbusQuickCash(voucher, showTip ? tip : 0);
   document.getElementById('confirm-issue').textContent =
     isPartner ? '📨 Izdaj eRačun' : '🧾 Izdaj račun';
   d.showModal();
 }
 
 // Quick tender buttons from the amount due: exact, then the next banknotes.
-function nimbusQuickCash(voucher) {
+function nimbusQuickCash(voucher, tip) {
   const box = document.getElementById('quick-cash');
   const totalEl = document.getElementById('pos-total');
   if (!box || !totalEl) return;
-  const due = parseFloat(totalEl.dataset.total || '0') - (voucher ? parseFloat(voucher.amount || '0') : 0);
+  // A cash tip is taken together with the receipt: the exact amount includes it.
+  const due = parseFloat(totalEl.dataset.total || '0') - (voucher ? parseFloat(voucher.amount || '0') : 0) + (tip || 0);
   const opts = [];
   const push = (v) => { if (v >= due - 0.001 && !opts.some((o) => Math.abs(o - v) < 0.001)) opts.push(v); };
   push(Math.round(due * 100) / 100);
@@ -243,7 +257,10 @@ function nimbusCashChange() {
   if (!totalEl || !t || !out) return;
   // Cash due is the total less whatever a voucher covers.
   const vAmt = document.getElementById('pay-voucher-amount');
-  const total = parseFloat(totalEl.dataset.total || '0') - parseFloat((vAmt && vAmt.value) || '0');
+  // A cash tip is handed over with the receipt, so it counts against the tender.
+  const tipInput = document.querySelector('#cart-form input[name="tip"]');
+  const tip = parseFloat(((tipInput && tipInput.value) || '0').replace(',', '.')) || 0;
+  const total = parseFloat(totalEl.dataset.total || '0') - parseFloat((vAmt && vAmt.value) || '0') + (tip > 0 ? tip : 0);
   const paid = parseFloat((t.value || '0').replace(',', '.'));
   if (!isNaN(paid) && paid >= total) {
     out.textContent = 'Povrat: ' + (paid - total).toFixed(2).replace('.', ',') + ' €';

@@ -81,7 +81,7 @@
           <input class="cart-recalc" name="disc_amt" value="{{ disc_amt }}" inputmode="decimal" placeholder="0,00">
         </label>
         <label class="field"><span>Napojnica €</span>
-          <input name="tip" value="{{ tip }}" inputmode="decimal" placeholder="0,00" title="Napojnica se fiskalizira posebno i ne ulazi u iznos računa">
+          <input name="tip" value="{{ tip }}" inputmode="decimal" placeholder="0,00" title="Napojnica se prijavljuje Poreznoj posebno, uz JIR računa, i ne ulazi u iznos računa. Na terminal upiši račun + napojnicu.">
         </label>
       </div>
     </details>
@@ -163,7 +163,8 @@
       {% endfor %}
       <div class="confirm-line" id="confirm-voucher" hidden><span>🎁 Poklon bon <span id="confirm-voucher-code"></span></span><span id="confirm-voucher-amt"></span></div>
       <div class="confirm-line" id="confirm-due" hidden><span><strong>Za platiti</strong></span><span id="confirm-due-amt"></span></div>
-      <div class="confirm-line" id="confirm-tip" hidden><span>Napojnica (posebno)</span><span id="confirm-tip-amt"></span></div>
+      <div class="confirm-line" id="confirm-tip" hidden><span>Napojnica (nije u računu)</span><span id="confirm-tip-amt"></span></div>
+      <div class="confirm-line" id="confirm-charge" hidden><span><strong id="confirm-charge-label">Za naplatu</strong></span><span id="confirm-charge-amt"></span></div>
     </div>
     <div class="pos-total" style="border-top:1px solid var(--border);margin-top:.4rem">
       <span>Ukupno</span>

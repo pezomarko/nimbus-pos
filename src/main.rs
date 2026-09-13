@@ -126,6 +126,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/rest/api/loyalty/customers/uuid/{uuid}", get(handlers::api::customer_by_uuid))
         .route("/rest/api/loyalty/customers/lookup-sync", post(handlers::api::lookup_sync))
         .route("/rest/api/office/pricelist/{office_id}", get(handlers::api::office_pricelist))
+        // Web shop API (studiomarcela.hr/shop) — X-API-Key, no session.
+        .route("/rest/api/shop/catalog", get(handlers::shop_api::catalog))
+        .route("/rest/api/shop/products/{id}/image", get(handlers::shop_api::product_image))
+        .route("/rest/api/shop/orders", post(handlers::shop_api::create_order))
+        .route("/rest/api/shop/orders/{order_ref}/cancel", post(handlers::shop_api::cancel_order))
+        .route("/rest/api/shop/vouchers", get(handlers::shop_api::list_vouchers).post(handlers::shop_api::create_voucher))
+        .route("/rest/api/shop/vouchers/check/{code}", get(handlers::shop_api::check_voucher))
+        // Web narudžbe (pickup hand-over in the salon)
+        .route("/web-narudzbe", get(handlers::web_orders::list))
+        .route("/web-narudzbe/{id}/pickup", post(handlers::web_orders::pickup))
+        .route("/web-narudzbe/{id}/cancel", post(handlers::web_orders::cancel))
         // Invoices & reports
         .route("/invoices", get(handlers::invoices::list))
         .route("/invoices.csv", get(handlers::invoices::list_csv))
@@ -137,6 +148,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/invoices/{id}/print", post(handlers::print::invoice_print))
         .route("/invoices/{id}/storno", post(handlers::invoices::storno))
         .route("/invoices/{id}/fiscalize", post(handlers::invoices::refiscalize))
+        .route("/invoices/{id}/tip", post(handlers::invoices::add_tip))
+        .route("/invoices/{id}/tip/fiscalize", post(handlers::invoices::tip_retry))
+        .route("/invoices/{id}/tip/escpos", get(handlers::print::tip_escpos))
+        .route("/invoices/{id}/tip/print", post(handlers::print::tip_print))
+        .route("/invoices/{id}/tip/slip", get(handlers::print::tip_slip_page))
         .route("/invoices/{id}/pdf", get(handlers::invoices::pdf))
         .route("/invoices/{id}/hub3", get(handlers::invoices::hub3_pdf))
         .route("/invoices/{id}/paid", post(handlers::invoices::mark_paid))
@@ -149,6 +165,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/reports", get(handlers::reports::overview))
         .route("/reports/ira.csv", get(handlers::reports::ira_csv))
         .route("/reports/naplata.csv", get(handlers::reports::naplata_csv))
+        .route("/reports/promet.csv", get(handlers::reports::promet_csv))
+        .route("/reports/napojnice.csv", get(handlers::reports::napojnice_csv))
+        .route("/reports/mjesecni.pdf", get(handlers::reports::mjesecni_pdf))
+        .route("/reports/mjesecni.zip", get(handlers::reports::mjesecni_zip))
         // Cash register
         .route("/register", get(handlers::register::state))
         .route("/register/movement", post(handlers::register::add_movement))
@@ -158,6 +178,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/register/print", post(handlers::print::register_print))
         // Android "ESC/POS Print Service" fetches these itself (signed paths, no session)
         .route("/print/invoice/{id}/{sig}", get(handlers::print::service_invoice))
+        .route("/print/tip/{id}/{sig}", get(handlers::print::service_tip))
         .route("/print/register/{id}/{sig}", get(handlers::print::service_register))
         .route("/print/test/{id}/{sig}", get(handlers::print::service_test))
         // Printer: this device's thermal printer — settings, test slip, drawer, CloudPRNT status
@@ -252,6 +273,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .nest_service("/static", ServeDir::new("static").precompressed_gzip())
         // Product photos and .p12 certs arrive as multipart; phone photos run 5–10 MB.
         .layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024))
+        // Sliding session refresh (see auth::refresh_cookie).
+        .layer(axum::middleware::from_fn_with_state(state.clone(), auth::refresh_cookie))
         .layer(CompressionLayer::new())
         .layer(TraceLayer::new_for_http())
         .with_state(state.clone());

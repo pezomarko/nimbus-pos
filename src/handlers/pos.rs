@@ -838,6 +838,10 @@ struct CheckoutDone {
     display_number: String,
     total: String,
     tip: String,      // "" = none
+    /// Amount to key into the card terminal / take in cash when a tip rides
+    /// along: total (minus voucher) + tip. "" when there is no tip.
+    charge_label: String,
+    charge: String,
     change: String,   // "" = no tender recorded
     jir_state: String, // "ok" | "pending" | "off"
     /// Partner (B2B eRačun) sale: partner name, else "".
@@ -855,11 +859,11 @@ async fn render_done(
     invoice_id: i64,
     auto_print: bool,
 ) -> AppResult<Html<String>> {
-    let (display_number, total, tip, tendered, jir, zki, is_b2b, buyer_ref, einvoice_id, einvoice_error, cust_name, voucher_amount): (
-        String, Decimal, Decimal, Option<Decimal>, Option<String>, Option<String>,
+    let (display_number, total, tip, tip_method, tendered, jir, zki, is_b2b, buyer_ref, einvoice_id, einvoice_error, cust_name, voucher_amount): (
+        String, Decimal, Decimal, Option<PaymentMethod>, Option<Decimal>, Option<String>, Option<String>,
         bool, Option<String>, Option<i64>, Option<String>, Option<String>, Decimal,
     ) = sqlx::query_as(
-        "SELECT i.display_number, i.total, i.tip_amount, i.tendered, i.jir, i.zki,
+        "SELECT i.display_number, i.total, i.tip_amount, i.tip_method, i.tendered, i.jir, i.zki,
                 i.is_b2b, i.buyer_ref, i.einvoice_id, i.einvoice_error, c.name, i.voucher_amount
          FROM invoices i LEFT JOIN customers c ON c.id = i.customer_id
          WHERE i.id = $1",
@@ -884,14 +888,20 @@ async fn render_done(
             super::print::buttons_for_invoice(state, s, invoice_id, auto_print).await?,
         )
     };
+    // The tip follows the remainder's method, so cash due grows by a cash tip
+    // and the card amount by a card tip.
+    let due = total - voucher_amount + tip;
+    let (charge_label, charge) = super::invoices::charge_line(tip, tip_method, due);
     super::html(CheckoutDone {
         invoice_id,
         display_number,
         total: eur(total),
         tip: if tip.is_zero() { String::new() } else { eur(tip) },
+        charge_label,
+        charge,
         change: tendered
-            .filter(|t| *t >= total - voucher_amount)
-            .map(|t| eur(t - (total - voucher_amount)))
+            .filter(|t| *t >= due)
+            .map(|t| eur(t - due))
             .unwrap_or_default(),
         jir_state: jir_state.to_string(),
         partner_name: if is_b2b { cust_name.unwrap_or_default() } else { String::new() },
@@ -1201,7 +1211,6 @@ pub async fn checkout(
             payment,
             operator_oib: operator_oib.clone(),
             late_delivery: false,
-            tip: (!tip.is_zero()).then_some((tip, tip_method)),
         };
         let zki = crate::fiscal::compute_zki(ctx, &inv)?;
         sqlx::query("UPDATE invoices SET zki = $2 WHERE id = $1")
@@ -1271,13 +1280,14 @@ pub async fn operators(State(state): State<AppState>, s: Session) -> AppResult<H
          LEFT JOIN offices o ON o.id = u.office_id
          LEFT JOIN companies c ON c.id = o.company_id
          WHERE (u.brand_id = $1 OR u.role = 'admin') AND u.active AND u.id <> $2
-           AND u.role IN ('admin', 'owner', 'manager', 'cashier')
+           AND u.role = ANY($5)
          ORDER BY grp, u.display_name",
     )
     .bind(s.brand_id)
     .bind(s.sub)
     .bind(s.office_id)
     .bind(s.company_id)
+    .bind(s.login_role().switchable_roles())
     .fetch_all(&state.pool)
     .await?;
 
@@ -1323,10 +1333,12 @@ pub async fn switch_operator(
     let row: Option<(String, crate::auth::Role, Option<String>, i16)> = sqlx::query_as(
         "SELECT display_name, role, oib, avatar_tone FROM users
          WHERE id = $1 AND (brand_id = $2 OR role = 'admin') AND active
-           AND role IN ('admin', 'owner', 'manager', 'cashier')",
+           AND role = ANY($3)",
     )
     .bind(f.user_id)
     .bind(s.brand_id)
+    // Never up: only roles at or below the account that logged in.
+    .bind(s.login_role().switchable_roles())
     .fetch_optional(&state.pool)
     .await?;
     let Some((name, role, oib, tone)) = row else {
@@ -1342,7 +1354,7 @@ pub async fn switch_operator(
     let session = crate::auth::Session {
         sub: f.user_id,
         name,
-        role,
+        role: s.effective_role(role),
         oib: oib.map(|v| v.trim().to_string()),
         avatar_tone: crate::avatar::tone(tone),
         ..s

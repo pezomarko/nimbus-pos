@@ -16,7 +16,9 @@ pub mod printer;
 pub mod products;
 pub mod register;
 pub mod reports;
+pub mod shop_api;
 pub mod vouchers;
+pub mod web_orders;
 
 use axum::response::Html;
 

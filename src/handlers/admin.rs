@@ -940,7 +940,11 @@ pub async fn save_user(
             .await?;
             if !f.password.trim().is_empty() {
                 let hash = hash_password(f.password.trim())?;
-                sqlx::query("UPDATE users SET password_hash=$2 WHERE id=$1 AND ($3 OR brand_id=$4)")
+                // New password = every device signed in with this account is signed out.
+                sqlx::query(
+                    "UPDATE users SET password_hash=$2, session_epoch = session_epoch + 1
+                     WHERE id=$1 AND ($3 OR brand_id=$4)",
+                )
                     .bind(id)
                     .bind(hash)
                     .bind(s.role == Role::Admin)

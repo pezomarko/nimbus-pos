@@ -25,7 +25,14 @@
         <div class="kv"><span class="k">Iznos</span><span class="v big">{{ total }} €</span></div>
         <div class="kv"><span class="k">Plaćanje</span><span class="v">{{ payment }}{% if !voucher_amount.is_empty() %} <span class="muted">(bon {{ voucher_amount }} €)</span>{% endif %}</span></div>
         {% if !tendered.is_empty() %}<div class="kv"><span class="k">Uplaćeno / povrat</span><span class="v">{{ tendered }} € / {{ change }} €</span></div>{% endif %}
-        {% if !tip.is_empty() %}<div class="kv"><span class="k">Napojnica</span><span class="v">{{ tip }} € <span class="muted">(nije u računu)</span></span></div>{% endif %}
+        {% if !tip.is_empty() %}<div class="kv"><span class="k">Napojnica</span><span class="v">{{ tip }} € <span class="muted">· {{ tip_method }}{% if tip_added %} · dodana nakon računa{% endif %} · nije u računu</span>
+          {% if tip_state == "ok" %}<span class="badge ok">✓ prijavljena PU</span> <span class="muted">{{ tip_fiscalized_at }}</span>
+          {% else if tip_state == "pending" %}<span class="badge warn">prijava PU u tijeku</span>
+          {% else if tip_state == "error" %}<span class="badge err">prijava PU nije uspjela</span>
+          {% else %}<span class="badge">fiskalizacija isključena</span>{% endif %}
+        </span></div>
+        {% if !tip_error.is_empty() %}<div class="kv"><span class="k">Napojnica — greška</span><span class="v mono small" style="color:var(--danger)">{{ tip_error }}</span></div>{% endif %}
+        {% endif %}
         <div class="kv"><span class="k">Kupac</span><span class="v">
           {% if customer.is_empty() %}
             {% if can_attach %}<button class="btn ghost sm" type="button" onclick="document.getElementById('attach-dlg').showModal()"><svg class="ic"><use href="#i-plus"/></svg> Dodaj kupca</button>{% else %}<span class="muted">nije odabran</span>{% endif %}
@@ -54,6 +61,20 @@
         <button class="btn secondary sm" hx-post="/invoices/{{ id }}/fiscalize" hx-target="#invoice-actions" hx-swap="beforebegin"><svg class="ic"><use href="#i-refresh"/></svg> Pokušaj fiskalizirati sada</button>
       </div>
       {% else %}<div id="invoice-actions"></div>{% endif %}
+      {% if can_add_tip || !tip.is_empty() %}
+      <div class="toolbar" style="margin:.8rem 0 0">
+        {% if can_add_tip %}
+        <button class="btn secondary sm" type="button" onclick="document.getElementById('tip-dlg').showModal()"><svg class="ic"><use href="#i-plus"/></svg> Dodaj napojnicu</button>
+        {% endif %}
+        {% if tip_state == "error" || tip_state == "pending" %}
+        <button class="btn secondary sm" hx-post="/invoices/{{ id }}/tip/fiscalize" hx-swap="none"><svg class="ic"><use href="#i-refresh"/></svg> Prijavi napojnicu sada</button>
+        {% endif %}
+        {% if !tip.is_empty() %}
+        {{ tip_print_html|safe }}
+        <a class="btn secondary sm" href="/invoices/{{ id }}/tip/slip" target="_blank" hx-boost="false"><svg class="ic"><use href="#i-printer"/></svg> Potvrda o napojnici (preglednik)</a>
+        {% endif %}
+      </div>
+      {% endif %}
     </div>
 
     <div class="card">
@@ -107,6 +128,26 @@
     {% endif %}
     <p class="muted" style="margin-bottom:0">Nema kupca? <a href="/customers?new=1">Dodaj novog kupca</a>, pa ga ovdje odaberi.</p>
   </div>
+</dialog>
+{% endif %}
+{% if can_add_tip %}
+<dialog id="tip-dlg" class="dlg-dismiss ctx-dlg">
+  <div class="dlg-head"><h3>Napojnica uz račun {{ display_number }}</h3></div>
+  <button class="dlg-close" type="button" onclick="this.closest('dialog').close()" aria-label="Zatvori">×</button>
+  <form class="dlg-body" hx-post="/invoices/{{ id }}/tip" hx-swap="none" hx-disabled-elt="find button[type=submit]">
+    <p class="muted" style="margin-top:0">Napojnica se prijavljuje Poreznoj upravi uz ovaj račun (rok 2 dana od izdavanja). Ne ulazi u račun ni u promet.</p>
+    <label class="field"><span>Iznos napojnice €</span>
+      <input name="amount" inputmode="decimal" placeholder="0,00" required autofocus autocomplete="off"></label>
+    <div class="seg" style="margin:.6rem 0">
+      <label><input type="radio" name="method" value="card" checked> 💳 Kartica</label>
+      <label><input type="radio" name="method" value="cash"> 💵 Gotovina</label>
+    </div>
+    <p class="muted"><strong>Kartica:</strong> naplati napojnicu na terminalu kao <em>zasebnu</em> transakciju samo na iznos napojnice i slip spoji uz ovu potvrdu. <strong>Gotovina:</strong> novac ne ulazi u utržak blagajne.</p>
+    <div class="toolbar" style="justify-content:flex-end;margin:0">
+      <button class="btn secondary" type="button" onclick="this.closest('dialog').close()">Odustani</button>
+      <button class="btn" type="submit">Evidentiraj napojnicu</button>
+    </div>
+  </form>
 </dialog>
 {% endif %}
 <script>

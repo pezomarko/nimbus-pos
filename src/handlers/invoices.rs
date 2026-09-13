@@ -1,6 +1,7 @@
 use askama::Template;
 use axum::extract::{Path, Query, State};
-use axum::response::Html;
+use axum::response::{Html, IntoResponse};
+use axum::Form;
 use chrono::{DateTime, Datelike, Utc};
 use chrono_tz::Europe::Zagreb;
 use qrcode::render::svg;
@@ -320,6 +321,14 @@ struct DetailPage {
     payment: &'static str,
     total: String,
     tip: String,
+    tip_method: &'static str,
+    /// "ok" | "pending" | "error" | "off" — CIS confirmation of the tip.
+    tip_state: &'static str,
+    tip_error: String,
+    tip_fiscalized_at: String,
+    tip_added: bool,
+    can_add_tip: bool,
+    tip_print_html: String,
     tendered: String,
     change: String,
     voucher_amount: String,
@@ -374,6 +383,11 @@ pub async fn detail(
         buyer_ref: Option<String>,
         voucher_amount: Decimal,
         tip: Decimal,
+        tip_method: Option<PaymentMethod>,
+        tip_fiscalized_at: Option<DateTime<Utc>>,
+        tip_error: Option<String>,
+        tip_added_at: Option<DateTime<Utc>>,
+        fiscal_env: String,
         tendered: Option<Decimal>,
         fiscalized_at: Option<DateTime<Utc>>,
         is_b2b: bool,
@@ -383,7 +397,8 @@ pub async fn detail(
                 i.customer_id AS cust_id, c.oib AS cust_oib, c.loyalty_card_uid AS cust_card,
                 u.display_name AS oper, o.name AS office, i.zki, i.jir, i.fiscal_error AS ferr,
                 i.reversal_of AS rev, orig.display_number AS rev_num, by.id AS by_id, by.display_number AS by_num,
-                i.buyer_ref, i.voucher_amount, i.tip_amount AS tip, i.tendered, i.fiscalized_at, i.is_b2b
+                i.buyer_ref, i.voucher_amount, i.tip_amount AS tip, i.tip_method, i.tip_fiscalized_at, i.tip_error,
+                i.tip_added_at, cx.fiscal_env, i.tendered, i.fiscalized_at, i.is_b2b
          FROM invoices i
          LEFT JOIN customers c ON c.id = i.customer_id
          JOIN users u ON u.id = i.user_id
@@ -409,12 +424,25 @@ pub async fn detail(
     let receipt_html = render_receipt(&state, id).await?;
     let print_html = super::print::buttons_for_invoice(&state, &s, id, false).await?;
     let fiscal = fiscal_badge(&r.zki, &r.jir, &r.rev);
-    let due = r.total - r.voucher_amount;
+    let due = r.total - r.voucher_amount + r.tip;
     let is_storno = r.rev.is_some();
     let reversed = r.by_id.is_some();
+    let tip_print_html = if r.tip.is_zero() {
+        String::new()
+    } else {
+        super::print::buttons_for_tip(&state, &s, id).await?
+    };
     super::html(DetailPage {
         can_storno: !is_storno && !reversed && (s.role.can_view_reports() || s.role.can_sell()),
         can_attach: !r.is_b2b && !is_storno && !reversed && s.role.can_sell(),
+        can_add_tip: !r.is_b2b && !is_storno && !reversed && r.tip.is_zero() && s.role.can_sell()
+            && crate::fiscal::tip_window_open(r.at),
+        tip_method: r.tip_method.map(|m| m.label()).unwrap_or(""),
+        tip_state: tip_state(r.fiscal_env == "disabled" || r.zki.is_none(), r.tip_fiscalized_at.is_some(), r.tip_error.is_some()),
+        tip_error: r.tip_error.unwrap_or_default(),
+        tip_fiscalized_at: r.tip_fiscalized_at.map(|t| t.with_timezone(&Zagreb).format("%d.%m.%Y. %H:%M").to_string()).unwrap_or_default(),
+        tip_added: r.tip_added_at.is_some(),
+        tip_print_html,
         s,
         active: "invoices",
         id,
@@ -570,6 +598,10 @@ pub struct Receipt {
     pub total: String,
     /// Napojnica — "" when none.
     pub tip: String,
+    /// With a tip: "Za naplatu karticom" / "… gotovinom" and receipt + tip,
+    /// the amount keyed into the terminal. "" without a tip.
+    pub charge_label: String,
+    pub charge: String,
     /// Cash tender: Uplaćeno/Povrat lines ("" when not recorded).
     pub tendered: String,
     pub change: String,
@@ -611,6 +643,7 @@ pub async fn load_receipt(state: &AppState, invoice_id: i64) -> AppResult<Receip
         oper: String,
         vat_liable: bool,
         tip: Decimal,
+        tip_method: Option<PaymentMethod>,
         tendered: Option<Decimal>,
         voucher_amount: Decimal,
         cust_name: Option<String>,
@@ -623,7 +656,7 @@ pub async fn load_receipt(state: &AppState, invoice_id: i64) -> AppResult<Receip
             "SELECT co.name AS cname, co.address || ', ' || co.city AS caddr, co.oib AS coib, o.name AS oname,
                     trim(both ', ' FROM o.address || ', ' || o.city) AS oaddr, i.display_number AS num,
                     i.issued_at AS at, i.payment_method AS pay, i.total, i.discount_total AS disc, i.zki, i.jir,
-                    u.display_name AS oper, co.vat_liable, i.tip_amount AS tip, i.tendered, i.voucher_amount,
+                    u.display_name AS oper, co.vat_liable, i.tip_amount AS tip, i.tip_method, i.tendered, i.voucher_amount,
                     c.name AS cust_name, c.address AS cust_addr, c.oib AS cust_oib, c.loyalty_card_uid AS cust_card
              FROM invoices i
              JOIN companies co ON co.id = i.company_id
@@ -635,7 +668,7 @@ pub async fn load_receipt(state: &AppState, invoice_id: i64) -> AppResult<Receip
         .bind(invoice_id)
         .fetch_optional(&state.pool)
         .await?;
-    let Some(Row { cname, caddr, coib, oname, oaddr, num, at, pay, total, disc, zki, jir, oper, vat_liable, tip, tendered, voucher_amount, cust_name, cust_addr, cust_oib, cust_card }) = row
+    let Some(Row { cname, caddr, coib, oname, oaddr, num, at, pay, total, disc, zki, jir, oper, vat_liable, tip, tip_method, tendered, voucher_amount, cust_name, cust_addr, cust_oib, cust_card }) = row
     else {
         return Err(AppError::NotFound);
     };
@@ -645,8 +678,10 @@ pub async fn load_receipt(state: &AppState, invoice_id: i64) -> AppResult<Receip
         super::vouchers::receipt_vouchers(&state.pool, invoice_id).await?
     };
     let has_voucher = !vouchers.is_empty();
-    // Cash due after the voucher — Uplaćeno/Povrat relate to this, not to the total.
-    let due = total - voucher_amount;
+    // Cash due after the voucher — Uplaćeno/Povrat relate to this, not to the
+    // total — plus the tip, which follows the remainder's payment method.
+    let due = total - voucher_amount + tip;
+    let (charge_label, charge) = charge_line(tip, tip_method, due);
 
     let items: Vec<(String, Decimal, Decimal, Decimal)> = sqlx::query_as(
         "SELECT name, quantity, unit_price, line_total FROM invoice_items WHERE invoice_id = $1 ORDER BY id",
@@ -711,6 +746,8 @@ pub async fn load_receipt(state: &AppState, invoice_id: i64) -> AppResult<Receip
         vat_liable,
         total: eur(total),
         tip: if tip.is_zero() { String::new() } else { eur(tip) },
+        charge_label,
+        charge,
         tendered: tendered.map(eur).unwrap_or_default(),
         change: tendered
             .filter(|t| *t >= due)
@@ -728,6 +765,191 @@ pub async fn load_receipt(state: &AppState, invoice_id: i64) -> AppResult<Receip
         customer_oib: cust_oib.map(|v| v.trim().to_string()).unwrap_or_default(),
         customer_card: cust_card.unwrap_or_default(),
     })
+}
+
+/// "Za naplatu karticom" / "Za naplatu gotovinom" + amount when a tip rides
+/// along with the receipt (the terminal gets one transaction for both);
+/// ("", "") without a tip.
+pub fn charge_line(tip: Decimal, tip_method: Option<PaymentMethod>, due: Decimal) -> (String, String) {
+    if tip.is_zero() {
+        return (String::new(), String::new());
+    }
+    let label = match tip_method {
+        Some(PaymentMethod::Card) => "Za naplatu karticom",
+        Some(PaymentMethod::Transfer) => "Za naplatu (transakcijski)",
+        _ => "Za naplatu gotovinom",
+    };
+    (label.to_string(), eur(due))
+}
+
+/// Potvrda o napojnici — the slip printed when a tip is recorded after the
+/// receipt (or reprinted from the archive): ties the tip to the receipt.
+#[derive(Template)]
+#[template(path = "partials/tip_slip.html")]
+pub struct TipSlip {
+    pub company: String,
+    pub company_addr: String,
+    pub company_oib: String,
+    pub office: String,
+    pub display_number: String,
+    pub issued: String,
+    pub operator: String,
+    pub tip: String,
+    pub method: &'static str,
+    pub recorded: String,
+    pub jir: String,
+    /// "ok" (confirmed by CIS), "pending", "error", "off".
+    pub state: String,
+}
+
+pub async fn load_tip_slip(state: &AppState, invoice_id: i64) -> AppResult<TipSlip> {
+    let row: Option<(String, String, String, String, String, DateTime<Utc>, String, Decimal, Option<PaymentMethod>, Option<DateTime<Utc>>, Option<DateTime<Utc>>, Option<String>, Option<String>, Option<String>, String)> =
+        sqlx::query_as(
+            "SELECT co.name, co.address || ', ' || co.city, co.oib, o.name, i.display_number, i.issued_at,
+                    u.display_name, i.tip_amount, i.tip_method, i.tip_added_at, i.tip_fiscalized_at,
+                    i.tip_error, i.jir, i.zki, co.fiscal_env
+             FROM invoices i
+             JOIN companies co ON co.id = i.company_id
+             JOIN offices o ON o.id = i.office_id
+             JOIN users u ON u.id = i.user_id
+             WHERE i.id = $1 AND i.tip_amount <> 0",
+        )
+        .bind(invoice_id)
+        .fetch_optional(&state.pool)
+        .await?;
+    let Some((company, company_addr, company_oib, office, display_number, issued_at, operator, tip, method, added_at, fisc_at, err, jir, zki, env)) = row
+    else {
+        return Err(AppError::NotFound);
+    };
+    let state_str = tip_state(env == "disabled" || zki.is_none(), fisc_at.is_some(), err.is_some());
+    Ok(TipSlip {
+        company,
+        company_addr,
+        company_oib: company_oib.trim().to_string(),
+        office,
+        display_number,
+        issued: issued_at.with_timezone(&Zagreb).format("%d.%m.%Y %H:%M").to_string(),
+        operator,
+        tip: eur(tip),
+        method: method.unwrap_or(PaymentMethod::Cash).label(),
+        recorded: added_at.unwrap_or(issued_at).with_timezone(&Zagreb).format("%d.%m.%Y %H:%M").to_string(),
+        jir: jir.unwrap_or_default(),
+        state: state_str.to_string(),
+    })
+}
+
+/// Badge state of a tip's CIS confirmation.
+fn tip_state(fiscal_off: bool, confirmed: bool, has_error: bool) -> &'static str {
+    if fiscal_off {
+        "off"
+    } else if confirmed {
+        "ok"
+    } else if has_error {
+        "error"
+    } else {
+        "pending"
+    }
+}
+
+#[derive(Deserialize)]
+pub struct TipForm {
+    #[serde(default)]
+    pub amount: String,
+    #[serde(default)]
+    pub method: String,
+}
+
+/// POST /invoices/{id}/tip — record a napojnica given after the receipt was
+/// issued (one per receipt, within CIS's 2-day window) and report it to CIS
+/// right away. The card terminal charges the tip as its own transaction.
+pub async fn add_tip(
+    State(state): State<AppState>,
+    s: Session,
+    Path(id): Path<i64>,
+    Form(form): Form<TipForm>,
+) -> AppResult<impl IntoResponse> {
+    s.require(s.role.can_sell())?;
+    let amount = form
+        .amount
+        .trim()
+        .replace(',', ".")
+        .parse::<Decimal>()
+        .ok()
+        .map(round2)
+        .filter(|t| *t > Decimal::ZERO && *t < Decimal::from(10_000))
+        .ok_or(AppError::Bad("Neispravan iznos napojnice.".into()))?;
+    let method = match form.method.as_str() {
+        "card" => PaymentMethod::Card,
+        "cash" => PaymentMethod::Cash,
+        _ => return Err(AppError::Bad("Odaberite način plaćanja napojnice.".into())),
+    };
+    let row: Option<(DateTime<Utc>, Decimal, bool, bool, bool)> = sqlx::query_as(
+        "SELECT i.issued_at, i.tip_amount, i.is_b2b, i.reversal_of IS NOT NULL,
+                EXISTS (SELECT 1 FROM invoices s WHERE s.reversal_of = i.id)
+         FROM invoices i JOIN companies cx ON cx.id = i.company_id
+         WHERE i.id = $1 AND cx.brand_id = $2",
+    )
+    .bind(id)
+    .bind(s.brand_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some((issued_at, existing, is_b2b, is_storno, reversed)) = row else { return Err(AppError::NotFound) };
+    if is_b2b || is_storno || reversed {
+        return Err(AppError::Bad("Na ovaj račun se ne može dodati napojnica.".into()));
+    }
+    if !existing.is_zero() {
+        return Err(AppError::Bad("Račun već ima evidentiranu napojnicu.".into()));
+    }
+    if !crate::fiscal::tip_window_open(issued_at) {
+        return Err(AppError::Bad(format!(
+            "Napojnica se može prijaviti najkasnije {} dana od datuma računa — rok je istekao.",
+            crate::fiscal::TIP_WINDOW_DAYS
+        )));
+    }
+    let updated = sqlx::query(
+        "UPDATE invoices SET tip_amount = $2, tip_method = $3, tip_added_at = now(), tip_error = NULL
+         WHERE id = $1 AND tip_amount = 0",
+    )
+    .bind(id)
+    .bind(amount)
+    .bind(method)
+    .execute(&state.pool)
+    .await?;
+    if updated.rows_affected() == 0 {
+        return Err(AppError::Bad("Račun već ima evidentiranu napojnicu.".into()));
+    }
+    tracing::info!(invoice = id, user = s.sub, amount = %amount, method = ?method, "napojnica added after sale");
+    // Report now; a failure stays in tip_error and the sweeper retries.
+    let msg = match crate::fiscal::fiscalize_tip(&state.pool, &state.http, id).await {
+        Ok(true) => "Napojnica evidentirana i prijavljena Poreznoj upravi.".to_string(),
+        Ok(false) => "Napojnica evidentirana.".to_string(),
+        Err(e) => format!("Napojnica evidentirana, prijava PU nije uspjela: {e} — ponavlja se automatski."),
+    };
+    Ok(([("HX-Refresh", "true")], super::toast(&msg), Html(String::new())))
+}
+
+/// POST /invoices/{id}/tip/fiscalize — manual retry of the tip report.
+pub async fn tip_retry(
+    State(state): State<AppState>,
+    s: Session,
+    Path(id): Path<i64>,
+) -> AppResult<impl IntoResponse> {
+    s.require(s.role.can_sell() || s.role.can_view_reports())?;
+    let ok: Option<(i64,)> =
+        sqlx::query_as("SELECT i.id FROM invoices i JOIN companies cx ON cx.id = i.company_id WHERE i.id = $1 AND cx.brand_id = $2")
+            .bind(id)
+            .bind(s.brand_id)
+            .fetch_optional(&state.pool)
+            .await?;
+    if ok.is_none() {
+        return Err(AppError::NotFound);
+    }
+    let msg = match crate::fiscal::fiscalize_tip(&state.pool, &state.http, id).await {
+        Ok(true) => "Napojnica prijavljena Poreznoj upravi.".to_string(),
+        Ok(false) => "Nema što prijaviti (napojnica već prijavljena, račun bez JIR-a ili fiskalizacija isključena).".to_string(),
+        Err(e) => format!("Prijava nije uspjela: {e}"),
+    };
+    Ok(([("HX-Refresh", "true")], super::toast(&msg), Html(String::new())))
 }
 
 /// Render the printable receipt for an invoice (shared by POS checkout and archive).
@@ -900,7 +1122,6 @@ pub async fn storno(
             payment,
             operator_oib: operator_oib.clone(),
             late_delivery: false,
-            tip: None,
         };
         let zki = crate::fiscal::compute_zki(&ctx, &inv)?;
         sqlx::query("UPDATE invoices SET zki = $2 WHERE id = $1")

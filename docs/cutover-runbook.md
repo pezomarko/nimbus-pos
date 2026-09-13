@@ -53,6 +53,35 @@ probu.
   (Fina Root CA + Fina RDC 2020 iz `/opt/mgms/AutootpadKarambol/fiskal/*.cer`)
   u `.env`, servis restartan; `curl --cacert fina-ca.pem https://cis.porezna-uprava.hr:8449/FiskalizacijaService` → 405 (dosegnut).
 
+**Napravljeno u noći 12./13. 9. 2026. (prelazak):**
+
+* wshp prod dump 12. 9. 21:58 vraćen u lokalni wshp (test) i u `silky_legacy` na testu; Nimbus prod
+  sync ažuran (kursor 117188), **snimka zalihe ponovljena za svih 8 poslovnica** (11 redova),
+  backup `~/db-backups/nimbus_pos-pre-stock-20260912.dump`;
+* usporedba što vide obični korisnici (frizerka / Autootpad / računovođa):
+  https://claude.ai/code/artifact/c4ef08c5-be72-4deb-8d06-0407872738d5 — nijedna stavka izbornika se ne
+  gubi; wshp ne štiti admin stranice od upisa URL-a, Nimbus vraća 403; Autootpad (brend 6) ne može do
+  podataka Studio Marcele (promjena poslovnice 422, računi/kupci/artikli 404, liste prazne);
+* **site studiomarcela.hr → Nimbus** (`.env`: `LOYALTY_API_URL`, `PRICELIST_API_URL` → pos2 office 1,
+  `VOUCHER_API_URL` → `/rest/api/shop/vouchers/check`; backup `.env.bak-20260913-cutover`);
+* Booking `start-production.sh`: default `ERP_LOYALTY_BASE_URL` → pos2 + `-Dpricelist.api.url`;
+* 14 „MARCELA HAIR / PODIZANJE EKSTENZIJA – paket” usluga koje sync prijavljuje kao nepoznate su u wshp-u
+  **isključene** od 6. 9. (Nimbus ima redove po pramenu) → `deploy/sql/2026-09-13_cutover_catalog.sql`
+  ih dodaje kao neaktivne; Deco 9 Tones / Never Yellow prašak = EAN-ovi već na artiklima 301/112;
+* 3 stara wshp računa sa ZKI bez JIR-a (622/PRE/4 2023, 469/PJIG/4 2024, 378/DUB/4 2024) obrisani iz
+  Nimbusa (nikad fiskalizirani ni u wshp-u) da ne pale upozorenje i sweeper;
+* ESC/POS Print Service deep link: isti format kao wshp, potpisana stranica `/print/invoice/{id}/{sig}`
+  javno vraća 200 (potpis = prvih 16 bajtova HMAC-SHA256 kao hex);
+* **13. 9. 09:45 — fiskalizacija `production` uključena** za SM d.o.o., Beauty, Premium, Elegance i
+  AUTOOTPAD KARAMBOL (Autootpadov `.p12` ima drugu lozinku; certifikat je izvezen iz wshp-ova
+  `FISKAL_1.jks` keytoolom u `~/cutover-2026-09-13/autootpad-aes.p12`, istek 15. 12. 2030.);
+* Booking deployan (blue :8080, `erp.loyalty.base.url` + `pricelist.api.url` → pos2; stari green
+  ostavljen upaljen, ugasiti: `APP_PORT=8081 PID_FILE=/opt/green/booking-app.pid /opt/blue/stop-production.sh`);
+* bundle na POS serveru `~/cutover-2026-09-13/`: RUN.sh (odrađeno), **RUN2.sh = nginx + PUBLIC_URL**
+  (treba sudo lozinku: `ssh -t debian@silkycolorshop.click 'bash ~/cutover-2026-09-13/RUN2.sh'`),
+  `silkycolorshop.click.nginx` = cijeli novi server blok (`/` → Nimbus :8081, `/wshp/app/POS` → 302 `/pos`,
+  `/wshp/` ostaje Payara).
+
 **Ostaje (sam prelazak — samo na Pezinu riječ):**
 
 1. Postavke → Firme → `fiscal_env = production` za sve 4 firme (test okolina
@@ -262,3 +291,51 @@ API (`src/handlers/api.rs`): `GET /rest/api/loyalty/health`,
 `GET …/discounts/card/{uid}`, `GET …/discounts/customer/{id}`,
 `GET …/customers/uuid/{uuid}`, `POST …/customers/lookup-sync`,
 `POST …/customers` — zaglavlje `X-API-Key` ili `?apiKey=`.
+
+**Provjera 13. 9. 2026. 18:10 (nedjelja, nakon prelaska):** u oba sustava 0 računa danas; wshp max id
+117188 = kursor satnog synca (sync i dalje radi, no-op). Brojači: svaka SM poslovnica prodaje na
+**Blagajni 5**, prvi Nimbus račun u ponedjeljak = `1/<prostor>/5` (uređaj 4 ostaje u arhivi: PJIG 1946,
+Ilica 1170, PRE 1038, DUB 2036, DUBR 844) — namjerno, novi naplatni uređaj smije krenuti od 1; dopisati
+uređaj 5 u interni akt. Prijava: JWT kolačić traje 13 h (nema „zapamti me“) → svako jutro prijava;
+lozinku imaju samo 3 admina + Irena, Iva, Sanja, Dražen (iste lozinke kao u wshp-u), blagajnice se biraju
+kroz „Tko prodaje?“. Payara se NE gasi cijela — služi i otkup-svih-vozila.eu; wshp se gasi micanjem
+`wshp.war` iz autodeploya + `/wshp/` lokacije u nginxu (Pezo). Nesinkronizirano: narudžbe 17-2026-1 i
+18-2026-1 (wshp NARUDZBA, Ilica) — inkrementalni sync nosi samo račune. Booking green (:8081) je bio
+još upaljen → oba su poslala 10:00 podsjetnike; green ugašen 18:10.
+
+**13. 9. 2026. 18:45 — prijave po salonu + trajne sesije (deployano TEST + PROD):** sesija traje 10 godina
+(provjera po zahtjevu: račun i operater aktivni, `users.session_epoch` nepromijenjen — promjena lozinke
+odjavljuje sve uređaje tog računa, deaktivacija odmah). Sedam salonskih računa (`galleria`, `ilica`,
+`precko`, `rixos`, `sheraton`, `sigecica`, `jaruscica`; uloga Blagajnik, matična poslovnica, bez OIB-a;
+`deploy/sql/2026-09-13_salon_logins.sql`, lozinke kod Peze u `~/nimbus-salon-logins-2026-09-13.txt`).
+Blagajnik s matičnom poslovnicom = **zaključana sesija**: promjena poslovnice 403, izbor operatera (i
+admina) daje samo blagajnička prava, admin stranice 403 → račun s tableta salona A uvijek je salona A.
+Prijava: https://silkycolorshop.click/login → „Tko prodaje?“ → prodaja. Admini i dalje koriste svoje
+e-mail račune za postavke i promjenu poslovnice.
+Dopuna 19:05: „Tko prodaje?“ nikad ne ide **prema gore** — nudi samo uloge jednake ili niže od
+prijavljenog računa (`login_role` u sesiji), pa salonska prijava vidi samo blagajnice; Marko/Jadranka/
+Marcela dostupni su isključivo vlastitom prijavom (deployano TEST + PROD, provjereno na produkciji).
+Dopuna 20:00: **klizno produženje kolačića** (`auth::refresh_cookie`, middleware) — svaki zahtjev s
+valjanim kolačićem kojemu je ostalo manje od pola trajanja dobiva novi 10-godišnji kolačić, pa se
+stari 13-satni kolačići sami pretvaraju u trajne sesije bez ponovne prijave (osim ako su već istekli
+ili opozvani — tada /login). Deployano TEST + PROD, provjereno na testu s ručno potpisanim kolačićima.
+Dopuna 20:40 (TEST + PROD): **Pisač** — svatko prijavljen na uređaju (i salonska prijava) smije mijenjati
+postavke svog pisača (širina 58 mm = 32 znaka za stari Bluetooth pisač, 80 mm = 48); tuđe blagajne i
+dalje samo admin/vlasnik. **Za knjigovođu** (Izvještaji): mjesečni `Promet po poslovnici (CSV)` — gotovina /
+kartica / transakcijski / poklon bon, osnovice i PDV po stopama, broj računa/storna/B2B — i
+`Napojnice po djelatniku (CSV)` (gotovina / kartica po operateru s OIB-om, podloga za JOPPD); na
+stranici i tablica napojnica po djelatnicima. Napojnice se prijavljuju CIS-u zasebnom porukom `NapojnicaZahtjev` (metoda `napojnica`) NAKON JIR-a računa,
+u roku 2 dana od datuma računa — unose se na blagajni prije izdavanja ILI naknadno s računa („Dodaj napojnicu“).
+Na terminal se upisuje račun + napojnica (linija „Za naplatu karticom“ na računu); naknadna napojnica ide kao
+zasebna transakcija na terminalu uz „Potvrdu o napojnici“. Napojnica nikad nije u IznosUkupno/PDV-u/ZKI-ju. (13.9.2026)
+Dopuna 20:55 (TEST + PROD): **Mjesečni izvještaj (PDF)** na Izvještaji → Za knjigovođu — sve tvrtke branda
+u jednom PDF-u (po tvrtki: promet po poslovnici i načinu plaćanja, PDV po stopama ili napomena „nije u
+sustavu PDV-a“, napojnice po djelatniku s OIB-om) ili **PDF po tvrtki (ZIP)**. Tvrtka ulazi ako ima aktivnu
+poslovnicu ili račune u mjesecu (Professional/Sigečica i Ruža Stil/Jaruščica dobiju stranicu i bez računa).
+Dopuna 21:15 (TEST + PROD, `deploy/sql/2026-09-13_back_to_blagajna_4.sql`): **povratak na Blagajnu 4 s nastavkom
+numeracije** (Pezo: „leave at register 4 and continue sequence“). Nijedan račun nije bio izdan na Blagajni 5, pa su
+Blagajne 4 ponovno aktivne (postavke pisača prenesene s Blagajne 5, Galleria 58 mm), Blagajne 5 deaktivirane
+(„nekorištena“), brojači 2026 = zadnji wshp broj: PJIG 1946, Ilica 1170, PRE 1038, DUB 2036, DUBR 844 → prvi
+Nimbus račun je 1947/PJIG/4 itd. Interni akt ostaje nepromijenjen (isti naplatni uređaj 4). Sesija se sama
+prebacuje na aktivnu blagajnu poslovnice (ekstraktor sesije), pa već prijavljeni tableti ne trebaju novu prijavu —
+provjereno na testu: kolačić s Blagajnom 5 → račun 2037/DUB/4.

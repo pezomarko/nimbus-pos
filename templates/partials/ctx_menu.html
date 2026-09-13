@@ -17,6 +17,13 @@
         <span class="op-text"><span class="op-name">{{ name }}</span></span>
       </div>
       {% endif %}
+      {% if office_locked %}
+      <div class="op-row is-current">
+        <span class="op-glyph">📍</span>
+        <span class="op-text"><span class="op-name">{{ office_name }}</span>
+          <span class="muted op-hint">Blagajna ove poslovnice</span></span>
+      </div>
+      {% else %}
       <button class="op-row" type="button"
               hx-get="/context/offices" hx-target="#ctx-modal" hx-swap="innerHTML">
         <span class="op-glyph">📍</span>
@@ -24,6 +31,7 @@
           <span class="muted op-hint">Promjena poslovnice</span></span>
         <span class="op-go">›</span>
       </button>
+      {% endif %}
     </div>
     <p class="muted" style="margin:.8rem 0 .3rem">Izgled na ovom uređaju</p>
     {% include "partials/theme_seg.html" %}

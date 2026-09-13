@@ -1,0 +1,70 @@
+{% extends "shell.html" %}
+{% block title %}Web narudžbe — Nimbus POS{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Web narudžbe</h1><div class="sub">Plaćene narudžbe sa studiomarcela.hr/shop — kupac preuzima u salonu. „Preuzeto" skida robu sa zalihe; „Otkaži" samo oslobađa rezervaciju (povrat novca radi se u Stripeu).</div></div>
+</div>
+
+<div class="card">
+  <form class="toolbar" method="get" action="/web-narudzbe" style="margin-bottom:.75rem">
+    <select name="office" style="width:auto" onchange="this.form.submit()">
+      <option value="" {% if office == "" %}selected{% endif %}>{{ s.office_name }} (moj salon)</option>
+      <option value="all" {% if office == "all" %}selected{% endif %}>Svi saloni</option>
+      {% for o in offices %}<option value="{{ o.0 }}" {% if office == o.0.to_string() %}selected{% endif %}>{{ o.1 }}</option>{% endfor %}
+    </select>
+    <select name="show" style="width:auto" onchange="this.form.submit()">
+      <option value="" {% if show == "" %}selected{% endif %}>Čekaju preuzimanje</option>
+      <option value="done" {% if show == "done" %}selected{% endif %}>+ preuzete / otkazane (60 dana)</option>
+    </select>
+    <noscript><button class="btn secondary" type="submit">Prikaži</button></noscript>
+  </form>
+
+  {% if open.is_empty() %}
+  <p class="muted">Nema narudžbi koje čekaju preuzimanje.</p>
+  {% else %}
+  <div class="table-wrap">
+  <table class="data">
+    <thead><tr><th>Narudžba</th><th>Kupac</th><th>Stavke</th><th>Salon</th><th class="num">Iznos</th><th></th></tr></thead>
+    <tbody>
+    {% for w in open %}
+    <tr>
+      <td><strong>{{ w.order_ref }}</strong><div class="muted">{{ w.created }}</div>{% if w.transfer_needed %}<span class="badge warn" title="Neka stavka nije bila na zalihi ovog salona — treba prijenos iz drugog salona">prijenos</span>{% endif %}</td>
+      <td>{{ w.customer }}<div class="muted">{% if !w.phone.is_empty() %}<a href="tel:{{ w.phone }}">{{ w.phone }}</a>{% endif %}{% if !w.email.is_empty() %} · {{ w.email }}{% endif %}</div>{% if !w.note.is_empty() %}<div class="muted">„{{ w.note }}"</div>{% endif %}</td>
+      <td>{% for l in w.lines %}<div>{{ l.qty }} × {{ l.name }}{% if !l.at_office %} <span class="badge warn">nije na zalihi ovdje</span>{% endif %}</div>{% endfor %}</td>
+      <td>{{ w.office }}</td>
+      <td class="num">{{ w.total }} €</td>
+      <td class="num" style="white-space:nowrap">
+        {% if s.role.can_sell() %}<form method="post" action="/web-narudzbe/{{ w.id }}/pickup" style="display:inline" onsubmit="return confirm('Kupac je preuzeo robu? Zaliha se skida u ovom salonu.')"><input type="hidden" name="office" value="{{ office }}"><button class="btn" type="submit">Preuzeto</button></form>{% endif %}
+        {% if s.role.can_admin_company() %}<form method="post" action="/web-narudzbe/{{ w.id }}/cancel" style="display:inline" onsubmit="return confirm('Otkazati narudžbu? Rezervacija se oslobađa; povrat novca napravite u Stripeu.')"><input type="hidden" name="office" value="{{ office }}"><button class="btn secondary" type="submit">Otkaži</button></form>{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+
+  {% if show == "done" %}
+  <h3 style="margin-top:1.25rem">Preuzete / otkazane</h3>
+  {% if done.is_empty() %}<p class="muted">Ništa u zadnjih 60 dana.</p>{% else %}
+  <div class="table-wrap">
+  <table class="data">
+    <thead><tr><th>Narudžba</th><th>Kupac</th><th>Stavke</th><th>Salon</th><th class="num">Iznos</th><th>Status</th></tr></thead>
+    <tbody>
+    {% for w in done %}
+    <tr class="muted">
+      <td><strong>{{ w.order_ref }}</strong><div>{{ w.created }}</div></td>
+      <td>{{ w.customer }}<div>{{ w.phone }}</div></td>
+      <td>{% for l in w.lines %}<div>{{ l.qty }} × {{ l.name }}</div>{% endfor %}</td>
+      <td>{{ w.office }}</td>
+      <td class="num">{{ w.total }} €</td>
+      <td><span class="badge {% if w.status == "picked_up" %}ok{% else %}warn{% endif %}">{{ w.status_hr }}</span><div>{{ w.picked_up }}</div></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% endif %}
+  {% endif %}
+</div>
+{% endblock %}

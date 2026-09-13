@@ -646,6 +646,119 @@ pub fn render(doc: &PdfDoc) -> AppResult<Vec<u8>> {
     Ok(out)
 }
 
+/// One table of a report page: caption, columns, body rows, optional
+/// bold total row, and the text shown instead of an empty body.
+pub struct ReportTable {
+    pub caption: String,
+    pub columns: Vec<Col>,
+    pub rows: Vec<Vec<String>>,
+    pub total: Vec<String>,
+    pub empty: String,
+}
+
+/// One report section (a company): starts on a fresh page, header block
+/// left + title/subtitle right, then tables and small-print notes.
+pub struct ReportSection {
+    pub issuer: Vec<String>,
+    pub title: String,
+    pub subtitle: String,
+    pub tables: Vec<ReportTable>,
+    pub notes: Vec<String>,
+}
+
+/// Render a multi-section A4 report (mjesečni izvještaj za knjigovođu).
+pub fn render_report(doc_title: &str, sections: &[ReportSection]) -> AppResult<Vec<u8>> {
+    let font = genpdf::fonts::from_files("static/fonts", "DocSans", None)
+        .map_err(|e| AppError::Bad(format!("PDF fontovi nisu dostupni (static/fonts): {e}")))?;
+    let mut pdf = genpdf::Document::new(font);
+    pdf.set_minimal_conformance();
+    pdf.set_paper_size(genpdf::PaperSize::A4);
+    pdf.set_title(doc_title);
+    let mut decorator = genpdf::SimplePageDecorator::new();
+    decorator.set_margins(Margins::trbl(14, 12, 16, 12));
+    pdf.set_page_decorator(decorator);
+    let err = |e: genpdf::error::Error| AppError::Bad(e.to_string());
+
+    for (si, s) in sections.iter().enumerate() {
+        if si > 0 {
+            pdf.push(genpdf::elements::PageBreak::new());
+        }
+        let mut header = TableLayout::new(vec![11, 9]);
+        let mut issuer = LinearLayout::vertical();
+        for (i, line) in s.issuer.iter().enumerate() {
+            if i == 0 {
+                issuer.push(Paragraph::new(line).styled(Style::new().bold().with_font_size(14)));
+                issuer.push(Break::new(0.2));
+            } else {
+                issuer.push(Paragraph::new(line).styled(Style::new().with_font_size(9).with_color(MUTED)));
+            }
+        }
+        let mut title = LinearLayout::vertical();
+        title.push(
+            Paragraph::new(&s.title).aligned(Alignment::Right).styled(Style::new().bold().with_font_size(17)),
+        );
+        if !s.subtitle.is_empty() {
+            title.push(
+                Paragraph::new(&s.subtitle)
+                    .aligned(Alignment::Right)
+                    .styled(Style::new().with_font_size(9).with_color(MUTED)),
+            );
+        }
+        header.row().element(issuer).element(title).push().map_err(err)?;
+        pdf.push(header);
+        pdf.push(Break::new(0.5));
+        pdf.push(Rule { color: RULE_DARK });
+        pdf.push(Break::new(1.0));
+
+        for t in &s.tables {
+            pdf.push(Paragraph::new(&t.caption).styled(Style::new().bold().with_font_size(11)));
+            pdf.push(Break::new(0.4));
+            if t.rows.is_empty() {
+                pdf.push(Paragraph::new(&t.empty).styled(Style::new().with_font_size(9).with_color(MUTED)));
+                pdf.push(Break::new(1.4));
+                continue;
+            }
+            let mut table = TableLayout::new(t.columns.iter().map(|c| c.weight).collect());
+            table.set_cell_decorator(RuleDecorator { num_rows: 0 });
+            let mut row = table.row();
+            for c in &t.columns {
+                let align = if c.right { Alignment::Right } else { Alignment::Left };
+                row = row.element(cell(c.header, Style::new().bold().with_font_size(7), align));
+            }
+            row.push().map_err(err)?;
+            let body_rows = t.rows.iter().map(|r| (r, false)).chain(
+                (!t.total.is_empty()).then_some((&t.total, true)),
+            );
+            for (r, bold) in body_rows {
+                let mut row = table.row();
+                for (i, v) in r.iter().enumerate() {
+                    let align = if t.columns.get(i).map(|c| c.right).unwrap_or(false) {
+                        Alignment::Right
+                    } else {
+                        Alignment::Left
+                    };
+                    let style = if bold { Style::new().bold().with_font_size(8) } else { Style::new().with_font_size(8) };
+                    row = row.element(cell(v, style, align));
+                }
+                row.push().map_err(err)?;
+            }
+            pdf.push(table);
+            pdf.push(Break::new(1.4));
+        }
+
+        if !s.notes.is_empty() {
+            pdf.push(Break::new(0.4));
+            for n in &s.notes {
+                pdf.push(Paragraph::new(n).styled(Style::new().with_font_size(7).with_color(MUTED)));
+            }
+        }
+    }
+
+    let mut out = Vec::new();
+    pdf.render(&mut out).map_err(|e| AppError::Bad(format!("PDF render: {e}")))?;
+    Ok(out)
+}
+
 /// Standalone HUB3A slip on an A4 page: the slip sits in the bottom third,
 /// with the dashed cut line at exactly 99 mm from the paper's bottom edge —
 /// one cut yields a classic 1/3-A4 (210 × 99 mm) uplatnica.

@@ -1,0 +1,18 @@
+<div class="receipt">
+  <div class="c"><strong>POTVRDA O NAPOJNICI</strong></div>
+  <div class="c">{{ company }}<br>{{ company_addr }}<br>OIB: {{ company_oib }}<br>{{ office }}</div>
+  <hr>
+  <table>
+    <tr><td>Uz račun br</td><td class="r"><strong>{{ display_number }}</strong></td></tr>
+    <tr><td>Račun izdan</td><td class="r">{{ issued }}</td></tr>
+    <tr><td>Napojnica primljena</td><td class="r">{{ recorded }}</td></tr>
+    <tr><td>Operater</td><td class="r">{{ operator }}</td></tr>
+    <tr><td>Način plaćanja</td><td class="r">{{ method }}</td></tr>
+  </table>
+  <hr>
+  <table><tr><td style="font-size:1.1rem"><strong>NAPOJNICA</strong></td><td class="r" style="font-size:1.1rem"><strong>{{ tip }} €</strong></td></tr></table>
+  <hr>
+  <div>Napojnica nije dio računa i ne ulazi u promet.
+    {% if state == "ok" %}Prijavljena Poreznoj upravi.{% else if state == "pending" %}Prijava Poreznoj upravi u tijeku.{% else if state == "error" %}Prijava Poreznoj upravi se ponavlja.{% endif %}</div>
+  {% if !jir.is_empty() %}<div>JIR računa: <span style="font-size:.7rem">{{ jir }}</span></div>{% endif %}
+</div>

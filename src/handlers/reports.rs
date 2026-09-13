@@ -44,6 +44,8 @@ struct ReportsPage {
     by_payment: Vec<(String, String, i64)>,
     /// name, invoices, services €, products €, total €, avg €
     by_user: Vec<(String, i64, String, String, String, String)>,
+    /// name, cash tips €, card tips €, total tips €, receipts with a tip
+    tips_by_user: Vec<(String, String, String, String, i64)>,
     top_services: Vec<(String, String, String)>,
     top_products: Vec<(String, String, String)>,
     qs: String,
@@ -231,6 +233,23 @@ pub async fn overview(
         })
         .collect();
 
+    // Napojnice per operator (outside the turnover; JOPPD payout basis).
+    let tips_rows: Vec<(String, Option<Decimal>, Option<Decimal>, Option<Decimal>, i64)> = sqlx::query_as(&format!(
+        "SELECT u.display_name,
+                SUM(CASE WHEN COALESCE(i.tip_method, i.payment_method) = 'cash' THEN i.tip_amount ELSE 0 END),
+                SUM(CASE WHEN COALESCE(i.tip_method, i.payment_method) <> 'cash' THEN i.tip_amount ELSE 0 END),
+                SUM(i.tip_amount), COUNT(*)
+         FROM invoices i JOIN companies cx ON cx.id = i.company_id JOIN users u ON u.id = i.user_id
+         WHERE {W} AND i.tip_amount <> 0 GROUP BY u.display_name ORDER BY 4 DESC"
+    ))
+    .bind(s.brand_id).bind(&from).bind(&to).bind(office)
+    .fetch_all(&state.pool)
+    .await?;
+    let tips_by_user = tips_rows
+        .into_iter()
+        .map(|(name, cash, card, total, n)| (name, eur(cash.unwrap_or_default()), eur(card.unwrap_or_default()), eur(total.unwrap_or_default()), n))
+        .collect();
+
     // Top services and products by revenue (names as sold).
     let top_sql = format!(
         "SELECT ii.name, SUM(ii.quantity), SUM(ii.line_total * i.total / NULLIF(sub.total_lines, 0))
@@ -323,6 +342,7 @@ pub async fn overview(
         by_office: fmt(by_office),
         by_payment,
         by_user,
+        tips_by_user,
         top_services,
         top_products,
     })
@@ -530,4 +550,527 @@ pub async fn naplata_csv(
         ));
     }
     Ok(csv_response(&format!("naplata_{month}.csv"), out))
+}
+
+/// "YYYY-MM" → [start, end) dates; default = previous month.
+fn month_bounds(month: Option<String>) -> AppResult<(String, chrono::NaiveDate, chrono::NaiveDate)> {
+    let today = chrono::Utc::now().with_timezone(&Zagreb).date_naive();
+    let month = month.filter(|v| !v.is_empty()).unwrap_or_else(|| {
+        let prev = today.with_day0(0).unwrap_or(today) - chrono::Duration::days(1);
+        prev.format("%Y-%m").to_string()
+    });
+    let start: chrono::NaiveDate = format!("{month}-01")
+        .parse()
+        .map_err(|_| AppError::Bad("Mjesec mora biti u obliku GGGG-MM.".into()))?;
+    let end = if start.month() == 12 {
+        chrono::NaiveDate::from_ymd_opt(start.year() + 1, 1, 1)
+    } else {
+        chrono::NaiveDate::from_ymd_opt(start.year(), start.month() + 1, 1)
+    }
+    .unwrap_or(start);
+    Ok((month, start, end))
+}
+
+/// Mjesečni promet po poslovnici za knjigovođu: iznosi po načinu plaćanja
+/// (poklon bon = "ostalo"), osnovice i PDV po stopama, broj računa i storna.
+/// Storno računi ulaze s negativnim iznosom pa se mjesec zbraja neto.
+pub async fn promet_csv(
+    State(state): State<AppState>,
+    s: Session,
+    Query(q): Query<NaplataQuery>,
+) -> AppResult<Response> {
+    s.require(s.role.can_view_reports())?;
+    let (month, start, end) = month_bounds(q.month)?;
+
+    // Payment split per office (gross, net of storno).
+    let heads: Vec<(i64, String, String, String, bool, Decimal, Decimal, Decimal, Decimal, Decimal, i64, i64, i64)> = sqlx::query_as(
+        "SELECT o.id, cx.name, cx.oib, o.name, cx.vat_liable,
+                COALESCE(SUM(CASE WHEN i.payment_method = 'cash' THEN i.total - i.voucher_amount ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN i.payment_method = 'card' THEN i.total - i.voucher_amount ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN i.payment_method = 'transfer' THEN i.total - i.voucher_amount ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN i.payment_method IN ('cheque', 'other') THEN i.total - i.voucher_amount ELSE 0 END)
+                       + SUM(i.voucher_amount), 0),
+                COALESCE(SUM(i.total), 0),
+                COUNT(*), COUNT(*) FILTER (WHERE i.reversal_of IS NOT NULL), COUNT(*) FILTER (WHERE i.is_b2b)
+         FROM invoices i
+         JOIN companies cx ON cx.id = i.company_id
+         JOIN offices o ON o.id = i.office_id
+         WHERE cx.brand_id = $1 AND (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date >= $2
+           AND (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date < $3
+         GROUP BY o.id, cx.id, cx.name, cx.oib, o.name, cx.vat_liable
+         ORDER BY cx.id, o.name",
+    )
+    .bind(s.brand_id)
+    .bind(start)
+    .bind(end)
+    .fetch_all(&state.pool)
+    .await?;
+
+    // VAT breakdown per office: item lines scaled to each invoice's charged total.
+    let vat_rows: Vec<(i64, Decimal, Decimal)> = sqlx::query_as(
+        "SELECT i.office_id, ii.vat_rate,
+                SUM(ii.line_total * i.total / NULLIF(sub.total_lines, 0))::numeric
+         FROM invoice_items ii
+         JOIN invoices i ON i.id = ii.invoice_id
+         JOIN companies cx ON cx.id = i.company_id
+         JOIN (SELECT invoice_id, SUM(line_total) AS total_lines FROM invoice_items GROUP BY invoice_id) sub ON sub.invoice_id = i.id
+         WHERE cx.brand_id = $1 AND (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date >= $2
+           AND (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date < $3
+         GROUP BY i.office_id, ii.vat_rate",
+    )
+    .bind(s.brand_id)
+    .bind(start)
+    .bind(end)
+    .fetch_all(&state.pool)
+    .await?;
+    let mut per_office: std::collections::HashMap<i64, Vec<(Decimal, Decimal)>> = std::collections::HashMap::new();
+    for (oid, rate, gross) in vat_rows {
+        per_office.entry(oid).or_default().push((rate, gross));
+    }
+
+    let mut out = String::from(
+        "Mjesec;Tvrtka;OIB tvrtke;Poslovnica;Gotovina;Kartica;Transakcijski račun;Ostalo (poklon bon);Ukupno;Osnovica 25%;PDV 25%;Osnovica 13%;PDV 13%;Osnovica 5%;PDV 5%;Oslobođeno/0%;Broj računa;Od toga storno;Od toga B2B\n",
+    );
+    for (oid, company, coib, office, vat_liable, cash, card, transfer, other, total, n, storno, b2b) in heads {
+        let mut bases = [Decimal::ZERO; 3];
+        let mut vats = [Decimal::ZERO; 3];
+        let mut exempt = Decimal::ZERO;
+        for (rate, gross) in per_office.remove(&oid).unwrap_or_default() {
+            let charged = round2(gross);
+            if !vat_liable || rate.is_zero() {
+                exempt += charged;
+                continue;
+            }
+            let (base, vat) = vat_split(charged, rate);
+            let idx = if rate == Decimal::from(13) { 1 } else if rate == Decimal::from(5) { 2 } else { 0 };
+            bases[idx] += base;
+            vats[idx] += vat;
+        }
+        out.push_str(&format!(
+            "{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{}\n",
+            month,
+            csv_field(&company),
+            coib.trim(),
+            csv_field(&office),
+            csv_num(cash),
+            csv_num(card),
+            csv_num(transfer),
+            csv_num(other),
+            csv_num(total),
+            csv_num(bases[0]),
+            csv_num(vats[0]),
+            csv_num(bases[1]),
+            csv_num(vats[1]),
+            csv_num(bases[2]),
+            csv_num(vats[2]),
+            csv_num(exempt),
+            n,
+            storno,
+            b2b,
+        ));
+    }
+    Ok(csv_response(&format!("promet_{month}.csv"), out))
+}
+
+/// Napojnice u mjesecu po djelatniku i poslovnici (izvan prometa; podloga za
+/// isplatu neoporezive napojnice kroz JOPPD): gotovina / kartica / ukupno.
+pub async fn napojnice_csv(
+    State(state): State<AppState>,
+    s: Session,
+    Query(q): Query<NaplataQuery>,
+) -> AppResult<Response> {
+    s.require(s.role.can_view_reports())?;
+    let (month, start, end) = month_bounds(q.month)?;
+    let rows: Vec<(String, String, String, String, Option<String>, Decimal, Decimal, Decimal, i64)> = sqlx::query_as(
+        "SELECT cx.name, cx.oib, o.name, u.display_name, u.oib,
+                COALESCE(SUM(CASE WHEN COALESCE(i.tip_method, i.payment_method) = 'cash' THEN i.tip_amount ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN COALESCE(i.tip_method, i.payment_method) <> 'cash' THEN i.tip_amount ELSE 0 END), 0),
+                COALESCE(SUM(i.tip_amount), 0), COUNT(*)
+         FROM invoices i
+         JOIN companies cx ON cx.id = i.company_id
+         JOIN offices o ON o.id = i.office_id
+         JOIN users u ON u.id = i.user_id
+         WHERE cx.brand_id = $1 AND i.tip_amount <> 0
+           AND (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date >= $2
+           AND (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date < $3
+         GROUP BY cx.id, cx.name, cx.oib, o.name, u.display_name, u.oib
+         ORDER BY cx.id, o.name, 8 DESC",
+    )
+    .bind(s.brand_id)
+    .bind(start)
+    .bind(end)
+    .fetch_all(&state.pool)
+    .await?;
+    let mut out = String::from("Mjesec;Tvrtka;OIB tvrtke;Poslovnica;Djelatnik;OIB djelatnika;Napojnice gotovina;Napojnice kartica;Napojnice ukupno;Broj računa s napojnicom\n");
+    for (company, coib, office, name, oib, cash, card, total, n) in rows {
+        out.push_str(&format!(
+            "{};{};{};{};{};{};{};{};{};{}\n",
+            month,
+            csv_field(&company),
+            coib.trim(),
+            csv_field(&office),
+            csv_field(&name),
+            oib.unwrap_or_default().trim(),
+            csv_num(cash),
+            csv_num(card),
+            csv_num(total),
+            n,
+        ));
+    }
+    Ok(csv_response(&format!("napojnice_{month}.csv"), out))
+}
+
+// ---------- monthly accountant PDF (one section per company) ----------
+
+struct MonthOffice {
+    name: String,
+    cash: Decimal,
+    card: Decimal,
+    transfer: Decimal,
+    other: Decimal,
+    total: Decimal,
+    n: i64,
+    storno: i64,
+    /// (base, vat) for 25 / 13 / 5 % and the exempt/0 % gross.
+    bases: [Decimal; 3],
+    vats: [Decimal; 3],
+    exempt: Decimal,
+}
+
+struct MonthTip {
+    office: String,
+    name: String,
+    oib: String,
+    cash: Decimal,
+    card: Decimal,
+    total: Decimal,
+    n: i64,
+}
+
+struct MonthCompany {
+    id: i64,
+    name: String,
+    oib: String,
+    address: String,
+    city: String,
+    vat_liable: bool,
+    offices: Vec<MonthOffice>,
+    tips: Vec<MonthTip>,
+}
+
+/// Every company of the brand that is active (has an active office) or had
+/// receipts in the month, with its per-office turnover/VAT and per-operator
+/// tips. Storno receipts carry negative amounts, so everything nets.
+async fn load_month(pool: &sqlx::PgPool, brand_id: i64, start: chrono::NaiveDate, end: chrono::NaiveDate) -> AppResult<Vec<MonthCompany>> {
+    let companies: Vec<(i64, String, String, String, String, bool)> = sqlx::query_as(
+        "SELECT c.id, c.name, c.oib, c.address, c.city, c.vat_liable FROM companies c
+         WHERE c.brand_id = $1 AND (
+               EXISTS (SELECT 1 FROM offices o WHERE o.company_id = c.id AND o.active)
+            OR EXISTS (SELECT 1 FROM invoices i WHERE i.company_id = c.id
+                       AND (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date >= $2
+                       AND (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date < $3))
+         ORDER BY c.id",
+    )
+    .bind(brand_id)
+    .bind(start)
+    .bind(end)
+    .fetch_all(pool)
+    .await?;
+
+    let heads: Vec<(i64, i64, String, bool, Decimal, Decimal, Decimal, Decimal, Decimal, i64, i64)> = sqlx::query_as(
+        "SELECT cx.id, o.id, o.name, cx.vat_liable,
+                COALESCE(SUM(CASE WHEN i.payment_method = 'cash' THEN i.total - i.voucher_amount ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN i.payment_method = 'card' THEN i.total - i.voucher_amount ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN i.payment_method = 'transfer' THEN i.total - i.voucher_amount ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN i.payment_method IN ('cheque', 'other') THEN i.total - i.voucher_amount ELSE 0 END)
+                       + SUM(i.voucher_amount), 0),
+                COALESCE(SUM(i.total), 0),
+                COUNT(*), COUNT(*) FILTER (WHERE i.reversal_of IS NOT NULL)
+         FROM invoices i
+         JOIN companies cx ON cx.id = i.company_id
+         JOIN offices o ON o.id = i.office_id
+         WHERE cx.brand_id = $1 AND (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date >= $2
+           AND (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date < $3
+         GROUP BY cx.id, o.id, o.name, cx.vat_liable
+         ORDER BY cx.id, o.name",
+    )
+    .bind(brand_id)
+    .bind(start)
+    .bind(end)
+    .fetch_all(pool)
+    .await?;
+    let vat_rows: Vec<(i64, Decimal, Decimal)> = sqlx::query_as(
+        "SELECT i.office_id, ii.vat_rate,
+                SUM(ii.line_total * i.total / NULLIF(sub.total_lines, 0))::numeric
+         FROM invoice_items ii
+         JOIN invoices i ON i.id = ii.invoice_id
+         JOIN companies cx ON cx.id = i.company_id
+         JOIN (SELECT invoice_id, SUM(line_total) AS total_lines FROM invoice_items GROUP BY invoice_id) sub ON sub.invoice_id = i.id
+         WHERE cx.brand_id = $1 AND (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date >= $2
+           AND (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date < $3
+         GROUP BY i.office_id, ii.vat_rate",
+    )
+    .bind(brand_id)
+    .bind(start)
+    .bind(end)
+    .fetch_all(pool)
+    .await?;
+    let mut per_office: std::collections::HashMap<i64, Vec<(Decimal, Decimal)>> = std::collections::HashMap::new();
+    for (oid, rate, gross) in vat_rows {
+        per_office.entry(oid).or_default().push((rate, gross));
+    }
+    let tips: Vec<(i64, String, String, Option<String>, Decimal, Decimal, Decimal, i64)> = sqlx::query_as(
+        "SELECT cx.id, o.name, u.display_name, u.oib,
+                COALESCE(SUM(CASE WHEN COALESCE(i.tip_method, i.payment_method) = 'cash' THEN i.tip_amount ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN COALESCE(i.tip_method, i.payment_method) <> 'cash' THEN i.tip_amount ELSE 0 END), 0),
+                COALESCE(SUM(i.tip_amount), 0), COUNT(*)
+         FROM invoices i
+         JOIN companies cx ON cx.id = i.company_id
+         JOIN offices o ON o.id = i.office_id
+         JOIN users u ON u.id = i.user_id
+         WHERE cx.brand_id = $1 AND i.tip_amount <> 0
+           AND (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date >= $2
+           AND (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date < $3
+         GROUP BY cx.id, o.name, u.display_name, u.oib
+         ORDER BY cx.id, o.name, 7 DESC",
+    )
+    .bind(brand_id)
+    .bind(start)
+    .bind(end)
+    .fetch_all(pool)
+    .await?;
+
+    let mut out: Vec<MonthCompany> = companies
+        .into_iter()
+        .map(|(id, name, oib, address, city, vat_liable)| MonthCompany {
+            id, name, oib, address, city, vat_liable, offices: vec![], tips: vec![],
+        })
+        .collect();
+    for (cid, oid, oname, vat_liable, cash, card, transfer, other, total, n, storno) in heads {
+        let Some(c) = out.iter_mut().find(|c| c.id == cid) else { continue };
+        let mut bases = [Decimal::ZERO; 3];
+        let mut vats = [Decimal::ZERO; 3];
+        let mut exempt = Decimal::ZERO;
+        for (rate, gross) in per_office.remove(&oid).unwrap_or_default() {
+            let charged = round2(gross);
+            if !vat_liable || rate.is_zero() {
+                exempt += charged;
+                continue;
+            }
+            let (base, vat) = vat_split(charged, rate);
+            let idx = if rate == Decimal::from(13) { 1 } else if rate == Decimal::from(5) { 2 } else { 0 };
+            bases[idx] += base;
+            vats[idx] += vat;
+        }
+        c.offices.push(MonthOffice { name: oname, cash, card, transfer, other, total, n, storno, bases, vats, exempt });
+    }
+    for (cid, office, name, oib, cash, card, total, n) in tips {
+        if let Some(c) = out.iter_mut().find(|c| c.id == cid) {
+            c.tips.push(MonthTip { office, name, oib: oib.unwrap_or_default().trim().to_string(), cash, card, total, n });
+        }
+    }
+    Ok(out)
+}
+
+fn month_label(start: chrono::NaiveDate) -> String {
+    const M: [&str; 12] = ["siječanj", "veljača", "ožujak", "travanj", "svibanj", "lipanj", "srpanj", "kolovoz", "rujan", "listopad", "studeni", "prosinac"];
+    format!("{} {}.", M[start.month0() as usize], start.year())
+}
+
+fn month_section(c: &MonthCompany, start: chrono::NaiveDate, generated: &str) -> crate::pdf::ReportSection {
+    use crate::pdf::{Col, ReportTable};
+    let sum = |f: &dyn Fn(&MonthOffice) -> Decimal| c.offices.iter().map(f).sum::<Decimal>();
+    let n_sum: i64 = c.offices.iter().map(|o| o.n).sum();
+    let storno_sum: i64 = c.offices.iter().map(|o| o.storno).sum();
+    let count = |n: i64, s: i64| if s > 0 { format!("{n} ({s} storno)") } else { n.to_string() };
+
+    let promet = ReportTable {
+        caption: "Promet po poslovnici i načinu plaćanja".into(),
+        columns: vec![
+            Col { header: "Poslovnica", weight: 6, right: false },
+            Col { header: "Gotovina", weight: 3, right: true },
+            Col { header: "Kartica", weight: 3, right: true },
+            Col { header: "Transakcijski", weight: 3, right: true },
+            Col { header: "Poklon bon / ostalo", weight: 3, right: true },
+            Col { header: "Ukupno", weight: 3, right: true },
+            Col { header: "Računa", weight: 3, right: true },
+        ],
+        rows: c.offices.iter().map(|o| vec![
+            o.name.clone(), eur(o.cash), eur(o.card), eur(o.transfer), eur(o.other), eur(o.total), count(o.n, o.storno),
+        ]).collect(),
+        total: vec![
+            "Ukupno".into(),
+            eur(sum(&|o| o.cash)), eur(sum(&|o| o.card)), eur(sum(&|o| o.transfer)), eur(sum(&|o| o.other)),
+            eur(sum(&|o| o.total)), count(n_sum, storno_sum),
+        ],
+        empty: "Nema računa u mjesecu.".into(),
+    };
+
+    let vat = if c.vat_liable {
+        ReportTable {
+            caption: "PDV po poslovnici (iz naplaćenih iznosa)".into(),
+            columns: vec![
+                Col { header: "Poslovnica", weight: 5, right: false },
+                Col { header: "Osnovica 25 %", weight: 3, right: true },
+                Col { header: "PDV 25 %", weight: 3, right: true },
+                Col { header: "Osnovica 13 %", weight: 3, right: true },
+                Col { header: "PDV 13 %", weight: 3, right: true },
+                Col { header: "Osnovica 5 %", weight: 3, right: true },
+                Col { header: "PDV 5 %", weight: 3, right: true },
+                Col { header: "0 % / osl.", weight: 3, right: true },
+            ],
+            rows: c.offices.iter().map(|o| vec![
+                o.name.clone(), eur(o.bases[0]), eur(o.vats[0]), eur(o.bases[1]), eur(o.vats[1]), eur(o.bases[2]), eur(o.vats[2]), eur(o.exempt),
+            ]).collect(),
+            total: vec![
+                "Ukupno".into(),
+                eur(sum(&|o| o.bases[0])), eur(sum(&|o| o.vats[0])), eur(sum(&|o| o.bases[1])), eur(sum(&|o| o.vats[1])),
+                eur(sum(&|o| o.bases[2])), eur(sum(&|o| o.vats[2])), eur(sum(&|o| o.exempt)),
+            ],
+            empty: "Nema računa u mjesecu.".into(),
+        }
+    } else {
+        ReportTable {
+            caption: "PDV".into(),
+            columns: vec![],
+            rows: vec![],
+            total: vec![],
+            empty: format!("Tvrtka nije u sustavu PDV-a — promet {} € iskazan je bez PDV-a.", eur(sum(&|o| o.total))),
+        }
+    };
+
+    let tips = ReportTable {
+        caption: "Napojnice po djelatniku (izvan prometa)".into(),
+        columns: vec![
+            Col { header: "Poslovnica", weight: 4, right: false },
+            Col { header: "Djelatnik", weight: 6, right: false },
+            Col { header: "OIB", weight: 4, right: false },
+            Col { header: "Gotovina", weight: 3, right: true },
+            Col { header: "Kartica", weight: 3, right: true },
+            Col { header: "Ukupno", weight: 3, right: true },
+            Col { header: "Računa", weight: 2, right: true },
+        ],
+        rows: c.tips.iter().map(|t| vec![
+            t.office.clone(), t.name.clone(), t.oib.clone(), eur(t.cash), eur(t.card), eur(t.total), t.n.to_string(),
+        ]).collect(),
+        total: vec![
+            "Ukupno".into(), String::new(), String::new(),
+            eur(c.tips.iter().map(|t| t.cash).sum::<Decimal>()),
+            eur(c.tips.iter().map(|t| t.card).sum::<Decimal>()),
+            eur(c.tips.iter().map(|t| t.total).sum::<Decimal>()),
+            c.tips.iter().map(|t| t.n).sum::<i64>().to_string(),
+        ],
+        empty: "Nema napojnica u mjesecu.".into(),
+    };
+
+    let mut issuer = vec![c.name.clone()];
+    let addr = format!("{} {}", c.address.trim(), c.city.trim()).trim().to_string();
+    if !addr.is_empty() {
+        issuer.push(addr);
+    }
+    issuer.push(format!("OIB: {}", c.oib.trim()));
+    issuer.push(if c.vat_liable { "U sustavu PDV-a".into() } else { "Nije u sustavu PDV-a".into() });
+    crate::pdf::ReportSection {
+        issuer,
+        title: "Mjesečni izvještaj".into(),
+        subtitle: month_label(start),
+        tables: vec![promet, vat, tips],
+        notes: vec![
+            "Iznosi su bruto (s PDV-om), neto od storna; poklon bon = način plaćanja „ostalo“ u fiskalizaciji. Storno računi ulaze s negativnim iznosom.".into(),
+            "Napojnice su fiskalizirane posebno (element Napojnica), nisu dio prometa ni PDV-a; iskazane su po operateru kao podloga za isplatu.".into(),
+            format!("Izvor: Nimbus POS, generirano {generated}."),
+        ],
+    }
+}
+
+#[derive(Deserialize)]
+pub struct MonthlyQuery {
+    pub month: Option<String>,
+    /// Limit to one company (0 / missing = all companies of the brand).
+    #[serde(default)]
+    pub company: i64,
+}
+
+/// Mjesečni izvještaj za knjigovođu kao PDF: jedna stranica (ili više) po
+/// tvrtki branda — promet po poslovnici i načinu plaćanja, PDV po stopama,
+/// napojnice po djelatniku.
+pub async fn mjesecni_pdf(
+    State(state): State<AppState>,
+    s: Session,
+    Query(q): Query<MonthlyQuery>,
+) -> AppResult<Response> {
+    s.require(s.role.can_view_reports())?;
+    let (month, start, end) = month_bounds(q.month)?;
+    let generated = chrono::Utc::now().with_timezone(&Zagreb).format("%d.%m.%Y. %H:%M").to_string();
+    let companies = load_month(&state.pool, s.brand_id, start, end).await?;
+    let companies: Vec<&MonthCompany> = companies.iter().filter(|c| q.company == 0 || c.id == q.company).collect();
+    if companies.is_empty() {
+        return Err(AppError::NotFound);
+    }
+    let sections: Vec<_> = companies.iter().map(|c| month_section(c, start, &generated)).collect();
+    let bytes = crate::pdf::render_report(&format!("Mjesecni izvjestaj {month}"), &sections)?;
+    let name = match companies.as_slice() {
+        [c] => format!("izvjestaj_{month}_{}.pdf", file_slug(&c.name)),
+        _ => format!("izvjestaj_{month}.pdf"),
+    };
+    Ok(crate::pdf::response(&name, bytes))
+}
+
+/// Same report as a ZIP with one PDF per company (for accountants who book
+/// each company separately).
+pub async fn mjesecni_zip(
+    State(state): State<AppState>,
+    s: Session,
+    Query(q): Query<MonthlyQuery>,
+) -> AppResult<Response> {
+    use std::io::Write;
+    s.require(s.role.can_view_reports())?;
+    let (month, start, end) = month_bounds(q.month)?;
+    let generated = chrono::Utc::now().with_timezone(&Zagreb).format("%d.%m.%Y. %H:%M").to_string();
+    let companies = load_month(&state.pool, s.brand_id, start, end).await?;
+    if companies.is_empty() {
+        return Err(AppError::NotFound);
+    }
+    let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    for c in &companies {
+        let section = month_section(c, start, &generated);
+        let bytes = crate::pdf::render_report(&format!("Mjesecni izvjestaj {month} - {}", file_slug(&c.name)), &[section])?;
+        zip.start_file(format!("izvjestaj_{month}_{}.pdf", file_slug(&c.name)), opts)
+            .map_err(|e| AppError::Bad(format!("ZIP: {e}")))?;
+        zip.write_all(&bytes).map_err(|e| AppError::Bad(format!("ZIP: {e}")))?;
+    }
+    let bytes = zip.finish().map_err(|e| AppError::Bad(format!("ZIP: {e}")))?.into_inner();
+    use axum::http::header;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/zip".to_string()),
+            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"izvjestaj_{month}.zip\"")),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
+/// "Studio Marcela Premium d.o.o." → "Studio-Marcela-Premium-doo" (ASCII file names).
+fn file_slug(name: &str) -> String {
+    let mut out = String::new();
+    let mut dash = false;
+    for ch in name.chars() {
+        let mapped = match ch {
+            'č' | 'ć' => 'c', 'Č' | 'Ć' => 'C', 'š' => 's', 'Š' => 'S', 'ž' => 'z', 'Ž' => 'Z', 'đ' => 'd', 'Đ' => 'D',
+            c if c.is_ascii_alphanumeric() => c,
+            _ => '-',
+        };
+        if mapped == '-' {
+            dash = true;
+            continue;
+        }
+        if dash && !out.is_empty() {
+            out.push('-');
+        }
+        dash = false;
+        out.push(mapped);
+    }
+    out
 }

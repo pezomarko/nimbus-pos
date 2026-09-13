@@ -52,7 +52,9 @@
       <div class="check-list">
         <label class="check"><input type="checkbox" name="active" value="true" {% if p.active %}checked{% endif %}> aktivan (nudi se na kasi)</label>
         <label class="check" title="Prikazuje se na web cjeniku (studiomarcela.hr) preko API-ja"><input type="checkbox" name="web_visible" value="true" {% if p.web_visible %}checked{% endif %}> prikaži na web cjeniku</label>
+        {% if !p.is_service %}<label class="check" title="Nudi se u web shopu (studiomarcela.hr/shop) — prodaje se samo ako je na zalihi u nekom salonu"><input type="checkbox" name="shop_visible" value="true" {% if p.shop_visible %}checked{% endif %}> prodaj u web shopu</label>{% endif %}
       </div>
+      {% if !p.is_service %}<label class="field"><span>Opis za web shop (jedan redak, npr. „Šampon protiv ispadanja kose")</span><input name="shop_blurb" value="{{ p.shop_blurb }}" maxlength="160"></label>{% endif %}
       <button class="btn" type="submit">Spremi</button>
     </form>
 

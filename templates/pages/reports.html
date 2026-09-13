@@ -66,6 +66,19 @@
         </tbody>
       </table>
     </div>
+    <h2 style="margin-top:1rem">Napojnice po djelatnicima</h2>
+    <div class="table-wrap">
+      <table class="data">
+        <thead><tr><th>Djelatnik</th><th class="num">Računa</th><th class="num">Gotovina</th><th class="num">Kartica</th><th class="num">Ukupno</th></tr></thead>
+        <tbody>
+          {% for r in tips_by_user %}
+          <tr><td>{{ r.0 }}</td><td class="num">{{ r.4 }}</td><td class="num">{{ r.1 }}</td><td class="num">{{ r.2 }}</td><td class="num"><strong>{{ r.3 }} €</strong></td></tr>
+          {% endfor %}
+          {% if tips_by_user.is_empty() %}<tr><td colspan="5" class="muted">Nema napojnica u razdoblju.</td></tr>{% endif %}
+        </tbody>
+      </table>
+    </div>
+    <p class="muted" style="font-size:.85rem">Napojnice se fiskaliziraju posebno i nisu dio prometa ni PDV-a.</p>
   </div>
   <div class="card">
     <h2>Po danima</h2>
@@ -155,9 +168,13 @@
       <a class="btn secondary sm" hx-boost="false" href="/reports/ira.csv?from={{ from }}&to={{ to }}"><svg class="ic"><use href="#i-download"/></svg> I-RA (CSV)</a>
       <a class="btn secondary sm" href="/bonovi/izvjestaj"><svg class="ic"><use href="#i-gift"/></svg> Poklon bonovi</a>
     </div>
-    <form class="form-row" method="get" action="/reports/naplata.csv" hx-boost="false" style="align-items:flex-end">
-      <label class="field" style="max-width:200px"><span>Naplata B2B za mjesec</span><input type="month" name="month" value="{{ naplata_month }}"></label>
-      <button class="btn secondary sm" type="submit" title="Naplaćeni B2B računi mjeseca — podloga za eIzvještavanje (rok: 20. u mjesecu)"><svg class="ic"><use href="#i-download"/></svg> Naplata B2B (CSV)</button>
+    <form class="form-row" method="get" action="/reports/promet.csv" hx-boost="false" style="align-items:flex-end;flex-wrap:wrap">
+      <label class="field" style="max-width:200px"><span>Mjesečni izvještaji za mjesec</span><input type="month" name="month" value="{{ naplata_month }}"></label>
+      <button class="btn sm" type="submit" formaction="/reports/mjesecni.pdf" title="Sve tvrtke branda u jednom PDF-u: po tvrtki promet po poslovnici i načinu plaćanja, PDV po stopama, napojnice po djelatniku"><svg class="ic"><use href="#i-printer"/></svg> Mjesečni izvještaj (PDF)</button>
+      <button class="btn secondary sm" type="submit" formaction="/reports/mjesecni.zip" title="Isti izvještaj, jedan PDF po tvrtki u ZIP-u"><svg class="ic"><use href="#i-download"/></svg> PDF po tvrtki (ZIP)</button>
+      <button class="btn secondary sm" type="submit" formaction="/reports/promet.csv" title="Promet po poslovnici: gotovina / kartica / transakcijski / poklon bon, osnovice i PDV po stopama, broj računa"><svg class="ic"><use href="#i-download"/></svg> Promet po poslovnici (CSV)</button>
+      <button class="btn secondary sm" type="submit" formaction="/reports/napojnice.csv" title="Napojnice po djelatniku i poslovnici (gotovina / kartica) — podloga za isplatu kroz JOPPD"><svg class="ic"><use href="#i-download"/></svg> Napojnice po djelatniku (CSV)</button>
+      <button class="btn secondary sm" type="submit" formaction="/reports/naplata.csv" title="Naplaćeni B2B računi mjeseca — podloga za eIzvještavanje (rok: 20. u mjesecu)"><svg class="ic"><use href="#i-download"/></svg> Naplata B2B (CSV)</button>
     </form>
   </div>
 </div>

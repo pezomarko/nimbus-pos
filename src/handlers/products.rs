@@ -87,6 +87,8 @@ pub struct ProductRow {
     pub group_name: String,
     pub group_color: String,
     pub web_visible: bool,
+    pub shop_visible: bool,
+    pub shop_blurb: String,
     /// Parent service on the till (service_families) + this row's variant label.
     pub family_id: Option<i64>,
     pub family_name: String,
@@ -180,6 +182,8 @@ struct DbRow {
     group_name: Option<String>,
     group_color: Option<String>,
     web_visible: bool,
+    shop_visible: bool,
+    shop_blurb: String,
     family_id: Option<i64>,
     family_name: Option<String>,
     variant_label: String,
@@ -194,6 +198,7 @@ const ROW_SELECT: &str =
             extract(epoch FROM pi.updated_at)::bigint AS img_v,
             p.kpd, p.unit, p.purpose, p.purchase_price, p.sku, p.original_name,
             p.group_id, g.name AS group_name, g.color AS group_color, p.web_visible,
+            p.shop_visible, p.shop_blurb,
             p.family_id, f.name AS family_name, p.variant_label
      FROM products p
      LEFT JOIN office_products op ON op.product_id = p.id AND op.office_id = $2
@@ -229,6 +234,8 @@ impl From<DbRow> for ProductRow {
             group_name: r.group_name.unwrap_or_default(),
             group_color: r.group_color.unwrap_or_else(|| "slate".into()),
             web_visible: r.web_visible,
+            shop_visible: r.shop_visible,
+            shop_blurb: r.shop_blurb,
             family_id: r.family_id,
             family_name: r.family_name.unwrap_or_default(),
             variant_label: r.variant_label,
@@ -643,6 +650,11 @@ pub struct ProductForm {
     /// Shown on the website price list (`/rest/api/office/pricelist`).
     #[serde(default)]
     pub web_visible: bool,
+    /// Offered in the web shop (`/rest/api/shop/catalog`).
+    #[serde(default)]
+    pub shop_visible: bool,
+    #[serde(default)]
+    pub shop_blurb: String,
 }
 fn default_vat() -> String { "25".into() }
 fn default_unit() -> String { "kom".into() }
@@ -678,9 +690,10 @@ pub async fn create(
 
     let (pid,): (i64,) = sqlx::query_as(
         "INSERT INTO products (brand_id, name, barcode, price, vat_rate, is_service,
-                               kpd, unit, purpose, purchase_price, sku, original_name, group_id, web_visible)
+                               kpd, unit, purpose, purchase_price, sku, original_name, group_id, web_visible,
+                               shop_visible, shop_blurb)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,
-                 (SELECT id FROM product_groups WHERE id = $13 AND brand_id = $1), $14) RETURNING id",
+                 (SELECT id FROM product_groups WHERE id = $13 AND brand_id = $1), $14, $15, $16) RETURNING id",
     )
     .bind(s.brand_id)
     .bind(f.name.trim())
@@ -700,6 +713,8 @@ pub async fn create(
     .bind(f.original_name.trim())
     .bind(f.group_id)
     .bind(f.web_visible)
+    .bind(f.shop_visible)
+    .bind(f.shop_blurb.trim())
     .fetch_one(&state.pool)
     .await?;
 
@@ -772,6 +787,10 @@ pub struct UpdateForm {
     pub group_id: Option<i64>,
     #[serde(default)]
     pub web_visible: bool,
+    #[serde(default)]
+    pub shop_visible: bool,
+    #[serde(default)]
+    pub shop_blurb: String,
     #[serde(default, deserialize_with = "super::empty_as_none")]
     pub family_id: Option<i64>,
     #[serde(default)]
@@ -805,7 +824,8 @@ pub async fn update(
                 kpd=$8, unit=$9, purpose=$10, purchase_price=$11, sku=$12, original_name=$13,
                 group_id = (SELECT id FROM product_groups WHERE id = $14 AND brand_id = $2), web_visible = $15,
                 family_id = (SELECT id FROM service_families WHERE id = $16 AND brand_id = $2),
-                variant_label = CASE WHEN $16::bigint IS NULL THEN '' ELSE $17 END
+                variant_label = CASE WHEN $16::bigint IS NULL THEN '' ELSE $17 END,
+                shop_visible = $18, shop_blurb = $19
          WHERE id = $1 AND brand_id = $2",
     )
     .bind(id)
@@ -825,6 +845,8 @@ pub async fn update(
     .bind(f.web_visible)
     .bind(f.family_id)
     .bind(f.variant_label.trim().to_lowercase())
+    .bind(f.shop_visible)
+    .bind(f.shop_blurb.trim())
     .execute(&state.pool)
     .await?;
     row_response(&state, &s, id, "Spremljeno.").await

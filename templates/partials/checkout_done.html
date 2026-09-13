@@ -5,7 +5,8 @@
   <p style="font-size:1.35rem">Povrat: <strong>{{ change }} €</strong></p>
   {% endif %}
   {% if !tip.is_empty() %}
-  <p class="muted">Napojnica: {{ tip }} € (evidentirana, nije u računu)</p>
+  <p style="font-size:1.35rem;margin:.2rem 0">{{ charge_label }}: <strong>{{ charge }} €</strong></p>
+  <p class="muted">račun {{ total }} € + napojnica {{ tip }} € (prijavljuje se Poreznoj uz JIR, nije u računu)</p>
   {% endif %}
   {% if !partner_name.is_empty() %}
   <p><span class="badge info">🤝 {{ partner_name }}</span>

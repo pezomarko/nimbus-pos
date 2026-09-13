@@ -169,6 +169,12 @@ pub async fn index(State(state): State<AppState>, s: Session) -> AppResult<Html<
 
     let mut alerts: Vec<(&'static str, String)> = vec![];
 
+    // Paid web-shop orders waiting to be handed over in this office.
+    let web_open = super::web_orders::open_count(&state.pool, s.office_id).await;
+    if web_open > 0 {
+        alerts.push(("info", format!("{web_open} web narudžb{} čeka preuzimanje u ovom salonu — Web narudžbe.", if web_open == 1 { "a" } else { "i" })));
+    }
+
     // Fiscal certificates: expired / expiring within 30 days (whole brand).
     let certs: Vec<(String, Option<chrono::DateTime<chrono::Utc>>)> = sqlx::query_as(
         "SELECT name, fiscal_cert_not_after FROM companies
@@ -207,6 +213,34 @@ pub async fn index(State(state): State<AppState>, s: Session) -> AppResult<Html<
         alerts.push((class, format!(
             "{n} račun(a) još nije prijavljeno Poreznoj (najstariji prije {age}; rok je 48 h). Provjerite internet i certifikat — slanje se ponavlja automatski."
         )));
+    }
+
+    // Napojnice not yet confirmed by CIS: retrying inside the 2-day window
+    // is a warning, past it the report is lost and needs the accountant.
+    let tips: Option<(i64, i64)> = sqlx::query_as(
+        "SELECT COUNT(*) FILTER (WHERE (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date >= (now() AT TIME ZONE 'Europe/Zagreb')::date - $2),
+                COUNT(*) FILTER (WHERE (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date <  (now() AT TIME ZONE 'Europe/Zagreb')::date - $2)
+         FROM invoices i JOIN companies c ON c.id = i.company_id
+         WHERE c.brand_id = $1 AND i.tip_amount <> 0 AND i.tip_fiscalized_at IS NULL AND NOT i.is_b2b
+           AND i.zki IS NOT NULL AND c.fiscal_env <> 'disabled'
+           AND (i.tip_error IS NOT NULL OR i.issued_at < now() - interval '1 hour')
+         HAVING COUNT(*) > 0",
+    )
+    .bind(s.brand_id)
+    .bind(crate::fiscal::TIP_WINDOW_DAYS as i32)
+    .fetch_optional(&state.pool)
+    .await?;
+    if let Some((retrying, expired)) = tips {
+        if retrying > 0 {
+            alerts.push(("warn", format!(
+                "{retrying} napojnica još nije prijavljeno Poreznoj (rok je 2 dana od računa) — slanje se ponavlja automatski; otvorite račun za detalje (Računi → filter Napojnica)."
+            )));
+        }
+        if expired > 0 {
+            alerts.push(("err", format!(
+                "{expired} napojnica nije prijavljeno Poreznoj u roku od 2 dana — javite knjigovodstvu (Računi → filter Napojnica)."
+            )));
+        }
     }
 
     // Rejected eRačuni need a reaction (correction + re-issue).

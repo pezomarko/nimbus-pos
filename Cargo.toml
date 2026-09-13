@@ -34,6 +34,7 @@ thiserror = "2"
 rand = "0.8"
 time = "0.3"
 genpdf = "0.2"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 csv = "1"
 
 [profile.release]
