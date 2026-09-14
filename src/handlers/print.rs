@@ -94,9 +94,15 @@ struct PrintButtons {
     epos_addr: String,
     /// Offer window.print() — only where a printable HTML receipt is on the page.
     browser_fallback: bool,
+    /// Reprint caption + confirm text, shown instead of `label` when `auto`
+    /// already printed the job (checkout done panel).
+    again_label: String,
+    again_confirm: String,
 }
 
 const PRINT_LABEL: &str = "Ispiši račun";
+const AGAIN_LABEL: &str = "Ispiši ponovno";
+const AGAIN_CONFIRM: &str = "Račun je već ispisan. Ispisati ga ponovno?";
 
 /// Print controls for a pre-rendered job (test slip, drawer kick): server-side
 /// modes post to `print_path`, browser-side modes fetch `escpos_path`; the
@@ -135,6 +141,8 @@ pub fn buttons_with_link(
         rawbt_href,
         service_href,
         browser_fallback: false,
+        again_label: AGAIN_LABEL.into(),
+        again_confirm: AGAIN_CONFIRM.into(),
     };
     tpl.render().map_err(|e| AppError::Bad(e.to_string()))
 }
@@ -313,6 +321,8 @@ pub async fn buttons_for_invoice(
         rawbt_href,
         service_href,
         browser_fallback: true,
+        again_label: AGAIN_LABEL.into(),
+        again_confirm: AGAIN_CONFIRM.into(),
     };
     tpl.render().map_err(|e| AppError::Bad(e.to_string()))
 }
@@ -342,6 +352,8 @@ pub async fn buttons_for_register(state: &AppState, s: &Session) -> AppResult<St
         rawbt_href,
         service_href,
         browser_fallback: false,
+        again_label: AGAIN_LABEL.into(),
+        again_confirm: AGAIN_CONFIRM.into(),
     };
     tpl.render().map_err(|e| AppError::Bad(e.to_string()))
 }
@@ -391,6 +403,8 @@ pub async fn buttons_for_tip(state: &AppState, s: &Session, invoice_id: i64) -> 
         },
         service_href,
         browser_fallback: false,
+        again_label: AGAIN_LABEL.into(),
+        again_confirm: AGAIN_CONFIRM.into(),
     };
     tpl.render().map_err(|e| AppError::Bad(e.to_string()))
 }

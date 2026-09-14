@@ -1,10 +1,21 @@
+{# auto = the receipt was already sent to the printer when this panel rendered
+   (checkout flow): the button then offers a REPRINT ("Ispiši ponovno") behind a
+   confirm — staff used to wshp's manual print kept tapping it and got two copies. #}
 <span class="print-buttons">
   {% if mode == "network" || mode == "cloudprnt" %}
-  {% if auto %}<span hx-post="{{ print_path }}" hx-trigger="load delay:400ms" hx-swap="none"></span>{% endif %}
+  {% if auto %}
+  <span hx-post="{{ print_path }}" hx-trigger="load delay:400ms" hx-swap="none"></span>
+  <button class="btn secondary" type="button" hx-post="{{ print_path }}" hx-swap="none" hx-confirm="{{ again_confirm }}"><svg class="ic"><use href="#i-printer"/></svg> {{ again_label }}</button>
+  {% else %}
   <button class="btn" type="button" hx-post="{{ print_path }}" hx-swap="none"><svg class="ic"><use href="#i-printer"/></svg> {{ label }}</button>
+  {% endif %}
   {% else if mode == "epos" %}
-  {% if auto %}<script>nimbusPrintEpos('{{ escpos_path }}', '{{ epos_addr }}');</script>{% endif %}
+  {% if auto %}
+  <script>nimbusPrintEpos('{{ escpos_path }}', '{{ epos_addr }}');</script>
+  <button class="btn secondary" type="button" onclick="if(confirm('{{ again_confirm }}'))nimbusPrintEpos('{{ escpos_path }}', '{{ epos_addr }}')"><svg class="ic"><use href="#i-printer"/></svg> {{ again_label }}</button>
+  {% else %}
   <button class="btn" type="button" onclick="nimbusPrintEpos('{{ escpos_path }}', '{{ epos_addr }}')"><svg class="ic"><use href="#i-printer"/></svg> {{ label }}</button>
+  {% endif %}
   {% else if mode == "webusb" %}
   <button class="btn" type="button" onclick="nimbusPrintUsb('{{ escpos_path }}')"><svg class="ic"><use href="#i-printer"/></svg> {{ label }} (USB)</button>
   {% else if mode == "rawbt" %}
