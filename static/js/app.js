@@ -596,3 +596,60 @@ function nimbusQrStop() {
   const dlg = document.getElementById('qr-dlg');
   if (dlg && dlg.open) dlg.close();
 }
+
+// ---- PWA install ("Dodaj na početni zaslon") ------------------------------
+// Chromium (Chrome, Samsung Internet on the salon tablets) fires
+// beforeinstallprompt; we keep the event and replay it from our own button.
+// Once the app runs standalone/fullscreen the buttons stay hidden.
+let nimbusInstallEvt = null;
+function nimbusIsInstalled() {
+  return window.matchMedia('(display-mode: standalone)').matches
+    || window.matchMedia('(display-mode: fullscreen)').matches
+    || window.navigator.standalone === true;
+}
+function nimbusInstallButtons(root) {
+  const show = !nimbusIsInstalled();
+  (root && root.querySelectorAll ? root : document).querySelectorAll('[data-install-app]').forEach((el) => { el.hidden = !show; });
+}
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  nimbusInstallEvt = e;
+  nimbusInstallButtons(document);
+});
+window.addEventListener('appinstalled', () => {
+  nimbusInstallEvt = null;
+  showToast('Nimbus je dodan na početni zaslon');
+  document.querySelectorAll('[data-install-app]').forEach((el) => { el.hidden = true; });
+});
+document.addEventListener('htmx:load', (e) => nimbusInstallButtons(e.detail.elt || document));
+document.addEventListener('DOMContentLoaded', () => nimbusInstallButtons(document));
+
+async function nimbusInstallApp() {
+  if (nimbusIsInstalled()) { showToast('Aplikacija je već instalirana'); return; }
+  if (nimbusInstallEvt) {
+    const evt = nimbusInstallEvt;
+    nimbusInstallEvt = null; // prompt() works only once per event
+    try {
+      await evt.prompt();
+      const c = await evt.userChoice;
+      if (c && c.outcome !== 'accepted') showToast('Instalacija otkazana');
+    } catch (err) {
+      showToast('Instalacija nije uspjela — pokušajte kroz izbornik preglednika');
+    }
+    return;
+  }
+  const ua = navigator.userAgent;
+  let msg;
+  if (/SamsungBrowser/i.test(ua)) {
+    msg = 'Samsung Internet: dodirnite izbornik (☰ dolje desno) → „Dodaj stranicu na” → „Početni zaslon”.';
+  } else if (/iPhone|iPad/i.test(ua)) {
+    msg = 'Safari: dodirnite „Dijeli” (kvadrat sa strelicom) → „Dodaj na početni zaslon”.';
+  } else if (/Firefox/i.test(ua)) {
+    msg = 'Firefox: dodirnite izbornik (⋮) → „Instaliraj” ili „Dodaj na početni zaslon”.';
+  } else if (/Android/i.test(ua)) {
+    msg = 'Chrome: dodirnite izbornik (⋮) → „Dodaj na početni zaslon” / „Instaliraj aplikaciju”.';
+  } else {
+    msg = 'Instalacija je dostupna u Chromeu/Edgeu (ikona u adresnoj traci) ili na tabletu kroz izbornik preglednika.';
+  }
+  window.alert(msg);
+}

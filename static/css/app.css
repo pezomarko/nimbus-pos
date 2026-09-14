@@ -909,6 +909,10 @@ th.price-col { width: 170px; }
 .theme-seg { margin: .2rem 0 .4rem; }
 .theme-seg .seg { width: 100%; }
 .theme-seg .seg button { flex: 1; min-height: 44px; }
+.install-app { margin: .6rem 0 .2rem; }
+.install-app .install-hint { margin: .35rem 0 0; font-size: .82rem; }
+.install-card { margin-top: 1rem; max-width: 520px; }
+.install-card h3 { margin: 0 0 .5rem; }
 
 /* Inventura (popis robe). Two tabs — Prodajni (take-home) / Profesionalni
    (colour tubes etc.) — a compact one-line-per-article list, and a sticky

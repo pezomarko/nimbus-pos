@@ -3,4 +3,8 @@
 {% block content %}
 <div class="page-head"><div><h1>Pisač</h1><div class="sub">Termalni pisač ove blagajne — postavke, testni ispis, ladica</div></div></div>
 {{ panel|safe }}
+<div class="card install-card">
+  <h3>Ovaj uređaj</h3>
+  {% include "partials/install_btn.html" %}
+</div>
 {% endblock %}

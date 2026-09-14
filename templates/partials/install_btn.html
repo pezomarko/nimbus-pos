@@ -1,0 +1,10 @@
+{#- "Add to home screen" — hidden by app.js once the app already runs
+    standalone/fullscreen (installed). Chromium (Chrome, Samsung Internet)
+    gives the native dialog via beforeinstallprompt; elsewhere we show
+    the manual steps. -#}
+<div class="install-app" data-install-app hidden>
+  <button class="btn secondary" type="button" onclick="nimbusInstallApp()" style="width:100%">
+    <svg class="ic"><use href="#i-download"/></svg> Dodaj na početni zaslon
+  </button>
+  <p class="muted install-hint">Otvara Nimbus preko cijelog zaslona kao aplikaciju, bez adresne trake.</p>
+</div>
