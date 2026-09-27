@@ -967,7 +967,7 @@ th.price-col { width: 170px; }
    (colour tubes etc.) — a compact one-line-per-article list, and a sticky
    header that always carries the finish button, so nobody scrolls 200 rows
    to close the count. */
-.inv-head { position: sticky; top: 0; z-index: 5; background: var(--bg); margin: -1.25rem -1.5rem .5rem; padding: .7rem 1.5rem 0; }
+.inv-head { position: sticky; top: 0; z-index: 5; background: var(--bg); margin: -1.25rem -1.5rem .5rem; padding: .7rem 1.5rem 0; min-width: 0; }
 .inv-head-top { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: .45rem; }
 .inv-title .back { min-height: 0; margin-bottom: .1rem; }
 .inv-title h1 { margin: 0; font-size: 1.35rem; line-height: 1.2; }
@@ -1085,14 +1085,14 @@ th.price-col { width: 170px; }
 /* Inventura — brzi unos (keyboard / scanner count mode) */
 .inv-quick-btn { min-height: 44px; padding: .5rem .9rem; }
 .inv-quick-btn.sel { background: var(--primary-soft); color: var(--primary); border-color: var(--primary); }
-.inv-quick { margin: 0 0 .6rem; border-radius: 14px; background: var(--surface); border: 1px solid var(--border); box-shadow: 0 6px 24px -14px rgba(15, 23, 42, .35); overflow: visible; }
+.inv-quick { min-width: 0; margin: 0 0 .6rem; border-radius: 14px; background: var(--surface); border: 1px solid var(--border); box-shadow: 0 6px 24px -14px rgba(15, 23, 42, .35); overflow: visible; }
 .inv-quick[hidden] { display: none; }
-.iq-main { display: grid; grid-template-columns: 88px minmax(0, 1fr) auto; gap: 1rem; align-items: center; padding: .75rem .9rem .6rem; }
+.iq-main { min-width: 0; display: grid; grid-template-columns: 88px minmax(0, 1fr) auto; gap: 1rem; align-items: center; padding: .75rem .9rem .6rem; }
 .iq-pic { width: 88px; height: 88px; border-radius: 12px; cursor: zoom-in; padding: 3px; }
 .iq-pic.inv-pic-empty { cursor: default; }
 .iq-pic .inv-label { font-size: 1.4rem; }
 .iq-id { display: flex; align-items: center; gap: 1rem; min-width: 0; }
-.iq-code-big { font-size: 3rem; line-height: 1; font-weight: 800; letter-spacing: -.03em; color: var(--primary); font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 4.2ch; }
+.iq-code-big { flex-shrink: 0; font-size: 3rem; line-height: 1; font-weight: 800; letter-spacing: -.03em; color: var(--primary); font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 4.2ch; }
 .iq-code-big.long { font-size: 1.5rem; letter-spacing: 0; max-width: 11rem; white-space: normal; line-height: 1.1; }
 .iq-text { min-width: 0; }
 .iq-name { font-weight: 700; font-size: 1.1rem; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1104,11 +1104,13 @@ th.price-col { width: 170px; }
 .iq-field { display: flex; flex-direction: column; gap: .25rem; position: relative; margin: 0; }
 .iq-field > span { font-size: .68rem; text-transform: uppercase; letter-spacing: .06em; color: var(--text-2); font-weight: 600; }
 .iq-field input { min-height: 60px; font-weight: 700; border-radius: 12px; font-variant-numeric: tabular-nums; }
-.iq-code input { width: 190px; font-size: 1.35rem; }
+.iq-code input { width: 190px; font-size: 1.35rem; padding-right: 3.2rem; }
+.iq-kb { position: absolute; right: .45rem; bottom: .55rem; height: 30px; padding: 0 .5rem; border-radius: 7px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text-2); font: inherit; font-size: .72rem; font-weight: 700; letter-spacing: .04em; cursor: pointer; display: none; }
+@media (pointer: coarse) { .iq-kb { display: inline-flex; align-items: center; } }
 .iq-qty input { width: 150px; font-size: 2rem; text-align: center; border-width: 2px; }
 .iq-qty input:disabled { opacity: .4; }
 .iq-field input:focus { outline: none; box-shadow: 0 0 0 4px var(--primary-soft); border-color: var(--primary); }
-.iq-rail { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .6rem; align-items: center; padding: .45rem .9rem .5rem; border-top: 1px solid var(--border); background: var(--surface-2); border-radius: 0 0 14px 14px; }
+.iq-rail { min-width: 0; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .6rem; align-items: center; padding: .45rem .9rem .5rem; border-top: 1px solid var(--border); background: var(--surface-2); border-radius: 0 0 14px 14px; }
 .iq-nb { display: inline-flex; align-items: center; gap: .4rem; min-height: 34px; padding: .2rem .6rem; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--text-2); font: inherit; font-size: .8rem; cursor: pointer; max-width: 15rem; }
 .iq-nb b { color: var(--text); font-variant-numeric: tabular-nums; }
 .iq-nb span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1143,14 +1145,37 @@ th.price-col { width: 170px; }
 }
 @media (max-width: 768px) {
   .inv-quick-btn span { display: none; }
-  .iq-main { padding: .6rem .6rem .5rem; gap: .6rem; }
-  .iq-code-big { font-size: 2.1rem; }
-  .iq-name { white-space: normal; font-size: .95rem; }
-  .iq-field input { min-height: 54px; }
-  .iq-qty input { width: 120px; font-size: 1.6rem; }
-  .iq-rail { padding: .4rem .6rem; }
+  /* Count mode on a phone: the panel is the screen — tabs, search and chips fold away. */
+  .inv.quick .inv-head-tools, .inv.quick .inv-chips, .inv.quick .inv-track { display: none; }
+  .inv.quick .inv-head-top { margin-bottom: .45rem; }
+  .inv.quick .inv-title h1 { font-size: 0; }
+  .inv.quick .inv-office { display: block; font-size: .9rem; font-weight: 700; color: var(--text); }
+  .inv.quick .inv-office::before { content: none; }
+  .inv.quick .inv-head-actions { min-width: 0; }
+  .inv.quick .inv-progress { display: none; }
+  .inv-quick { margin-bottom: .45rem; border-radius: 12px; }
+  .iq-main { grid-template-columns: 56px minmax(0, 1fr); gap: .5rem .6rem; padding: .55rem .6rem .5rem; }
+  .iq-pic { width: 56px; height: 56px; border-radius: 9px; }
+  .iq-pic .inv-label { font-size: 1rem; }
+  .iq-id { gap: .6rem; }
+  .iq-code-big { font-size: 1.9rem; min-width: 3.2ch; }
+  .iq-code-big.long { font-size: 1.1rem; max-width: 7rem; }
+  .iq-name { white-space: nowrap; font-size: .9rem; }
+  .iq-meta { gap: .15rem .6rem; font-size: .78rem; margin-top: .15rem; }
+  .iq-fields { gap: .45rem; }
+  .iq-field > span { font-size: .62rem; }
+  .iq-field input { min-height: 50px; }
+  .iq-code input { font-size: 1.2rem; }
+  .iq-qty input { width: 104px; font-size: 1.5rem; }
+  .iq-rail { grid-template-columns: auto minmax(0, 1fr) auto; gap: .4rem; padding: .35rem .6rem; border-radius: 0 0 12px 12px; }
+  .iq-nb { min-height: 32px; padding: .15rem .5rem; }
   .iq-nb span { display: none; }
+  .iq-recent-lbl { display: none; }
+  .iq-rc { min-height: 28px; font-size: .76rem; }
   .iq-hint { display: none; }
+  .iq-pick { left: 0; right: 0; min-width: 0; max-width: none; }
+  .inv.quick .inv-list { padding-bottom: 12rem; }
+}
 }
 dialog.inv-zoom { width: min(520px, calc(100vw - 2rem)); background: #fff; padding: 1rem; align-items: center; text-align: center; cursor: zoom-out; }
 dialog.inv-zoom img { max-width: 100%; max-height: 70vh; object-fit: contain; }

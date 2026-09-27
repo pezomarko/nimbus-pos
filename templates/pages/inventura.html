@@ -38,7 +38,8 @@
       </div>
       <div class="iq-fields">
         <label class="iq-field iq-code"><span>Nijansa · šifra · barkod</span>
-          <input id="iq-code" type="text" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="7.13" enterkeyhint="next">
+          <input id="iq-code" type="text" inputmode="decimal" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="7.13" enterkeyhint="next">
+          <button type="button" class="iq-kb" id="iq-kb" tabindex="-1" onclick="invQuickKb()" title="Tipkovnica: brojevi ili slova">Abc</button>
           <div class="iq-pick" id="iq-pick" hidden></div>
         </label>
         <label class="iq-field iq-qty"><span>Količina</span>
@@ -445,6 +446,15 @@
     if (!qMove(1)) qRender();
   });
   qQty.addEventListener('focus', () => qQty.select());
+  // Phone keypad for shades by default; "Abc" flips to the full keyboard for names/SKUs.
+  window.invQuickKb = function () {
+    const num = qCode.inputMode !== 'decimal';
+    qCode.inputMode = num ? 'decimal' : 'text';
+    $('iq-kb').textContent = num ? 'Abc' : '123';
+    try { localStorage.setItem(QKEY + '_kb', num ? 'num' : 'abc'); } catch (e) {}
+    qCode.focus();
+  };
+  try { if (localStorage.getItem(QKEY + '_kb') === 'abc') { qCode.inputMode = 'text'; $('iq-kb').textContent = '123'; } } catch (e) {}
   $('iq-pic').addEventListener('click', () => { if (cur && !$('iq-pic').classList.contains('inv-pic-empty')) cur.querySelector('.inv-pic').click(); });
   qBox.addEventListener('click', e => {
     const b = e.target.closest('.iq-nb, .iq-rc');
@@ -497,7 +507,7 @@
   document.getElementById('inv').dataset.scope = scope;
   chips(); counts(); window.invFilter();
   if (restored && typeof showToast === 'function') showToast('Nastavljen ranije započeti popis (' + restored + ' unosa).');
-  let qOn = false; try { qOn = localStorage.getItem(QKEY) === '1' || (matchMedia('(pointer: fine)').matches && localStorage.getItem(QKEY) === null); } catch (e) {}
+  let qOn = false; try { qOn = localStorage.getItem(QKEY) !== '0'; } catch (e) {}
   if (qOn) window.invQuickToggle(true);
 })();
 </script>
