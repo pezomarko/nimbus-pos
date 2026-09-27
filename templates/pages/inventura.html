@@ -10,6 +10,7 @@
       <h1>Inventura <span class="inv-office">{{ s.office_name }}</span></h1>
     </div>
     <div class="inv-head-actions">
+      <button type="button" class="btn secondary inv-quick-btn" id="inv-quick-btn" onclick="invQuickToggle()" title="Brzi unos tipkovnicom: nijansa/šifra/barkod + Enter, količina + Enter, automatski sljedeći artikl"><svg class="ic"><use href="#i-scan"/></svg><span>Brzi unos</span></button>
       <div class="inv-progress" title="Uneseno artikala u ovoj kartici"><b id="inv-cnt">0</b><span class="inv-of">/ <span id="inv-total">0</span></span></div>
       <button type="button" class="btn success inv-finish" id="inv-review-btn" onclick="invReview()"><svg class="ic"><use href="#i-check"/></svg><span>Zaključi</span></button>
     </div>
@@ -23,6 +24,34 @@
     <label class="search-field inv-search" id="inv-search"><svg class="ic"><use href="#i-search"/></svg>
       <input id="inv-q" type="search" placeholder="Naziv, šifra ili barkod" autocomplete="off" oninput="invFilter()"></label>
     <button type="button" class="inv-search-btn" id="inv-search-btn" aria-label="Pretraga" onclick="invSearchToggle()"><svg class="ic"><use href="#i-search"/></svg></button>
+  </div>
+
+  <div class="inv-quick" id="inv-quick" hidden>
+    <div class="iq-main">
+      <button type="button" class="iq-pic inv-pic inv-pic-empty" id="iq-pic" tabindex="-1" aria-label="Povećaj sliku"><span class="inv-label">?</span></button>
+      <div class="iq-id">
+        <div class="iq-code-big" id="iq-big">—</div>
+        <div class="iq-text">
+          <div class="iq-name" id="iq-name">Upišite nijansu, šifru ili barkod</div>
+          <div class="iq-meta"><span class="inv-sku" id="iq-sku"></span><span id="iq-book"></span><span id="iq-have"></span><span id="iq-pos"></span></div>
+        </div>
+      </div>
+      <div class="iq-fields">
+        <label class="iq-field iq-code"><span>Nijansa · šifra · barkod</span>
+          <input id="iq-code" type="text" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="7.13" enterkeyhint="next">
+          <div class="iq-pick" id="iq-pick" hidden></div>
+        </label>
+        <label class="iq-field iq-qty"><span>Količina</span>
+          <input id="iq-qty" type="text" inputmode="decimal" autocomplete="off" placeholder="–" enterkeyhint="next" disabled>
+        </label>
+      </div>
+    </div>
+    <div class="iq-rail">
+      <button type="button" class="iq-nb" id="iq-prev" tabindex="-1" hidden><svg class="ic"><use href="#i-chevron-left"/></svg><b></b><span></span></button>
+      <div class="iq-recent" id="iq-recent"><span class="iq-recent-lbl">Zadnje uneseno</span><span class="muted">—</span></div>
+      <button type="button" class="iq-nb iq-nb-next" id="iq-next-btn" tabindex="-1" hidden><span></span><b></b><svg class="ic"><use href="#i-chevron-right"/></svg></button>
+      <div class="iq-hint"><kbd>Enter</kbd> potvrdi i dalje · prazno <kbd>Enter</kbd> preskoči · <kbd>↑</kbd><kbd>↓</kbd> susjedni · <kbd>Esc</kbd> šifra · <kbd>Ctrl</kbd>+<kbd>Enter</kbd> zaključi · cijela nijansa u polju količine: „7.“</div>
+    </div>
   </div>
 
   <div class="inv-chips" id="inv-chips">
@@ -39,7 +68,7 @@
   <div class="inv-list" id="inv-list">
     {% for r in rows %}
     {% if r.sec %}<div class="inv-sec g-{{ r.color }}" data-g="{{ r.group_id }}"><span class="chip-dot"></span>{{ r.group }}</div>{% endif %}
-    <div class="inv-row g-{{ r.color }}" data-id="{{ r.id }}" data-g="{{ r.group_id }}" data-p="{{ r.scope }}" data-s="{{ r.search }}" data-name="{{ r.name }}" data-book="{{ r.book }}">
+    <div class="inv-row g-{{ r.color }}" data-id="{{ r.id }}" data-g="{{ r.group_id }}" data-p="{{ r.scope }}" data-s="{{ r.search }}" data-name="{{ r.name }}" data-book="{{ r.book }}" data-code="{{ r.code }}" data-sku="{{ r.sku }}" data-bc="{{ r.barcode }}">
       {% if let Some(v) = r.img_v %}
       <button type="button" class="inv-pic" onclick="invZoom({{ r.id }}, {{ v }}, this.closest('.inv-row').dataset.name)" aria-label="Povećaj sliku">
         <img src="/products/{{ r.id }}/image?size=thumb&v={{ v }}" alt="" loading="lazy" decoding="async" draggable="false">
@@ -257,12 +286,208 @@
     if (bad) { if (bad.dataset.p !== scope) window.invScope(bad.dataset.p); bad.hidden = false; bad.scrollIntoView({ block: 'center' }); bad.querySelector('.inv-in').focus(); return; }
     window.invReviewRender();
     $('inv-review').showModal();
+    const ok = document.querySelector('#inv-review button[type=submit]');
+    if (!ok.disabled) ok.focus();
   };
   window.invSubmit = function () {
     try { localStorage.removeItem(KEY); } catch (e) {}
     document.querySelector('#inv-review button[type=submit]').disabled = true;
     return true;
   };
+
+
+  // ---------- Brzi unos (keyboard / scanner flow) ----------
+  // Code field: shade / SKU / barcode + Enter → article. Qty field: number +
+  // Enter → stored, the next article in list order becomes current and the
+  // qty field keeps focus, so a shelf is "12 Enter 3 Enter 0 Enter…". A code
+  // typed into the qty field jumps instead (letters, "7.13", "7." for whole
+  // shades, a scanned 8+ digit barcode) — bare integers are always quantities.
+  const QKEY = 'nimbus_inv_quick', QCUR = KEY + '_cur', QREC = KEY + '_recent';
+  const qBox = $('inv-quick'), qCode = $('iq-code'), qQty = $('iq-qty'), qPick = $('iq-pick');
+  let quick = false, cur = null, pick = [], pickI = 0, recent = [];
+  try { recent = JSON.parse(localStorage.getItem(QREC) || '[]'); } catch (e) { recent = []; }
+  const qOrder = () => rows.filter(r => group === 'all' || (group === 'todo' ? !r.classList.contains('done') : r.dataset.g === group));
+  const norm = v => String(v ?? '').trim().toLowerCase().replace(',', '.');
+  const codeOf = r => r.dataset.code ? r.dataset.code.toUpperCase() : (r.dataset.sku || r.querySelector('.inv-label')?.textContent || '');
+  const byId = id => rows.find(x => x.dataset.id === String(id));
+  const toast = m => { if (typeof showToast === 'function') showToast(m); };
+
+  function qLookup(q) {
+    q = norm(q);
+    if (!q) return [];
+    const exact = rows.filter(r => r.dataset.code === q || r.dataset.sku.toLowerCase() === q || r.dataset.bc === q);
+    if (exact.length) return exact;
+    const sub = rows.filter(r => r.dataset.s.includes(q));
+    if (sub.length) return sub;
+    if (/^\d{2,4}$/.test(q)) return rows.filter(r => r.dataset.code.replace('.', '') === q); // "713" → 7.13
+    return [];
+  }
+  function qNb(btn, r) {
+    btn.hidden = !r;
+    if (!r) return;
+    btn.querySelector('b').textContent = codeOf(r);
+    const short = r.dataset.name.replace(/^Silky Color /, '').replace(/ 100ml$/, '');
+    btn.querySelector('span').textContent = short.toLowerCase() === codeOf(r).toLowerCase() ? '' : short;
+    btn.dataset.id = r.dataset.id;
+    btn.classList.toggle('done', r.classList.contains('done'));
+  }
+  function qRecent() {
+    const el = $('iq-recent');
+    let html = '<span class="iq-recent-lbl">Zadnje uneseno</span>';
+    const items = recent.map(byId).filter(Boolean).filter(r => r.classList.contains('done')).slice(0, 8);
+    if (!items.length) html += '<span class="muted">—</span>';
+    items.forEach(r => { html += '<button type="button" class="iq-rc' + (r.classList.contains('diff') ? ' diff' : '') + '" data-id="' + r.dataset.id + '" tabindex="-1" title="' + esc(r.dataset.name) + '"><b>' + esc(codeOf(r)) + '</b>' + esc(r.querySelector('.inv-in').value) + '</button>'; });
+    el.innerHTML = html;
+  }
+  function qRender() {
+    const pic = $('iq-pic');
+    if (!cur) {
+      pic.innerHTML = '<span class="inv-label">?</span>'; pic.classList.add('inv-pic-empty');
+      $('iq-big').textContent = '—';
+      $('iq-name').textContent = 'Upišite nijansu, šifru ili barkod';
+      ['iq-sku', 'iq-book', 'iq-have', 'iq-pos'].forEach(i => { $(i).textContent = ''; });
+      qNb($('iq-prev'), null); qNb($('iq-next-btn'), null);
+      qQty.value = ''; qQty.disabled = true; qRecent();
+      return;
+    }
+    const src = cur.querySelector('.inv-pic');
+    pic.innerHTML = src.innerHTML; pic.classList.toggle('inv-pic-empty', src.classList.contains('inv-pic-empty'));
+    $('iq-big').textContent = codeOf(cur);
+    $('iq-big').classList.toggle('long', codeOf(cur).length > 5);
+    $('iq-name').textContent = cur.dataset.name;
+    $('iq-sku').textContent = cur.dataset.code ? cur.dataset.sku : '';
+    $('iq-book').textContent = 'Knjižno ' + cur.dataset.book;
+    const have = cur.querySelector('.inv-in').value.trim();
+    $('iq-have').textContent = have !== '' ? 'Uneseno ' + have + ' ' + (cur.querySelector('.inv-delta').textContent || '') : '';
+    $('iq-have').className = cur.classList.contains('diff') ? 'diff' : (have !== '' ? 'ok' : '');
+    const ord = qOrder(); const i = ord.indexOf(cur);
+    $('iq-pos').textContent = i >= 0 ? (i + 1) + ' / ' + ord.length : '';
+    qNb($('iq-prev'), i > 0 ? ord[i - 1] : null); qNb($('iq-next-btn'), i >= 0 ? ord[i + 1] : null);
+    qQty.disabled = false;
+    qQty.value = have;
+    qRecent();
+  }
+  function qSelect(r, focusQty) {
+    cur = r;
+    rows.forEach(x => x.classList.toggle('cur', x === r));
+    if (r) {
+      if (r.dataset.p !== scope) window.invScope(r.dataset.p);
+      if ($('inv-q').value) { $('inv-q').value = ''; window.invFilter(); }
+      if (r.hidden && group !== 'all') document.querySelector('#inv-chips .chip[data-g=all]').click();
+      try { localStorage.setItem(QCUR, r.dataset.id); } catch (e) {}
+      r.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+    qRender();
+    qCode.value = ''; qPickClose();
+    if (r && focusQty !== false) { qQty.focus(); qQty.select(); } else qCode.focus();
+  }
+  function qMove(d) {
+    const ord = qOrder();
+    if (!ord.length) return false;
+    const i = cur ? ord.indexOf(cur) : -1;
+    if (i < 0) { qSelect(ord[d > 0 ? 0 : ord.length - 1]); return true; }
+    const nx = ord[i + d];
+    if (!nx) { toast(d > 0 ? 'Kraj popisa — sve je prošlo.' : 'Početak popisa.'); qQty.select(); return false; }
+    qSelect(nx); return true;
+  }
+  function qCommit(v) {
+    cur.querySelector('.inv-in').value = v; refresh(cur); counts(); save();
+    recent = [cur.dataset.id].concat(recent.filter(x => x !== cur.dataset.id)).slice(0, 12);
+    try { localStorage.setItem(QREC, JSON.stringify(recent)); } catch (e) {}
+    if (navigator.vibrate) navigator.vibrate(8);
+  }
+  function qPickClose() { qPick.hidden = true; qPick.innerHTML = ''; pick = []; }
+  function qPickShow(list) {
+    pick = list.slice(0, 12); pickI = 0;
+    qPick.innerHTML = pick.map((r, i) => '<button type="button" class="iq-opt' + (i === 0 ? ' sel' : '') + '" data-i="' + i + '" tabindex="-1"><b>' + esc(codeOf(r)) + '</b><span>' + esc(r.dataset.name) + '</span><small>' + esc(r.dataset.book) + '</small></button>').join('') + (list.length > 12 ? '<div class="iq-more muted">… još ' + (list.length - 12) + '</div>' : '');
+    qPick.hidden = false;
+  }
+  function qResolve(q, fromQty) {
+    const m = qLookup(q);
+    if (m.length === 1) { qSelect(m[0]); return true; }
+    if (m.length > 1) { if (fromQty) { qCode.value = q; qCode.focus(); } qPickShow(m); return true; }
+    toast('Nema artikla „' + q + '“.');
+    (fromQty ? qQty : qCode).select();
+    return false;
+  }
+  qCode.addEventListener('input', () => { const q = qCode.value; if (q.trim().length >= 2) { const m = qLookup(q); if (m.length > 1 && m.length <= 40) qPickShow(m); else qPickClose(); } else qPickClose(); });
+  qCode.addEventListener('keydown', e => {
+    if (!qPick.hidden && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      e.preventDefault(); pickI = (pickI + (e.key === 'ArrowDown' ? 1 : pick.length - 1)) % pick.length;
+      qPick.querySelectorAll('.iq-opt').forEach((b, i) => b.classList.toggle('sel', i === pickI)); return;
+    }
+    if (e.key === 'ArrowDown') { e.preventDefault(); qMove(1); return; }
+    if (e.key === 'ArrowUp') { e.preventDefault(); qMove(-1); return; }
+    if (e.key === 'Escape') { qCode.value = ''; qPickClose(); return; }
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    if (!qPick.hidden && pick.length) { qSelect(pick[pickI]); return; }
+    const q = qCode.value.trim();
+    if (!q) { if (cur) { qQty.focus(); qQty.select(); } else qMove(1); return; }
+    qResolve(q, false);
+  });
+  qPick.addEventListener('mousedown', e => e.preventDefault());
+  qPick.addEventListener('click', e => { const b = e.target.closest('.iq-opt'); if (b) qSelect(pick[Number(b.dataset.i)]); });
+  qQty.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); qMove(1); return; }
+    if (e.key === 'ArrowUp') { e.preventDefault(); qMove(-1); return; }
+    if (e.key === 'Escape') { e.preventDefault(); qCode.focus(); return; }
+    if (e.key !== 'Enter' || !cur || e.ctrlKey) return;
+    e.preventDefault();
+    const raw = qQty.value.trim();
+    if (raw === '') { qMove(1); return; }
+    const isInt = /^\d+$/.test(raw);
+    if (/[a-z]/i.test(raw) || /\.$/.test(raw) || (isInt && raw.length >= 8)) { qResolve(raw.replace(/\.$/, ''), true); return; }
+    if (!isInt && /^\d+[.,]\d+$/.test(raw) && qLookup(raw).length) { qResolve(raw, true); return; } // "7.13" = shade, not 7.13 pieces
+    const n = parse(raw);
+    if (n === null || n < 0) { toast('Neispravna količina.'); qQty.select(); return; }
+    qCommit(fmt(n));
+    if (!qMove(1)) qRender();
+  });
+  qQty.addEventListener('focus', () => qQty.select());
+  $('iq-pic').addEventListener('click', () => { if (cur && !$('iq-pic').classList.contains('inv-pic-empty')) cur.querySelector('.inv-pic').click(); });
+  qBox.addEventListener('click', e => {
+    const b = e.target.closest('.iq-nb, .iq-rc');
+    if (!b) return;
+    const r = byId(b.dataset.id); if (r) qSelect(r);
+  });
+  window.invQuickToggle = function (on) {
+    quick = on === undefined ? !quick : !!on;
+    qBox.hidden = !quick;
+    $('inv-quick-btn').classList.toggle('sel', quick);
+    document.getElementById('inv').classList.toggle('quick', quick);
+    try { localStorage.setItem(QKEY, quick ? '1' : '0'); } catch (e) {}
+    if (quick) {
+      if (!cur) {
+        let last = null; try { last = localStorage.getItem(QCUR); } catch (e) {}
+        const r = last && byId(last);
+        if (r) qSelect(r); else { qRender(); qCode.focus(); }
+      } else qSelect(cur);
+    } else { rows.forEach(x => x.classList.remove('cur')); cur = null; }
+  };
+  // In count mode a list row is one tap away from being current; ± steps
+  // there count too and hand focus straight back to the qty field.
+  list.addEventListener('click', e => {
+    if (!quick) return;
+    const r = e.target.closest('.inv-row'); if (!r) return;
+    if (e.target.closest('.inv-pic')) return;
+    if (e.target.closest('.inv-step')) {
+      if (r !== cur) { cur = r; rows.forEach(x => x.classList.toggle('cur', x === r)); try { localStorage.setItem(QCUR, r.dataset.id); } catch (e) {} }
+      recent = [r.dataset.id].concat(recent.filter(x => x !== r.dataset.id)).slice(0, 12);
+      qRender(); qQty.focus(); return;
+    }
+    if (e.target.classList.contains('inv-in')) { if (r !== cur) { cur = r; rows.forEach(x => x.classList.toggle('cur', x === r)); qRender(); } return; }
+    qSelect(r);
+  });
+  list.addEventListener('input', e => { if (quick && e.target.classList.contains('inv-in') && e.target.closest('.inv-row') === cur) { qQty.value = e.target.value; } });
+  // Scanner / keyboard keeps working when focus was lost (dialog closed, scrolling…).
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !$('inv-review').open) { e.preventDefault(); window.invReview(); return; }
+    if (!quick || e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1) return;
+    if (e.target.closest('input, textarea, select, dialog[open], [contenteditable]')) return;
+    qCode.focus();
+  });
+  $('inv-review').addEventListener('close', () => { if (quick) { if (cur) { qQty.focus(); qQty.select(); } else qCode.focus(); } });
 
   // Restore an unfinished count of this office (phone locked, page reloaded).
   const draft = load();
@@ -272,6 +497,8 @@
   document.getElementById('inv').dataset.scope = scope;
   chips(); counts(); window.invFilter();
   if (restored && typeof showToast === 'function') showToast('Nastavljen ranije započeti popis (' + restored + ' unosa).');
+  let qOn = false; try { qOn = localStorage.getItem(QKEY) === '1' || (matchMedia('(pointer: fine)').matches && localStorage.getItem(QKEY) === null); } catch (e) {}
+  if (qOn) window.invQuickToggle(true);
 })();
 </script>
 {% endblock %}

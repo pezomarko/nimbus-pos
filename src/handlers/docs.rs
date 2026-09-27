@@ -520,6 +520,10 @@ pub struct InvRow {
     pub book: String,
     pub img_v: Option<i64>,
     pub label: String,
+    /// Shade code of a Silky Color tube ("7.13", "900", "anti-yellow") — the
+    /// key the quick-entry field resolves first; empty for other articles.
+    pub code: String,
+    pub barcode: String,
     pub group_id: i64,
     pub group: String,
     pub color: String,
@@ -607,11 +611,15 @@ pub async fn inventura_page(State(state): State<AppState>, s: Session) -> AppRes
             }
             let sec = groups.len() != last_group_len;
             last_group_len = groups.len();
+            let barcode = barcode.unwrap_or_default();
+            let code = if name.trim().starts_with("Silky Color ") { inv_label(&name).to_lowercase() } else { String::new() };
             InvRow {
                 scope,
                 sec,
                 label: inv_label(&name),
-                search: format!("{} {} {}", name, sku, barcode.unwrap_or_default()).to_lowercase(),
+                code,
+                search: format!("{} {} {}", name, sku, barcode).to_lowercase(),
+                barcode,
                 id,
                 name,
                 sku,
@@ -666,7 +674,7 @@ pub async fn inventura_commit(
              FROM office_products op
              JOIN products p ON p.id = op.product_id
              JOIN offices o ON o.id = op.office_id
-             LEFT JOIN price_list_items pli ON pli.price_list_id = o.price_list_id AND pli.product_id = p.id
+             LEFT JOIN office_price_items pli ON pli.office_id = o.id AND pli.product_id = p.id
              WHERE op.office_id = $1 AND op.product_id = $2 AND op.active AND NOT p.is_service
              FOR UPDATE OF op",
         )

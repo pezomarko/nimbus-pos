@@ -560,6 +560,43 @@ img.product-thumb { background: #fff; }
 .pos-total { display: flex; justify-content: space-between; align-items: baseline; padding: .35rem 0 .45rem; font-size: 1.02rem; font-weight: 600; }
 .pos-total .sum { font-size: 1.75rem; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
 .pay-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: .55rem; }
+.pay-buttons[hidden] { display: none; }
+.pay-buttons.one { grid-template-columns: 1fr; }
+/* Automatic poklon bon on the cart: option line, deduction and the bold amount left to pay. */
+.voucher-opt { display: flex; align-items: center; gap: .45rem; }
+.voucher-opt > span { flex: 1; }
+.voucher-opt .ic { color: var(--primary); flex-shrink: 0; }
+.voucher-opt-amt { color: var(--primary); white-space: nowrap; }
+.pos-total.has-voucher { font-size: .9rem; color: var(--text-2); }
+.pos-total.has-voucher .sum { font-size: 1rem; font-weight: 600; color: var(--text-2); text-decoration: none; }
+.pos-voucher-line { display: flex; justify-content: space-between; align-items: center; color: var(--primary); font-size: .9rem; font-weight: 600; padding: 0 0 .15rem; }
+.pos-voucher-line .ic { width: 15px; height: 15px; vertical-align: -3px; }
+.pos-due { display: flex; justify-content: space-between; align-items: baseline; font-weight: 800; font-size: 1.1rem; padding: .1rem 0 .5rem; }
+.pos-due .sum { font-size: 1.6rem; }
+/* Checkout preview: the receipt total is context, the charge box is the instruction. */
+.confirm-line.confirm-total { border-top: 1px solid var(--border); margin-top: .3rem; padding-top: .35rem; font-weight: 600; }
+.confirm-charge { display: flex; justify-content: space-between; align-items: baseline; gap: .8rem; margin-top: .6rem; padding: .65rem .85rem; border-radius: var(--radius); background: var(--primary-soft); color: var(--primary); font-weight: 800; font-size: 1rem; }
+.confirm-charge > span:first-child { font-size: .92rem; line-height: 1.25; }
+.confirm-charge .sum { font-size: 1.75rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.confirm-charge.zero { background: var(--surface-2); color: var(--text-2); }
+.confirm-charge[hidden] { display: none; }
+/* One-tap "pay with the customer's bon" above cash/card. */
+.pay-voucher { width: 100%; margin-bottom: .55rem; background: var(--primary-soft); color: var(--primary); border-color: var(--primary); }
+.pay-voucher .muted { font-weight: 500; }
+/* Poklon bon tile in the grid + sale dialog steps. */
+.pos-product.pos-voucher { --g: var(--primary); background: var(--primary-soft); }
+.pos-product .pt-inline { width: 16px; height: 16px; vertical-align: -3px; color: var(--primary); }
+.sell-step { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; font-weight: 700; font-size: .78rem; text-transform: uppercase; letter-spacing: .05em; color: var(--text-2); margin: .8rem 0 .3rem; }
+.sell-step-n { width: 20px; height: 20px; border-radius: 50%; background: var(--primary); color: #fff; display: inline-flex; align-items: center; justify-content: center; font-size: .72rem; flex-shrink: 0; }
+.sell-step-hint { font-weight: 500; text-transform: none; letter-spacing: 0; font-size: .76rem; }
+.sell-holder-picked { display: flex; align-items: center; gap: .4rem; margin: .35rem 0 0; font-weight: 600; color: var(--success, #15803d); }
+.sell-holder-picked > span { flex: 1; }
+.sell-holder-picked[hidden] { display: none; }
+.sell-more { margin-top: .7rem; }
+.sell-more summary { cursor: pointer; color: var(--primary); font-weight: 600; font-size: .85rem; list-style: none; }
+.sell-more summary::before { content: '+ '; }
+.sell-more[open] summary::before { content: '− '; }
+.sell-more > .form-row, .sell-more > .field { margin-top: .5rem; }
 .pay-buttons .btn { gap: .5rem; }
 .cart-more { display: flex; justify-content: space-between; gap: .5rem; margin-top: .5rem; }
 .quick-cash { display: flex; gap: .45rem; margin: .4rem 0 .6rem; flex-wrap: wrap; }
@@ -607,6 +644,18 @@ img.product-thumb { background: #fff; }
 #offline-banner {
   position: sticky; top: 0; z-index: 90; background: var(--danger); color: #fff;
   text-align: center; padding: .55rem .8rem; font-weight: 600; font-size: .92rem;
+}
+/* ePOS printer certificate warning (print.js): stays until a probe succeeds. */
+#printer-banner {
+  position: sticky; top: 0; z-index: 90; background: var(--warn); color: #1f1300;
+  padding: .5rem .8rem; font-size: .9rem; display: flex; flex-wrap: wrap; gap: .4rem .8rem;
+  align-items: center; justify-content: center;
+}
+#printer-banner[hidden] { display: none; }
+#printer-banner strong { font-weight: 700; }
+#printer-banner a, #printer-banner button {
+  color: inherit; font: inherit; font-weight: 700; text-decoration: underline;
+  background: none; border: 0; padding: .2rem .3rem; cursor: pointer; touch-action: manipulation;
 }
 
 /* ---- Context dialogs (operator / office switch) ---- */
@@ -1033,6 +1082,106 @@ th.price-col { width: 170px; }
 .inv-review-note { font-size: .82rem; }
 .inv-up { color: var(--success); font-weight: 600; }
 .inv-dn { color: var(--danger); font-weight: 600; }
+/* Inventura — brzi unos (keyboard / scanner count mode) */
+.inv-quick-btn { min-height: 44px; padding: .5rem .9rem; }
+.inv-quick-btn.sel { background: var(--primary-soft); color: var(--primary); border-color: var(--primary); }
+.inv-quick { margin: 0 0 .6rem; border-radius: 14px; background: var(--surface); border: 1px solid var(--border); box-shadow: 0 6px 24px -14px rgba(15, 23, 42, .35); overflow: visible; }
+.inv-quick[hidden] { display: none; }
+.iq-main { display: grid; grid-template-columns: 88px minmax(0, 1fr) auto; gap: 1rem; align-items: center; padding: .75rem .9rem .6rem; }
+.iq-pic { width: 88px; height: 88px; border-radius: 12px; cursor: zoom-in; padding: 3px; }
+.iq-pic.inv-pic-empty { cursor: default; }
+.iq-pic .inv-label { font-size: 1.4rem; }
+.iq-id { display: flex; align-items: center; gap: 1rem; min-width: 0; }
+.iq-code-big { font-size: 3rem; line-height: 1; font-weight: 800; letter-spacing: -.03em; color: var(--primary); font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 4.2ch; }
+.iq-code-big.long { font-size: 1.5rem; letter-spacing: 0; max-width: 11rem; white-space: normal; line-height: 1.1; }
+.iq-text { min-width: 0; }
+.iq-name { font-weight: 700; font-size: 1.1rem; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.iq-meta { display: flex; flex-wrap: wrap; gap: .25rem .9rem; color: var(--text-2); font-size: .84rem; margin-top: .3rem; font-variant-numeric: tabular-nums; }
+.iq-meta span:empty { display: none; }
+.iq-meta #iq-have.ok { color: var(--success); font-weight: 600; }
+.iq-meta #iq-have.diff { color: var(--warn); font-weight: 600; }
+.iq-fields { display: flex; gap: .6rem; align-items: flex-end; }
+.iq-field { display: flex; flex-direction: column; gap: .25rem; position: relative; margin: 0; }
+.iq-field > span { font-size: .68rem; text-transform: uppercase; letter-spacing: .06em; color: var(--text-2); font-weight: 600; }
+.iq-field input { min-height: 60px; font-weight: 700; border-radius: 12px; font-variant-numeric: tabular-nums; }
+.iq-code input { width: 190px; font-size: 1.35rem; }
+.iq-qty input { width: 150px; font-size: 2rem; text-align: center; border-width: 2px; }
+.iq-qty input:disabled { opacity: .4; }
+.iq-field input:focus { outline: none; box-shadow: 0 0 0 4px var(--primary-soft); border-color: var(--primary); }
+.iq-rail { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .6rem; align-items: center; padding: .45rem .9rem .5rem; border-top: 1px solid var(--border); background: var(--surface-2); border-radius: 0 0 14px 14px; }
+.iq-nb { display: inline-flex; align-items: center; gap: .4rem; min-height: 34px; padding: .2rem .6rem; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--text-2); font: inherit; font-size: .8rem; cursor: pointer; max-width: 15rem; }
+.iq-nb b { color: var(--text); font-variant-numeric: tabular-nums; }
+.iq-nb span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.iq-nb span:empty { display: none; }
+.iq-nb.done b { color: var(--success); }
+.iq-nb .ic { width: 16px; height: 16px; flex-shrink: 0; }
+.iq-nb:hover { border-color: var(--primary); }
+.iq-nb[hidden] { display: none; }
+.iq-recent { display: flex; align-items: center; gap: .35rem; overflow-x: auto; scrollbar-width: none; min-width: 0; }
+.iq-recent::-webkit-scrollbar { display: none; }
+.iq-recent-lbl { font-size: .68rem; text-transform: uppercase; letter-spacing: .06em; color: var(--text-2); font-weight: 600; white-space: nowrap; margin-right: .2rem; }
+.iq-rc { display: inline-flex; align-items: center; gap: .35rem; flex: 0 0 auto; min-height: 30px; padding: .15rem .55rem; border-radius: 8px; border: 1px solid var(--border); background: var(--success-soft); color: var(--text); font: inherit; font-size: .8rem; font-variant-numeric: tabular-nums; cursor: pointer; }
+.iq-rc b { color: var(--text-2); font-weight: 600; }
+.iq-rc.diff { background: var(--warn-soft); }
+.iq-rc:hover { border-color: var(--primary); }
+.iq-hint { grid-column: 1 / -1; font-size: .72rem; color: var(--text-2); line-height: 1.6; }
+.iq-hint kbd { font: inherit; font-size: .68rem; padding: 0 .3em; border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; background: var(--surface); }
+.iq-pick { position: absolute; left: 0; top: 100%; z-index: 30; min-width: 340px; max-width: min(560px, 90vw); max-height: 50vh; overflow-y: auto; margin-top: .3rem; padding: .3rem; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); box-shadow: 0 16px 40px -8px rgba(15, 23, 42, .35); }
+.iq-pick[hidden] { display: none; }
+.iq-opt { display: grid; grid-template-columns: 5rem minmax(0, 1fr) auto; gap: .6rem; align-items: center; width: 100%; text-align: left; padding: .5rem .6rem; border: 0; border-radius: 8px; background: none; color: var(--text); font: inherit; cursor: pointer; }
+.iq-opt b { font-variant-numeric: tabular-nums; color: var(--primary); }
+.iq-opt span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.iq-opt small { color: var(--text-2); }
+.iq-opt.sel, .iq-opt:hover { background: var(--primary-soft); }
+.iq-more { padding: .3rem .6rem; font-size: .8rem; }
+.inv-row.cur { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-soft); background: var(--primary-soft); }
+@media (max-width: 1100px) {
+  .iq-main { grid-template-columns: 72px minmax(0, 1fr); }
+  .iq-pic { width: 72px; height: 72px; }
+  .iq-fields { grid-column: 1 / -1; }
+  .iq-code { flex: 1 1 auto; } .iq-code input { width: 100%; }
+}
+@media (max-width: 768px) {
+  .inv-quick-btn span { display: none; }
+  .iq-main { padding: .6rem .6rem .5rem; gap: .6rem; }
+  .iq-code-big { font-size: 2.1rem; }
+  .iq-name { white-space: normal; font-size: .95rem; }
+  .iq-field input { min-height: 54px; }
+  .iq-qty input { width: 120px; font-size: 1.6rem; }
+  .iq-rail { padding: .4rem .6rem; }
+  .iq-nb span { display: none; }
+  .iq-hint { display: none; }
+}
 dialog.inv-zoom { width: min(520px, calc(100vw - 2rem)); background: #fff; padding: 1rem; align-items: center; text-align: center; cursor: zoom-out; }
 dialog.inv-zoom img { max-width: 100%; max-height: 70vh; object-fit: contain; }
 .inv-zoom-name { margin-top: .6rem; font-weight: 700; color: #111; }
+/* Poklon bon sale — step 4 summary before the bon is issued. */
+.sell-summary { display: grid; grid-template-columns: 5.2rem 1fr; gap: .45rem .6rem; font-size: .88rem; line-height: 1.35; padding: .6rem .75rem; border-radius: var(--radius); background: var(--surface-2); }
+.sell-summary-row { display: contents; }
+.sell-summary-row > span:first-child { font-weight: 700; font-size: .74rem; text-transform: uppercase; letter-spacing: .05em; color: var(--text-2); padding-top: .15rem; }
+
+/* Pisač page: on-the-spot checklists (printer certificate card) */
+details.steps { border: 1px solid var(--border); border-radius: 8px; padding: .5rem .8rem; margin: .5rem 0; }
+details.steps summary { cursor: pointer; font-size: .95rem; }
+details.steps ol { margin: .5rem 0 .2rem 1.2rem; padding: 0; line-height: 1.5; font-size: .92rem; }
+details.steps li { margin: .25rem 0; }
+
+/* Print queue banner: web shop pickup slips waiting for a hand (static/js/print.js) */
+#wo-banner {
+  position: sticky; top: 0; z-index: 60;
+  background: #fef3c7; color: #78350f; border-bottom: 1px solid #f59e0b;
+  padding: .35rem .75rem; font-size: .9rem;
+}
+[data-theme="dark"] #wo-banner { background: #3b2f0a; color: #fde68a; border-color: #b45309; }
+#wo-banner[hidden] { display: none; }
+#wo-banner .wo-job { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .75rem; padding: .2rem 0; }
+#wo-banner .wo-job + .wo-job { border-top: 1px dashed rgba(0,0,0,.15); }
+#wo-banner strong { font-weight: 700; }
+#wo-banner .wo-err { font-size: .8rem; opacity: .85; }
+#wo-banner a, #wo-banner button {
+  color: inherit; font: inherit; font-weight: 600; text-decoration: underline;
+  background: none; border: 0; padding: 0; cursor: pointer;
+}
+#wo-banner .wo-done { opacity: .7; margin-left: auto; }
+tr.hl td { background: #fef9c3 !important; box-shadow: inset 3px 0 0 #f59e0b; }
+[data-theme="dark"] tr.hl td { background: #3b2f0a !important; }

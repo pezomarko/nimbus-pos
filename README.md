@@ -28,7 +28,11 @@ sized to serve thousands of clients from a single small server.
 - **Cash register (Blagajna)** — expected drawer cash and its composition,
   today by payment method, uplata / isplata / predaja utrška, **day close**
   with counted cash (`register_closings`, differences kept), monthly dnevnik
-  per office by payment method (rows open that day's invoices).
+  per office by payment method (rows open that day's invoices). Automatic-mode
+  drawers never carry cash over (polog + today's cash only); a day nobody
+  closed by hand is closed at 00:05 Zagreb by `register::auto_close_sweeper`
+  with counted = expected (note "Automatski zaključeno…", dnevnik shows *auto*;
+  also runs at start-up to catch up; days before 14.9.2026 are never touched).
 - **Invoices** — archive with search (number, customer, amount, JIR), date
   presets, payment/status/employee/customer filters, totals, paging and CSV;
   detail with fiscal status + ZKI/JIR, one-click re-fiscalization, storno
@@ -41,7 +45,11 @@ sized to serve thousands of clients from a single small server.
 - **Customers & loyalty** — GDPR consent timestamp, loyalty cards (unique UID),
   permanent 10% base discount on enrollment, birthday discount (±7 days,
   once per year, computed — no pre-generated rows), one-time and permanent
-  percentage discounts, purchase history.
+  percentage discounts, purchase history. Unused discount rows can be edited
+  (percent) or deleted on the customer page — a favoured customer gets 20 %
+  by changing the Loyalty row, not by adding a second one (percentages add
+  up). Discount management is Admin/Owner/Manager only; salon tablets sign in
+  as cashiers, so it happens from an admin login (22.9.2026).
 - **Products & pricing** — categories, per-product VAT rate, per-office
   assortment with stock and desired stock. Prices live in pricelists;
   the product's base price is the fallback for anything not on the
@@ -49,6 +57,17 @@ sized to serve thousands of clients from a single small server.
 - **Pricelists** — the pricing workbench: any number of offices share one
   list (change once, applies everywhere), inline per-product editing with
   search, bulk ±% adjustment, copy-from-list, fill-from-base, rename.
+  **Layered lists (21.9.2026, migration 0038):** an office has a base list
+  and optionally an *extra* list on top (`offices.extra_price_list_id`);
+  the offer is the union, and on overlap the extra list's price wins. Every
+  price lookup goes through the `office_price_items` view. Live setup:
+  all seven salons share list 1 „Cjenik Studio Marcela (svi saloni)” (= the
+  website prices), Rixos + Sheraton add „Dubrovnik – MODERNI i hotelski
+  dodaci” (the MODERNI tier + PAKET USLUGA 1, Eslabondexx rows, fade 18,
+  Rixos retail overrides). The KLASIČNI twins were retired (inactive) —
+  the plain base rows are the classic tier. Data script:
+  `deploy/sql/2026-09-21_single_pricelist.sql` (+ rollback); analysis in
+  `knowledge-base/cjenik-dubrovnik/`.
 - **Ordering** — office restocking orders (draft → ordered → approved →
   delivered), auto-fill from below-desired-stock. External supplier orders
   produce a **primka** (goods receipt with net purchase costs; the latest cost
@@ -87,8 +106,20 @@ sized to serve thousands of clients from a single small server.
   vouchers. **Loyalty cards are an entity** (`loyalty_cards`: every printed
   UID, imported in Postavke from the QR batch) and a voucher can be loaded
   onto a card whether or not it is registered to a person yet (several per
-  card; one sale may draw from several) — the till accepts a voucher code
-  or the card UID, and **Bonovi → Promet** lists every
+  card; one sale may draw from several). **Till flow (14.9.2026):** the
+  *Poklon bon* tile sits first in the Kasa grid (and the toolbar button) →
+  amount chips → scan a loyalty card (new pool card or registered — auto-picked
+  on an exact scan; skipping it = bearer voucher) → Gotovina/Kartica; recipient,
+  message, e-mail live under "Više". Paying: the cart's customer search
+  recognises unregistered cards carrying a bon, a customer with balance gets a
+  one-tap **Plati bonom** above cash/card, and the **Bon** button next to
+  "Ostalo" accepts a scanned voucher code or card at any time. A card scanned
+  into the cart (registered or not) **auto-deducts** its bon: the cart shows
+  "Poklon bon −X" and a bold "Za platiti", a checkbox opts out, a fully covered
+  sale gets one "Izdaj račun · plaćeno bonom" button, otherwise Gotovina/Kartica
+  carry the bon legs. The checkout preview always ends with a bold charge box
+  (receipt − bon + tip) so the terminal amount is never computed by hand. **Bonovi →
+  Promet** lists every
   cross-company redemption with card/customer and the per-pair open /
   locked / paid balances. Plan, bookkeeping and contract:
   `docs/poklon-bon-plan.md`, `../knowledge-base/poklon-bon/`.
@@ -160,8 +191,9 @@ sized to serve thousands of clients from a single small server.
   `GET catalog` (offices + products with price, group, image version, stock per
   office), `GET products/{id}/image?size=thumb|large`, `POST orders`
   (idempotent on `orderRef`; 409 when not sellable), `POST orders/{ref}/cancel`,
-  `POST vouchers` (idempotent on `token` UUID), `GET vouchers?phone=&email=&userUuid=`
-  (holder's usable vouchers), `GET vouchers/check/{code}` (legacy wshp
+  `POST vouchers` (idempotent on `token` UUID), `GET vouchers?phone=&email=&userUuid=&cardUid=`
+  (holder's usable vouchers, plus the ones on a scanned card — bare UID or `…/loyalty/<UID>` —
+  each row `cardUid`/`onScannedCard`, response `card:{uid,known,registered}`), `GET vouchers/check/{code}` (legacy wshp
   `voucher/{code}` JSON shape for the site's `/bon/{kod}` page).
 - **Website price list API** (`GET /rest/api/office/pricelist/{office_id}`,
   `X-API-Key`) — the legacy `OfficePricelistResource` shape (productId,
@@ -318,12 +350,88 @@ PAKET PRAMENOVI / DJEČJE ŠIŠANJE - ŽENSKO into services, zeroed every salon 
 ledger rows, pushed the whole warehouse (office 2) assortment + base-price pricelist rows to all
 seven salons; `2026-09-13_product_group_order.sql` puts retail groups before colours on the till; `2026-09-13_professional_products.sql` marks everything the printed magazine does not price (colour tubes, hidrogen, blajh, every 1000 ml size — `2026-09-13_professional_1000ml.sql`) as `purpose = salon` — countable, never sellable.
 
+**Brzi unos (27.9.2026)** — keyboard/scanner count mode on the same page (button *Brzi unos*, on by
+default on mouse/keyboard devices, remembered in localStorage `nimbus_inv_quick`): one code field
+(shade `7.13` / `713` / SKU / barcode / name fragment + Enter → article; ambiguous → arrow-key picker)
+and one big quantity field (number + Enter → stored, the next article in list order becomes current
+and keeps focus, so a shelf is `12 Enter 3 Enter …`; empty Enter skips, ↑/↓ move, Esc returns to the
+code field, Ctrl+Enter opens the review whose *Zaključi inventuru* button is focused). A code typed in
+the qty field jumps (letters, `7.13`, `7.` for whole shades, 8+ digit scans); bare integers are always
+quantities. Panel shows the shade as display type, book/entered qty, previous/next neighbours and the
+last entries as chips (click = revisit). Rows carry `data-code` (Silky Color shade, `InvRow.code`),
+`data-sku`, `data-bc`; the current article id is kept in `nimbus_inv_<office>_cur`. Built for the
+central warehouse count (office 2 Webshop, 178 articles, admin → *Promijeni poslovnicu* → Webshop).
+
 ## Deployment
 
 The app is a single binary plus the `static/` directory (`migrations/` and the
 KPD dataset are compiled in; SQLx speaks the Postgres wire protocol directly,
 so no libpq). Put nginx with TLS in front — the PWA service worker requires
 HTTPS.
+
+### ePOS printer certificate + browser print log (21.9.2026)
+
+Epson ePOS printing is browser → printer over `https://<printer-ip>`; the
+factory certificate is self-signed and Chrome / Samsung Internet keep the
+"proceed" exception for **7 days per browser profile** (installed PWA,
+Chrome tab and Samsung Internet each count separately). That was the
+"printer stops every few days" — see the Pisač page, card *Certifikat pisača*:
+
+- `deploy/printer-cert/make_printer_cert.sh [ip…]` — private CA in
+  `~/studio-marcela-printer-ca/` (key stays on this PC) + one 10-year server
+  certificate with every salon printer IP as SAN, exported to
+  `printer-cert/{ca.crt,ca.pem,printers.pfx,password.txt}` (git-ignored,
+  rsynced by `deploy/deploy.sh`, path overridable with `PRINTER_CERT_DIR`).
+  Served to signed-in users at `/printer/cert/ca.crt` / `printers.pfx`;
+  the .pfx password is shown on the page to company admins.
+- Install once per tablet (Settings → Security → Install from storage → CA
+  certificate → `ca.crt`) and once per printer (Web Config → SSL/TLS →
+  Certificate Import, PKCS#12 → then Certificate List → Server Certificate =
+  CA-Signed Certificate 1). New printer IP = rerun the script with the full
+  list, redeploy, re-import on that printer only.
+- `print_log` (migration 0037): `static/js/print.js` reports every ePOS
+  attempt and certificate probe to `POST /printer/log` (stage `tls` =
+  refused fast, `unreachable` = slow failure, `timeout`, `printer` = ePOS
+  error code, `server`), with browser label ("Chrome (aplikacija)") and
+  timing. Pisač page shows the last 15 rows; failures also hit the journal
+  (`journalctl -u nimbus-pos | grep "ePOS failed"`). Kasa page probes the
+  printer at most every 30 min per browser and shows a sticky banner with
+  an "open printer and accept" link when the probe fails.
+
+### Print queue — remote slips pulled by the salon tablet (22.9.2026)
+
+The Epson TM-T20IV has no Server Direct Print (that exists only on the TM-i /
+TM-DT / TM-T88VI series — checked in the SDP manual and the T20IV tech ref), so
+the server can never push to a salon printer. Instead `print_queue` (migration
+0039) holds a job per office and the signed-in tablet pulls it
+(`static/js/print.js` → `nimbusQueuePoll`: every 60 s, on `visibilitychange`,
+`pageshow`, `focus` and right after every boosted navigation — so an order
+placed at night prints when the tablet wakes in the morning):
+
+- `GET /printer/queue` → open jobs for my office. `epos` registers claim
+  (`POST …/{id}/claim`, 2-minute lock = one tablet prints), fetch
+  `…/{id}/escpos`, print from the browser and `POST …/{id}/ack {ok, stage,
+  error}`. `network`/`cloudprnt` registers are delivered by the server inside
+  the poll. Everything else (`escpos_service`, `browser`, a job past 5 failed
+  attempts or older than 48 h) lands in the sticky `#wo-banner` on every page:
+  *Otvori narudžbu* / *Ispiši listić* (deep link, or the slip page with
+  `?print=1`) / *Gotovo* (`POST …/{id}/done {how: manual|dismissed}`).
+- Jobs: `web_order` = **Rezervacija web narudžbe** (queued by
+  `shop_api::create_order`; `escpos::web_order_slip_bytes` + HTML twin
+  `partials/web_order_slip.html`): order code double-size, customer + phone,
+  lines with "NIJE NA ZALIHI OVDJE — prijenos", amount paid online, pickup rule
+  (code from the confirmation OR ID card in the buyer's name) and a QR with
+  `{PUBLIC_URL}/web-narudzbe?ref=SM…`. `web_order_cancel` is queued only when a
+  reservation slip was already printed (`print_queue::on_order_cancelled`).
+- Web narudžbe page: `?ref=` (typed code or the scanned QR URL — *📷 Skeniraj*
+  reuses the loyalty scanner) searches all offices + 60 days of history and
+  highlights the row; each open row shows the slip state (ispisan / čeka ispis
+  na tabletu / nije uspio), the register's print buttons (`/web-narudzbe/{id}/
+  escpos|print`) and a *Listić* link (`/web-narudzbe/{id}/slip`). Signed
+  session-free page for the Bluetooth print app: `/print/weborder/{id}/{0|1}/{sig}`.
+- Diagnose: `select id, kind, label, attempts, last_error, printed_how from
+  print_queue where printed_at is null` on the server; ePOS failures also go to
+  `print_log` like any receipt.
 
 ### Build for Debian servers
 
@@ -491,3 +599,14 @@ that office. The old and new app can fiscalize in parallel during a short
 transition (different devices, no number collisions — the sync warns if the
 same device code is used on both sides); the hourly sync keeps Nimbus'
 customers, discounts and reports complete while both write.
+
+### Loyalty card registry and vouchers (15.9.2026)
+
+`loyalty_cards.source`: `pool` = printed batch (imported in Postavke, registered
+or not), `generated` = cards auto-generated for online/e-mail registrations in
+the legacy system (migration 0036 relabelled every card the 0024 import took
+from `customers.loyalty_card_uid`), `customer` = UID typed into the customer
+editor / unknown card sent by the loyalty API, `manual`. A poklon bon can be
+sold onto, assigned to or transferred to a `pool` or `generated` card only
+(`vouchers::brand_card`, `holder_voucher_card`); any other UID is refused with a
+422 the till shows as a toast. Discounts still work on every registry card.

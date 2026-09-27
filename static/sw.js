@@ -6,7 +6,7 @@
  * source of truth; offline queueing of fiscal receipts is illegal anyway
  * without a working clock+ZKI, so we surface offline state instead.
  */
-const CACHE = 'nimbus-v58';
+const CACHE = 'nimbus-v65';
 const IMG_CACHE = 'nimbus-img-v1';
 const STATIC_ASSETS = [
   '/static/css/app.css',
@@ -19,7 +19,9 @@ const STATIC_ASSETS = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(STATIC_ASSETS)).then(() => self.skipWaiting()));
+  // cache: 'reload' — /static/ carries no Cache-Control, so a plain addAll could
+  // re-install a heuristically cached app.js/print.js into the new cache.
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(STATIC_ASSETS.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -35,6 +37,10 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
+  // Cross-origin (the Epson ePOS printer on the salon LAN, CDNs): never
+  // intercept — the offline fallback below would turn a failed printer
+  // probe into a fake success (print.js nimbusEposProbe).
+  if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/static/')) {
     e.respondWith(
       caches.match(req).then((hit) => hit || fetch(req).then((res) => {
