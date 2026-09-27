@@ -360,7 +360,10 @@ the qty field jumps (letters, `7.13`, `7.` for whole shades, 8+ digit scans); ba
 quantities. Panel shows the shade as display type, book/entered qty, previous/next neighbours and the
 last entries as chips (click = revisit). Rows carry `data-code` (Silky Color shade, `InvRow.code`),
 `data-sku`, `data-bc`; the current article id is kept in `nimbus_inv_<office>_cur`. Built for the
-central warehouse count (office 2 Webshop, 178 articles, admin → *Promijeni poslovnicu* → Webshop).
+central warehouse count (office 2 Webshop, 178 articles, admin → *Promijeni poslovnicu* → Webshop). On phones the
+tabs, search, chips and progress pill fold away while counting, the code field opens the numeric keypad (Abc/123
+switch), and the header/panel carry `min-width: 0` — `.inv` is a flex column, so without it the sticky header grew
+to the panel's min-content width and the page scrolled sideways (S23, 27.9.2026).
 
 ## Deployment
 
