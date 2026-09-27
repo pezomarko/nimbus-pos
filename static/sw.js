@@ -6,13 +6,14 @@
  * source of truth; offline queueing of fiscal receipts is illegal anyway
  * without a working clock+ZKI, so we surface offline state instead.
  */
+// Bump CACHE and the ?v= on the four assets here AND in templates/base.html together.
 const CACHE = 'nimbus-v66';
 const IMG_CACHE = 'nimbus-img-v1';
 const STATIC_ASSETS = [
-  '/static/css/app.css',
-  '/static/js/htmx.min.js',
-  '/static/js/app.js',
-  '/static/js/print.js',
+  '/static/css/app.css?v=66',
+  '/static/js/htmx.min.js?v=66',
+  '/static/js/app.js?v=66',
+  '/static/js/print.js?v=66',
   '/static/icons/icon-192.png',
   '/static/icons/icon-512.png',
   '/offline'

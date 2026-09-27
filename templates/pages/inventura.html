@@ -368,7 +368,10 @@
     qQty.value = have;
     qRecent();
   }
-  function qSelect(r, focusQty) {
+  const coarse = matchMedia('(pointer: coarse)').matches;
+  // focus: 'qty' (default) | 'code' | 'none' — touch taps in the list never
+  // pull focus into the panel (that pops the keyboard and jumps the view).
+  function qSelect(r, focus) {
     cur = r;
     rows.forEach(x => x.classList.toggle('cur', x === r));
     if (r) {
@@ -380,7 +383,8 @@
     }
     qRender();
     qCode.value = ''; qPickClose();
-    if (r && focusQty !== false) { qQty.focus(); qQty.select(); } else qCode.focus();
+    if (focus === 'none') return;
+    if (r && focus !== 'code') { qQty.focus(); qQty.select(); } else qCode.focus();
   }
   function qMove(d) {
     const ord = qOrder();
@@ -484,16 +488,16 @@
     if (e.target.closest('.inv-step')) {
       if (r !== cur) { cur = r; rows.forEach(x => x.classList.toggle('cur', x === r)); try { localStorage.setItem(QCUR, r.dataset.id); } catch (e) {} }
       recent = [r.dataset.id].concat(recent.filter(x => x !== r.dataset.id)).slice(0, 12);
-      qRender(); qQty.focus(); return;
+      qRender(); if (!coarse) qQty.focus(); return;
     }
     if (e.target.classList.contains('inv-in')) { if (r !== cur) { cur = r; rows.forEach(x => x.classList.toggle('cur', x === r)); qRender(); } return; }
-    qSelect(r);
+    qSelect(r, coarse ? 'none' : 'qty');
   });
   list.addEventListener('input', e => { if (quick && e.target.classList.contains('inv-in') && e.target.closest('.inv-row') === cur) { qQty.value = e.target.value; } });
   // Scanner / keyboard keeps working when focus was lost (dialog closed, scrolling…).
   document.addEventListener('keydown', e => {
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !$('inv-review').open) { e.preventDefault(); window.invReview(); return; }
-    if (!quick || e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1) return;
+    if (!quick || coarse || e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1) return;
     if (e.target.closest('input, textarea, select, dialog[open], [contenteditable]')) return;
     qCode.focus();
   });
