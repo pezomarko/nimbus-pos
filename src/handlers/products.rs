@@ -81,6 +81,7 @@ pub struct ProductRow {
     pub unit: String,
     pub purpose: String, // retail | salon | both
     pub purchase_raw: String,
+    pub box_raw: String,
     pub sku: String,
     pub original_name: String,
     pub group_id: Option<i64>,
@@ -176,6 +177,7 @@ struct DbRow {
     unit: String,
     purpose: String,
     purchase_price: Option<Decimal>,
+    box_qty: Option<i32>,
     sku: String,
     original_name: String,
     group_id: Option<i64>,
@@ -196,7 +198,7 @@ const ROW_SELECT: &str =
             p.is_service, p.active, (p.deleted_at IS NOT NULL) AS deleted, p.icon,
             op.stock, op.desired_stock,
             extract(epoch FROM pi.updated_at)::bigint AS img_v,
-            p.kpd, p.unit, p.purpose, p.purchase_price, p.sku, p.original_name,
+            p.kpd, p.unit, p.purpose, p.purchase_price, p.box_qty, p.sku, p.original_name,
             p.group_id, g.name AS group_name, g.color AS group_color, p.web_visible,
             p.shop_visible, p.shop_blurb,
             p.family_id, f.name AS family_name, p.variant_label
@@ -228,6 +230,7 @@ impl From<DbRow> for ProductRow {
             unit: r.unit,
             purpose: r.purpose,
             purchase_raw: r.purchase_price.map(|v| format!("{v:.2}")).unwrap_or_default(),
+            box_raw: r.box_qty.map(|v| v.to_string()).unwrap_or_default(),
             sku: r.sku,
             original_name: r.original_name,
             group_id: r.group_id,
@@ -639,6 +642,9 @@ pub struct ProductForm {
     /// Nabavna cijena (neto).
     #[serde(default)]
     pub purchase_price: String,
+    /// Komada u kutiji dobavljača (inventura: +kutija).
+    #[serde(default)]
+    pub box_qty: String,
     /// Dobavljačeva šifra artikla (SKU s narudžbenice).
     #[serde(default)]
     pub sku: String,
@@ -668,6 +674,15 @@ fn parse_purpose(v: &str) -> &str {
     }
 }
 
+/// "36" → Some(36); empty → None (box size unknown).
+fn parse_box(raw: &str) -> AppResult<Option<i32>> {
+    let t = raw.trim();
+    if t.is_empty() {
+        return Ok(None);
+    }
+    t.parse::<i32>().ok().filter(|n| *n > 0).map(Some).ok_or_else(|| AppError::Bad("Neispravan broj komada u kutiji.".into()))
+}
+
 fn parse_opt_dec(v: &str, field: &str) -> AppResult<Option<Decimal>> {
     match v.trim() {
         "" => Ok(None),
@@ -691,9 +706,9 @@ pub async fn create(
     let (pid,): (i64,) = sqlx::query_as(
         "INSERT INTO products (brand_id, name, barcode, price, vat_rate, is_service,
                                kpd, unit, purpose, purchase_price, sku, original_name, group_id, web_visible,
-                               shop_visible, shop_blurb)
+                               shop_visible, shop_blurb, box_qty)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,
-                 (SELECT id FROM product_groups WHERE id = $13 AND brand_id = $1), $14, $15, $16) RETURNING id",
+                 (SELECT id FROM product_groups WHERE id = $13 AND brand_id = $1), $14, $15, $16, $17) RETURNING id",
     )
     .bind(s.brand_id)
     .bind(f.name.trim())
@@ -715,6 +730,7 @@ pub async fn create(
     .bind(f.web_visible)
     .bind(f.shop_visible)
     .bind(f.shop_blurb.trim())
+    .bind(parse_box(&f.box_qty)?)
     .fetch_one(&state.pool)
     .await?;
 
@@ -779,6 +795,9 @@ pub struct UpdateForm {
     pub purpose: String,
     #[serde(default)]
     pub purchase_price: String,
+    /// Komada u kutiji dobavljača (inventura: +kutija).
+    #[serde(default)]
+    pub box_qty: String,
     #[serde(default)]
     pub sku: String,
     #[serde(default)]
@@ -825,7 +844,7 @@ pub async fn update(
                 group_id = (SELECT id FROM product_groups WHERE id = $14 AND brand_id = $2), web_visible = $15,
                 family_id = (SELECT id FROM service_families WHERE id = $16 AND brand_id = $2),
                 variant_label = CASE WHEN $16::bigint IS NULL THEN '' ELSE $17 END,
-                shop_visible = $18, shop_blurb = $19
+                shop_visible = $18, shop_blurb = $19, box_qty = $20
          WHERE id = $1 AND brand_id = $2",
     )
     .bind(id)
@@ -847,6 +866,7 @@ pub async fn update(
     .bind(f.variant_label.trim().to_lowercase())
     .bind(f.shop_visible)
     .bind(f.shop_blurb.trim())
+    .bind(parse_box(&f.box_qty)?)
     .execute(&state.pool)
     .await?;
     row_response(&state, &s, id, "Spremljeno.").await

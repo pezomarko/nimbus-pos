@@ -45,14 +45,14 @@
         <label class="iq-field iq-qty"><span>Količina</span>
           <input id="iq-qty" type="text" inputmode="decimal" autocomplete="off" placeholder="–" enterkeyhint="next" disabled>
         </label>
-        <button type="button" class="iq-box" id="iq-box" tabindex="-1" onclick="invQuickBox()" disabled title="Puna kutija: dodaje 36 na trenutni broj (ostaje na istom artiklu)"><b>+36</b><span>kutija</span></button>
+        <button type="button" class="iq-box" id="iq-box" tabindex="-1" onclick="invQuickBox()" disabled title="Puna kutija dobavljača: dodaje komade jedne kutije u polje količine (Enter potvrđuje)"><b>+36</b><span>kutija</span></button>
       </div>
     </div>
     <div class="iq-rail">
       <button type="button" class="iq-nb" id="iq-prev" tabindex="-1" hidden><svg class="ic"><use href="#i-chevron-left"/></svg><b></b><span></span></button>
       <div class="iq-recent" id="iq-recent"><span class="iq-recent-lbl">Zadnje uneseno</span><span class="muted">—</span></div>
       <button type="button" class="iq-nb iq-nb-next" id="iq-next-btn" tabindex="-1" hidden><span></span><b></b><svg class="ic"><use href="#i-chevron-right"/></svg></button>
-      <div class="iq-hint"><kbd>Enter</kbd> potvrdi i dalje · prazno <kbd>Enter</kbd> preskoči · <kbd>↑</kbd><kbd>↓</kbd> susjedni · <kbd>Esc</kbd> šifra · <kbd>36+36+5</kbd> zbroj · <kbd>+5</kbd> dodaj na postojeće · <kbd>Ctrl</kbd>+<kbd>Enter</kbd> zaključi · cijela nijansa: „7.“</div>
+      <div class="iq-hint"><kbd>Enter</kbd> potvrdi i dalje · prazno <kbd>Enter</kbd> preskoči · <kbd>↑</kbd><kbd>↓</kbd> susjedni · <kbd>Esc</kbd> šifra · <kbd>36+36+5</kbd> zbroj · <b>+kutija</b> = komadi jedne kutije · <kbd>+5</kbd> dodaj na postojeće · <kbd>Ctrl</kbd>+<kbd>Enter</kbd> zaključi · cijela nijansa: „7.“</div>
     </div>
   </div>
 
@@ -70,7 +70,7 @@
   <div class="inv-list" id="inv-list">
     {% for r in rows %}
     {% if r.sec %}<div class="inv-sec g-{{ r.color }}" data-g="{{ r.group_id }}"><span class="chip-dot"></span>{{ r.group }}</div>{% endif %}
-    <div class="inv-row g-{{ r.color }}" data-id="{{ r.id }}" data-g="{{ r.group_id }}" data-p="{{ r.scope }}" data-s="{{ r.search }}" data-name="{{ r.name }}" data-book="{{ r.book }}" data-code="{{ r.code }}" data-sku="{{ r.sku }}" data-bc="{{ r.barcode }}">
+    <div class="inv-row g-{{ r.color }}" data-id="{{ r.id }}" data-g="{{ r.group_id }}" data-p="{{ r.scope }}" data-s="{{ r.search }}" data-name="{{ r.name }}" data-book="{{ r.book }}" data-code="{{ r.code }}" data-sku="{{ r.sku }}" data-bc="{{ r.barcode }}" data-box="{{ r.box_qty }}">
       {% if let Some(v) = r.img_v %}
       <button type="button" class="inv-pic" onclick="invZoom({{ r.id }}, {{ v }}, this.closest('.inv-row').dataset.name)" aria-label="Povećaj sliku">
         <img src="/products/{{ r.id }}/image?size=thumb&v={{ v }}" alt="" loading="lazy" decoding="async" draggable="false">
@@ -365,7 +365,8 @@
     const ord = qOrder(); const i = ord.indexOf(cur);
     $('iq-pos').textContent = i >= 0 ? (i + 1) + ' / ' + ord.length : '';
     qNb($('iq-prev'), i > 0 ? ord[i - 1] : null); qNb($('iq-next-btn'), i >= 0 ? ord[i + 1] : null);
-    qQty.disabled = false; $('iq-box').disabled = false;
+    qQty.disabled = false;
+    const bx = boxOf(cur); $('iq-box').disabled = !bx; $('iq-box').querySelector('b').textContent = '+' + (bx || '?');
     qQty.value = have;
     qRecent();
   }
@@ -445,25 +446,36 @@
     const isInt = /^\d+$/.test(raw);
     if (/[a-z]/i.test(raw) || /\.$/.test(raw) || (isInt && raw.length >= 8)) { qResolve(raw.replace(/\.$/, ''), true); return; }
     if (!isInt && /^\d+[.,]\d+$/.test(raw) && qLookup(raw).length) { qResolve(raw, true); return; } // "7.13" = shade, not 7.13 pieces
-    let n;
-    if (raw.includes('+')) { // "36+36+5" = sum; leading "+5" = add to what is already counted
-      const parts = raw.split('+').map(x => x.trim());
-      n = parts[0] === '' ? (parse(cur.querySelector('.inv-in').value) ?? 0) : 0;
-      for (const x of parts) { if (x === '') continue; const v = parse(x); if (v === null) { n = null; break; } n += v; }
-    } else n = parse(raw);
+    const n = qEval(raw); // "36+36+5" = sum; leading "+5" = add to what is already counted
     if (n === null || n < 0) { toast('Neispravna količina.'); qQty.select(); return; }
     qCommit(fmt(n));
     if (!qMove(1)) qRender();
   });
-  // One full box of tubes on top of the current count; stays on the article
-  // so a second box or the loose tubes ("+5 Enter") follow.
+  // Evaluate the quantity field: "51", "36+36+5", or a leading "+5" on top of
+  // what is already counted. null = not a number.
+  function qEval(raw) {
+    if (!raw.includes('+')) return parse(raw);
+    const parts = raw.split('+').map(x => x.trim());
+    let n = parts[0] === '' ? (parse(cur.querySelector('.inv-in').value) ?? 0) : 0;
+    for (const x of parts) { if (x === '') continue; const v = parse(x); if (v === null) return null; n += v; }
+    return n;
+  }
+  // Pieces per supplier carton (PO form: 36 tubes, 60 developers, 24 bleach, 12 care, 8 toners).
+  function boxOf(r) { return r ? (Number(r.dataset.box) || 0) : 0; }
+  // One full box: +<box> in the quantity field itself (15 → 51 → 87), nothing is
+  // booked until Enter, so no mental arithmetic on the shelf.
   window.invQuickBox = function () {
-    if (!cur) return;
-    const n = (parse(cur.querySelector('.inv-in').value) ?? 0) + 36;
-    qCommit(fmt(n)); qRender();
-    if (!coarse) { qQty.focus(); qQty.select(); }
+    const bx = boxOf(cur);
+    if (!bx) return;
+    const raw = qQty.value.trim();
+    const base = raw === '' ? 0 : qEval(raw);
+    if (base === null) { toast('Neispravna količina.'); qQty.select(); return; }
+    qQty.value = fmt(base + bx);
+    if (!coarse) { qQty.focus(); const l = qQty.value.length; qQty.setSelectionRange(l, l); }
   };
   qQty.addEventListener('focus', () => qQty.select());
+  // Tapping +36 must not steal focus from the quantity field (keeps the phone keypad open).
+  document.getElementById('iq-box').addEventListener('pointerdown', e => e.preventDefault());
   // Phone keypad for shades by default; "Abc" flips to the full keyboard for names/SKUs.
   window.invQuickKb = function () {
     const num = qCode.inputMode !== 'decimal';

@@ -524,6 +524,8 @@ pub struct InvRow {
     /// key the quick-entry field resolves first; empty for other articles.
     pub code: String,
     pub barcode: String,
+    /// Pieces per supplier carton (products.box_qty); 0 = unknown, no "+kutija".
+    pub box_qty: i32,
     pub group_id: i64,
     pub group: String,
     pub color: String,
@@ -531,7 +533,7 @@ pub struct InvRow {
     /// "retail" (take-home, priced in the magazine/web shop) or "salon"
     /// (professional: colour tubes, hidrogen, 1000 ml) — the two tabs.
     pub scope: &'static str,
-    /// First row of its group in list order → the list prints a section label.
+    /// Group changed from the previous row → the list prints a section label.
     pub sec: bool,
 }
 
@@ -567,27 +569,36 @@ fn inv_label(name: &str) -> String {
 /// with the user, plus the archived Inventura document).
 pub async fn inventura_page(State(state): State<AppState>, s: Session) -> AppResult<Html<String>> {
     s.require(s.role.can_sell() || s.role.can_manage_catalog())?;
+    // Salons walk their shelves by category (group order, then the till order).
+    // The central warehouse walks the supplier's PO form: every article's
+    // sort_key is its line on that form, so the list is flat in PO order and
+    // the categories interleave exactly as the form does.
+    let (warehouse,): (bool,) = sqlx::query_as("SELECT is_warehouse FROM offices WHERE id = $1")
+        .bind(s.office_id)
+        .fetch_one(&state.pool)
+        .await?;
+    let order = if warehouse { "p.sort_key, p.name" } else { "COALESCE(g.sort_key, 999), p.sort_key, p.name" };
     #[allow(clippy::type_complexity)]
-    let rows: Vec<(i64, String, String, String, Decimal, Option<i64>, Option<i64>, Option<String>, Option<String>, Option<String>, String)> = sqlx::query_as(
+    let rows: Vec<(i64, String, String, String, Decimal, Option<i64>, Option<i64>, Option<String>, Option<String>, Option<String>, String, Option<i32>)> = sqlx::query_as(&format!(
         "SELECT p.id, p.name, p.sku, p.unit, op.stock,
                 extract(epoch FROM pi.updated_at)::bigint,
-                g.id, g.name, g.color, p.barcode, p.purpose
+                g.id, g.name, g.color, p.barcode, p.purpose, p.box_qty
          FROM office_products op
          JOIN products p ON p.id = op.product_id
          LEFT JOIN product_images pi ON pi.product_id = p.id
          LEFT JOIN product_groups g ON g.id = p.group_id
          WHERE op.office_id = $1 AND op.active AND p.active AND p.deleted_at IS NULL AND NOT p.is_service
-         ORDER BY COALESCE(g.sort_key, 999), p.sort_key, p.name",
-    )
+         ORDER BY {order}"
+    ))
     .bind(s.office_id)
     .fetch_all(&state.pool)
     .await?;
     let mut groups: Vec<InvGroup> = vec![];
     let (mut n_retail, mut n_salon) = (0usize, 0usize);
-    let mut last_group_len = 0usize;
+    let mut last_group: Option<i64> = None;
     let rows: Vec<InvRow> = rows
         .into_iter()
-        .map(|(id, name, sku, unit, stock, img_v, gid, gname, gcolor, barcode, purpose)| {
+        .map(|(id, name, sku, unit, stock, img_v, gid, gname, gcolor, barcode, purpose, box_qty)| {
             let group_id = gid.unwrap_or(0);
             let group = gname.unwrap_or_else(|| "Ostalo".into());
             let color = gcolor.unwrap_or_else(|| "slate".into());
@@ -609,8 +620,8 @@ pub async fn inventura_page(State(state): State<AppState>, s: Session) -> AppRes
             } else {
                 g.n_retail += 1;
             }
-            let sec = groups.len() != last_group_len;
-            last_group_len = groups.len();
+            let sec = last_group != Some(group_id);
+            last_group = Some(group_id);
             let barcode = barcode.unwrap_or_default();
             let code = if name.trim().starts_with("Silky Color ") { inv_label(&name).to_lowercase() } else { String::new() };
             InvRow {
@@ -620,6 +631,7 @@ pub async fn inventura_page(State(state): State<AppState>, s: Session) -> AppRes
                 code,
                 search: format!("{} {} {}", name, sku, barcode).to_lowercase(),
                 barcode,
+                box_qty: box_qty.unwrap_or(0),
                 id,
                 name,
                 sku,

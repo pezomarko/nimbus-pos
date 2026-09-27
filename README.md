@@ -363,8 +363,8 @@ last entries as chips (click = revisit). Rows carry `data-code` (Silky Color sha
 central warehouse count (office 2 Webshop, 178 articles, admin → *Promijeni poslovnicu* → Webshop). On phones the
 tabs, search, chips and progress pill fold away while counting, the code field opens the numeric keypad (Abc/123
 switch), and the header/panel carry `min-width: 0` — `.inv` is a flex column, so without it the sticky header grew
-to the panel's min-content width and the page scrolled sideways (S23, 27.9.2026). A **+36 kutija** button adds one full box of tubes to the current article without leaving it, and the
-quantity field takes sums (`36+36+5`; a leading `+5` adds to what is already counted). On touch screens a tap on a list row or its ± only makes it current — focus never jumps into
+to the panel's min-content width and the page scrolled sideways (S23, 27.9.2026). A **+kutija** button adds one supplier carton (`products.box_qty`, migration 0040; 36 tubes, 60 developers, 24 bleach, 12 care, 8 fast toners — *Kutija (kom)* in the product form) to the quantity **field** without booking, so `15 → 51 → 87` then Enter; disabled (`+?`) when the box size is unknown. The
+quantity field takes sums (`36+36+5`; a leading `+5` adds to what is already counted). **Warehouse order (27.9.2026):** for `is_warehouse` offices the list is flat in `products.sort_key` order (no group-first ordering) and the count list of office 2 was reconciled with *SILKY OFFICIAL PO FORM 2026*: `sort_key` = line on the PO form, `sku` = PO item code for all 354 lines (old Dressing `TDR*` + marketing material created, 40 unorderable articles deactivated in office 2 only — backups `backup_20260927_products` / `backup_20260927_office_products` in the prod DB). A new PO form = new SKU rows + sort keys, nothing else. On touch screens a tap on a list row or its ± only makes it current — focus never jumps into
 the panel. **Static assets are versioned**: `templates/base.html` links `app.css?v=N` etc. and `static/sw.js` lists the
 same URLs — bump `N` and `CACHE` together whenever CSS/JS changes, then rebuild (base.html is compiled in).
 
