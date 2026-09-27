@@ -1102,13 +1102,19 @@ th.price-col { width: 170px; }
 .iq-meta #iq-have.diff { color: var(--warn); font-weight: 600; }
 .iq-fields { display: flex; gap: .6rem; align-items: flex-end; }
 .iq-field { display: flex; flex-direction: column; gap: .25rem; position: relative; margin: 0; }
-.iq-field > span { font-size: .68rem; text-transform: uppercase; letter-spacing: .06em; color: var(--text-2); font-weight: 600; }
+.iq-field > span { font-size: .68rem; text-transform: uppercase; letter-spacing: .06em; color: var(--text-2); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .iq-field input { min-height: 60px; font-weight: 700; border-radius: 12px; font-variant-numeric: tabular-nums; }
 .iq-code input { width: 190px; font-size: 1.35rem; padding-right: 3.2rem; }
 .iq-kb { position: absolute; right: .45rem; bottom: .55rem; height: 30px; padding: 0 .5rem; border-radius: 7px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text-2); font: inherit; font-size: .72rem; font-weight: 700; letter-spacing: .04em; cursor: pointer; display: none; }
 @media (pointer: coarse) { .iq-kb { display: inline-flex; align-items: center; } }
 .iq-qty input { width: 150px; font-size: 2rem; text-align: center; border-width: 2px; }
 .iq-qty input:disabled { opacity: .4; }
+.iq-box { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: .05rem; min-height: 60px; min-width: 64px; padding: .2rem .6rem; border-radius: 12px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font: inherit; cursor: pointer; touch-action: manipulation; }
+.iq-box b { font-size: 1.15rem; line-height: 1; color: var(--primary); font-variant-numeric: tabular-nums; }
+.iq-box span { font-size: .62rem; text-transform: uppercase; letter-spacing: .06em; color: var(--text-2); font-weight: 600; }
+.iq-box:hover:not(:disabled) { border-color: var(--primary); }
+.iq-box:active:not(:disabled) { background: var(--primary-soft); }
+.iq-box:disabled { opacity: .4; cursor: default; }
 .iq-field input:focus { outline: none; box-shadow: 0 0 0 4px var(--primary-soft); border-color: var(--primary); }
 .iq-rail { min-width: 0; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .6rem; align-items: center; padding: .45rem .9rem .5rem; border-top: 1px solid var(--border); background: var(--surface-2); border-radius: 0 0 14px 14px; }
 .iq-nb { display: inline-flex; align-items: center; gap: .4rem; min-height: 34px; padding: .2rem .6rem; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--text-2); font: inherit; font-size: .8rem; cursor: pointer; max-width: 15rem; }
@@ -1166,7 +1172,9 @@ th.price-col { width: 170px; }
   .iq-field > span { font-size: .62rem; }
   .iq-field input { min-height: 50px; }
   .iq-code input { font-size: 1.2rem; }
-  .iq-qty input { width: 104px; font-size: 1.5rem; }
+  .iq-qty input { width: 88px; font-size: 1.5rem; }
+  .iq-box { min-height: 50px; min-width: 56px; padding: .15rem .4rem; }
+  .iq-box b { font-size: 1.05rem; }
   .iq-rail { grid-template-columns: auto minmax(0, 1fr) auto; gap: .4rem; padding: .35rem .6rem; border-radius: 0 0 12px 12px; }
   .iq-nb { min-height: 32px; padding: .15rem .5rem; }
   .iq-nb span { display: none; }

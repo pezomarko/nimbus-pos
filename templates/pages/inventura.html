@@ -45,13 +45,14 @@
         <label class="iq-field iq-qty"><span>Količina</span>
           <input id="iq-qty" type="text" inputmode="decimal" autocomplete="off" placeholder="–" enterkeyhint="next" disabled>
         </label>
+        <button type="button" class="iq-box" id="iq-box" tabindex="-1" onclick="invQuickBox()" disabled title="Puna kutija: dodaje 36 na trenutni broj (ostaje na istom artiklu)"><b>+36</b><span>kutija</span></button>
       </div>
     </div>
     <div class="iq-rail">
       <button type="button" class="iq-nb" id="iq-prev" tabindex="-1" hidden><svg class="ic"><use href="#i-chevron-left"/></svg><b></b><span></span></button>
       <div class="iq-recent" id="iq-recent"><span class="iq-recent-lbl">Zadnje uneseno</span><span class="muted">—</span></div>
       <button type="button" class="iq-nb iq-nb-next" id="iq-next-btn" tabindex="-1" hidden><span></span><b></b><svg class="ic"><use href="#i-chevron-right"/></svg></button>
-      <div class="iq-hint"><kbd>Enter</kbd> potvrdi i dalje · prazno <kbd>Enter</kbd> preskoči · <kbd>↑</kbd><kbd>↓</kbd> susjedni · <kbd>Esc</kbd> šifra · <kbd>Ctrl</kbd>+<kbd>Enter</kbd> zaključi · cijela nijansa u polju količine: „7.“</div>
+      <div class="iq-hint"><kbd>Enter</kbd> potvrdi i dalje · prazno <kbd>Enter</kbd> preskoči · <kbd>↑</kbd><kbd>↓</kbd> susjedni · <kbd>Esc</kbd> šifra · <kbd>36+36+5</kbd> zbroj · <kbd>+5</kbd> dodaj na postojeće · <kbd>Ctrl</kbd>+<kbd>Enter</kbd> zaključi · cijela nijansa: „7.“</div>
     </div>
   </div>
 
@@ -348,7 +349,7 @@
       $('iq-name').textContent = 'Upišite nijansu, šifru ili barkod';
       ['iq-sku', 'iq-book', 'iq-have', 'iq-pos'].forEach(i => { $(i).textContent = ''; });
       qNb($('iq-prev'), null); qNb($('iq-next-btn'), null);
-      qQty.value = ''; qQty.disabled = true; qRecent();
+      qQty.value = ''; qQty.disabled = true; $('iq-box').disabled = true; qRecent();
       return;
     }
     const src = cur.querySelector('.inv-pic');
@@ -364,7 +365,7 @@
     const ord = qOrder(); const i = ord.indexOf(cur);
     $('iq-pos').textContent = i >= 0 ? (i + 1) + ' / ' + ord.length : '';
     qNb($('iq-prev'), i > 0 ? ord[i - 1] : null); qNb($('iq-next-btn'), i >= 0 ? ord[i + 1] : null);
-    qQty.disabled = false;
+    qQty.disabled = false; $('iq-box').disabled = false;
     qQty.value = have;
     qRecent();
   }
@@ -444,11 +445,24 @@
     const isInt = /^\d+$/.test(raw);
     if (/[a-z]/i.test(raw) || /\.$/.test(raw) || (isInt && raw.length >= 8)) { qResolve(raw.replace(/\.$/, ''), true); return; }
     if (!isInt && /^\d+[.,]\d+$/.test(raw) && qLookup(raw).length) { qResolve(raw, true); return; } // "7.13" = shade, not 7.13 pieces
-    const n = parse(raw);
+    let n;
+    if (raw.includes('+')) { // "36+36+5" = sum; leading "+5" = add to what is already counted
+      const parts = raw.split('+').map(x => x.trim());
+      n = parts[0] === '' ? (parse(cur.querySelector('.inv-in').value) ?? 0) : 0;
+      for (const x of parts) { if (x === '') continue; const v = parse(x); if (v === null) { n = null; break; } n += v; }
+    } else n = parse(raw);
     if (n === null || n < 0) { toast('Neispravna količina.'); qQty.select(); return; }
     qCommit(fmt(n));
     if (!qMove(1)) qRender();
   });
+  // One full box of tubes on top of the current count; stays on the article
+  // so a second box or the loose tubes ("+5 Enter") follow.
+  window.invQuickBox = function () {
+    if (!cur) return;
+    const n = (parse(cur.querySelector('.inv-in').value) ?? 0) + 36;
+    qCommit(fmt(n)); qRender();
+    if (!coarse) { qQty.focus(); qQty.select(); }
+  };
   qQty.addEventListener('focus', () => qQty.select());
   // Phone keypad for shades by default; "Abc" flips to the full keyboard for names/SKUs.
   window.invQuickKb = function () {

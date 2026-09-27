@@ -363,7 +363,8 @@ last entries as chips (click = revisit). Rows carry `data-code` (Silky Color sha
 central warehouse count (office 2 Webshop, 178 articles, admin → *Promijeni poslovnicu* → Webshop). On phones the
 tabs, search, chips and progress pill fold away while counting, the code field opens the numeric keypad (Abc/123
 switch), and the header/panel carry `min-width: 0` — `.inv` is a flex column, so without it the sticky header grew
-to the panel's min-content width and the page scrolled sideways (S23, 27.9.2026). On touch screens a tap on a list row or its ± only makes it current — focus never jumps into
+to the panel's min-content width and the page scrolled sideways (S23, 27.9.2026). A **+36 kutija** button adds one full box of tubes to the current article without leaving it, and the
+quantity field takes sums (`36+36+5`; a leading `+5` adds to what is already counted). On touch screens a tap on a list row or its ± only makes it current — focus never jumps into
 the panel. **Static assets are versioned**: `templates/base.html` links `app.css?v=N` etc. and `static/sw.js` lists the
 same URLs — bump `N` and `CACHE` together whenever CSS/JS changes, then rebuild (base.html is compiled in).
 
