@@ -357,7 +357,7 @@ pub async fn detail(
          LEFT JOIN price_list_items pli ON pli.product_id = p.id AND pli.price_list_id = $2
          LEFT JOIN product_groups g ON g.id = p.group_id
          WHERE p.brand_id = $1 AND p.active AND p.deleted_at IS NULL
-           AND ($3 = '' OR p.name ILIKE '%' || $3 || '%' OR p.barcode = $3)
+           AND ($3 = '' OR p.name ILIKE '%' || $3 || '%' OR p.barcode = $3 OR EXISTS (SELECT 1 FROM product_codes pc WHERE pc.product_id = p.id AND pc.kind = 'unit' AND pc.code = $3))
            AND ($4 = '' OR ($4 = 'in') = (pli.product_id IS NOT NULL))
            AND ($5::bigint = 0 OR ($5::bigint = -1 AND p.group_id IS NULL) OR p.group_id = $5::bigint)";
     let (count,): (i64,) = sqlx::query_as(&format!("SELECT COUNT(*) {filter}"))

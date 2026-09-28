@@ -106,7 +106,7 @@ async fn main_fragment(state: &AppState, s: &Session, q: ListQuery) -> AppResult
          JOIN offices o ON o.id = op.office_id
          LEFT JOIN office_price_items pli ON pli.office_id = o.id AND pli.product_id = p.id
          WHERE op.office_id = $1 AND op.active AND p.active AND NOT p.is_service
-           AND ($2 = '' OR p.name ILIKE '%' || $2 || '%' OR p.barcode = $2)
+           AND ($2 = '' OR p.name ILIKE '%' || $2 || '%' OR p.barcode = $2 OR EXISTS (SELECT 1 FROM product_codes pc WHERE pc.product_id = p.id AND pc.kind = 'unit' AND pc.code = $2))
            AND (NOT $3 OR (op.desired_stock > 0 AND op.stock < op.desired_stock))
          ORDER BY p.name LIMIT 500",
     )
@@ -338,4 +338,98 @@ pub async fn adjust(
     tx.commit().await?;
     let frag = main_fragment(&state, &s, ListQuery { q: f.q, product_id: f.filter_id, low: false }).await?;
     Ok((super::toast("Proknjiženo."), super::html(frag)?))
+}
+
+// ---------- learned scan codes (Inventura → Učenje) ----------
+
+#[derive(Deserialize)]
+pub struct CodeForm {
+    pub code: String,
+    pub product_id: i64,
+    /// "box" (one scan = a full carton, `products.box_qty` pieces) or "unit".
+    pub kind: String,
+    /// Optional carton size to store on the product when linking a box code
+    /// and the product has none yet.
+    #[serde(default)]
+    pub box_qty: String,
+}
+
+/// POST /inventory/code — link a scanned carton/piece code to an article.
+/// A code already linked (to anything) is re-pointed: the last teach wins,
+/// which is how a mistaken link gets fixed on the spot.
+pub async fn code_link(
+    State(state): State<AppState>,
+    s: Session,
+    Form(f): Form<CodeForm>,
+) -> AppResult<axum::Json<serde_json::Value>> {
+    s.require(s.role.can_sell() || s.role.can_manage_catalog())?;
+    let code = f.code.trim();
+    if code.len() < 3 || code.len() > 200 {
+        return Err(AppError::Bad("Neispravan kod.".into()));
+    }
+    if f.kind != "box" && f.kind != "unit" {
+        return Err(AppError::Bad("Neispravna vrsta koda.".into()));
+    }
+    let prod: Option<(String, Option<i32>, Option<String>)> =
+        sqlx::query_as("SELECT name, box_qty, barcode FROM products WHERE id = $1 AND brand_id = $2 AND NOT is_service AND deleted_at IS NULL")
+            .bind(f.product_id)
+            .bind(s.brand_id)
+            .fetch_optional(&state.pool)
+            .await?;
+    let Some((name, mut box_qty, barcode)) = prod else { return Err(AppError::NotFound) };
+    let mut tx = state.pool.begin().await?;
+    if f.kind == "box" {
+        let wanted: Option<i32> = f.box_qty.trim().parse().ok().filter(|n: &i32| *n > 0);
+        if let Some(n) = wanted {
+            if box_qty != Some(n) {
+                sqlx::query("UPDATE products SET box_qty = $2 WHERE id = $1").bind(f.product_id).bind(n).execute(&mut *tx).await?;
+                box_qty = Some(n);
+            }
+        }
+        if box_qty.is_none() {
+            return Err(AppError::Bad("Upišite koliko komada ima u kutiji.".into()));
+        }
+    }
+    // The product's own barcode is a unit code already — nothing to store.
+    if f.kind == "unit" && barcode.as_deref() == Some(code) {
+        tx.commit().await?;
+        return Ok(axum::Json(serde_json::json!({ "ok": true, "kind": "unit", "product_id": f.product_id, "name": name, "primary": true })));
+    }
+    sqlx::query(
+        "INSERT INTO product_codes (brand_id, product_id, code, kind, created_by)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (brand_id, code) DO UPDATE SET product_id = EXCLUDED.product_id, kind = EXCLUDED.kind,
+             created_by = EXCLUDED.created_by, created_at = now()",
+    )
+    .bind(s.brand_id)
+    .bind(f.product_id)
+    .bind(code)
+    .bind(&f.kind)
+    .bind(s.sub)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(axum::Json(serde_json::json!({ "ok": true, "kind": f.kind, "product_id": f.product_id, "name": name, "box_qty": box_qty })))
+}
+
+#[derive(Deserialize)]
+pub struct UnlinkForm {
+    pub code: String,
+}
+
+/// POST /inventory/code/unlink — forget a learned code (never touches
+/// `products.barcode`; that is edited in Proizvodi).
+pub async fn code_unlink(
+    State(state): State<AppState>,
+    s: Session,
+    Form(f): Form<UnlinkForm>,
+) -> AppResult<axum::Json<serde_json::Value>> {
+    s.require(s.role.can_sell() || s.role.can_manage_catalog())?;
+    let n = sqlx::query("DELETE FROM product_codes WHERE brand_id = $1 AND code = $2")
+        .bind(s.brand_id)
+        .bind(f.code.trim())
+        .execute(&state.pool)
+        .await?
+        .rows_affected();
+    Ok(axum::Json(serde_json::json!({ "ok": n > 0 })))
 }

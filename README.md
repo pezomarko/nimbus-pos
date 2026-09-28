@@ -365,7 +365,24 @@ tabs, search, chips and progress pill fold away while counting, the code field o
 switch), and the header/panel carry `min-width: 0` — `.inv` is a flex column, so without it the sticky header grew
 to the panel's min-content width and the page scrolled sideways (S23, 27.9.2026). A **+kutija** button adds one supplier carton (`products.box_qty`, migration 0040; 36 tubes, 60 developers, 24 bleach, 12 care, 8 fast toners — *Kutija (kom)* in the product form) to the quantity **field** without booking, so `15 → 51 → 87` then Enter; disabled (`+?`) when the box size is unknown. The
 quantity field takes sums (`36+36+5`; a leading `+5` adds to what is already counted). **Warehouse order (27.9.2026):** for `is_warehouse` offices the list is flat in `products.sort_key` order (no group-first ordering) and the count list of office 2 was reconciled with *SILKY OFFICIAL PO FORM 2026*: `sort_key` = line on the PO form, `sku` = PO item code for all 354 lines (old Dressing `TDR*` + marketing material created, 40 unorderable articles deactivated in office 2 only — backups `backup_20260927_products` / `backup_20260927_office_products` in the prod DB). Pezo 27.9.: the Dressing line (old `TDR*` and new `TDRN*`, plus its two colour charts) is never bought (poor grey coverage) → deactivated in office 2 too, list = 249 rows. A new PO form = new SKU rows + sort keys, nothing else. On touch screens a tap on a list row or its ± only makes it current — focus never jumps into
-the panel. **Static assets are versioned**: `templates/base.html` links `app.css?v=N` etc. and `static/sw.js` lists the
+the panel. **Skener / Učenje (28.9.2026, migration 0041 `product_codes`)** — a Bluetooth scanner paired
+with the phone types like a keyboard, so the panel has three modes (`nimbus_inv_quick_mode`): *Unos* (the flow
+above), *Skener* and *Učenje*. In the scan modes nothing on the panel holds focus (the phone keyboard stays down)
+and a document-level burst detector turns keys <160 ms apart + Enter into a scan (slower keys are a person
+typing on a physical keyboard and go to the on-screen numpad). Codes ride on the rows: `data-bc` = the product
+barcode, `data-ux` = learned piece codes, `data-bx` = learned carton codes (`InvRow.units` / `boxes`).
+*Skener*: a carton code adds `products.box_qty` to the counted quantity (`36 → 72 → 108`, one scan per box,
+any order); a piece code opens the article with a numpad (digits, `+kutija`, `+` = add to what is counted, OK
+or simply the next scan books it). Every scan is a chip under the panel (`nimbus_inv_<office>_scans`, kept
+across reloads) — its ✕ or *Poništi zadnje* reverts exactly that entry; an unknown code flashes red with a
+*Nauči kod* shortcut. *Učenje*: a known code shows what it is (carton +N → article / piece, *Odveži* forgets a
+learned code — the product's own barcode is edited in Proizvodi); a new code asks for the article (type the
+shade/SKU in the code field or scan a piece from the box), then *Kutija* / *Komad* stores it via
+`POST /inventory/code` (`/inventory/code/unlink` removes; re-teaching a code moves it — last teach wins). A
+carton link on a product without `box_qty` asks for the carton size and stores it. Learned piece codes also
+resolve at the till, in Zalihe and in price-list search (`product_codes.kind = 'unit'`), carton codes only
+in the count. Verified with the CDP driver `scan-test.mjs` (session scratchpad): 28 checks incl. reload + undo.
+**Static assets are versioned**: `templates/base.html` links `app.css?v=N` etc. and `static/sw.js` lists the
 same URLs — bump `N` and `CACHE` together whenever CSS/JS changes, then rebuild (base.html is compiled in).
 
 ## Deployment

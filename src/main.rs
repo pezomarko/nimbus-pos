@@ -227,6 +227,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/inventory", get(handlers::inventory::overview))
         .route("/inventory/adjust", get(handlers::inventory::adjust_dialog).post(handlers::inventory::adjust))
         .route("/inventory/count", get(handlers::docs::inventura_page).post(handlers::docs::inventura_commit))
+        .route("/inventory/code", post(handlers::inventory::code_link))
+        .route("/inventory/code/unlink", post(handlers::inventory::code_unlink))
         .route("/inventory/knjiga", get(handlers::docs::knjiga))
         // Robni dokumenti (primka / otpremnica / međuskladišnica / inventura)
         .route("/docs", get(handlers::docs::list))

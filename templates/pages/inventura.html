@@ -27,6 +27,13 @@
   </div>
 
   <div class="inv-quick" id="inv-quick" hidden>
+    <div class="iq-modes" role="tablist" aria-label="Način unosa">
+      <button type="button" class="sel" data-m="unos" onclick="invMode('unos')" title="Nijansa/šifra + količina tipkovnicom"><svg class="ic"><use href="#i-edit"/></svg><span>Unos</span></button>
+      <button type="button" data-m="scan" onclick="invMode('scan')" title="Skener: kutija = +kutija, komad = otvori i upiši količinu"><svg class="ic"><use href="#i-scan"/></svg><span>Skener</span></button>
+      <button type="button" data-m="teach" onclick="invMode('teach')" title="Učenje: poveži QR/barkod kutije ili komada s artiklom"><svg class="ic"><use href="#i-sparkles"/></svg><span>Učenje</span></button>
+      <span class="iq-modes-sp"></span>
+      <button type="button" class="iq-undo" id="is-undo" onclick="invScanUndo()" hidden title="Poništi zadnje skeniranje"><svg class="ic"><use href="#i-refresh"/></svg><span>Poništi zadnje</span></button>
+    </div>
     <div class="iq-main">
       <button type="button" class="iq-pic inv-pic inv-pic-empty" id="iq-pic" tabindex="-1" aria-label="Povećaj sliku"><span class="inv-label">?</span></button>
       <div class="iq-id">
@@ -48,11 +55,24 @@
         <button type="button" class="iq-box" id="iq-box" tabindex="-1" onclick="invQuickBox()" disabled title="Puna kutija dobavljača: dodaje komade jedne kutije u polje količine (Enter potvrđuje)"><b>+36</b><span>kutija</span></button>
       </div>
     </div>
+    <div class="iq-scan" id="iq-scan" hidden>
+      <div class="is-status" id="is-status"><span class="is-msg" id="is-msg">Skeniraj kutiju ili komad</span><span class="is-acts" id="is-acts"></span></div>
+      <div class="is-qty" id="is-qty" hidden>
+        <div class="is-disp" id="is-disp"><span class="is-lbl" id="is-lbl">Količina</span><span class="is-expr" id="is-expr"></span><b class="is-val" id="is-val">–</b></div>
+        <div class="is-pad" id="is-pad">
+          <button type="button" data-k="7">7</button><button type="button" data-k="8">8</button><button type="button" data-k="9">9</button><button type="button" data-k="bs" class="fn" aria-label="Obriši znak"><svg class="ic"><use href="#i-arrow-left"/></svg></button>
+          <button type="button" data-k="4">4</button><button type="button" data-k="5">5</button><button type="button" data-k="6">6</button><button type="button" data-k="box" class="fn box" id="is-box"><b>+36</b><span>kutija</span></button>
+          <button type="button" data-k="1">1</button><button type="button" data-k="2">2</button><button type="button" data-k="3">3</button><button type="button" data-k="+" class="fn" title="Dodaj na postojeće: +5">+</button>
+          <button type="button" data-k="C" class="fn">C</button><button type="button" data-k="0">0</button><button type="button" data-k="ok" class="ok"><svg class="ic"><use href="#i-check"/></svg> OK</button>
+        </div>
+      </div>
+      <div class="is-log" id="is-log"></div>
+    </div>
     <div class="iq-rail">
       <button type="button" class="iq-nb" id="iq-prev" tabindex="-1" hidden><svg class="ic"><use href="#i-chevron-left"/></svg><b></b><span></span></button>
       <div class="iq-recent" id="iq-recent"><span class="iq-recent-lbl">Zadnje uneseno</span><span class="muted">—</span></div>
       <button type="button" class="iq-nb iq-nb-next" id="iq-next-btn" tabindex="-1" hidden><span></span><b></b><svg class="ic"><use href="#i-chevron-right"/></svg></button>
-      <div class="iq-hint"><kbd>Enter</kbd> potvrdi i dalje · prazno <kbd>Enter</kbd> preskoči · <kbd>↑</kbd><kbd>↓</kbd> susjedni · <kbd>Esc</kbd> šifra · <kbd>36+36+5</kbd> zbroj · <b>+kutija</b> = komadi jedne kutije · <kbd>+5</kbd> dodaj na postojeće · <kbd>Ctrl</kbd>+<kbd>Enter</kbd> zaključi · cijela nijansa: „7.“</div>
+      <div class="iq-hint"><kbd>Enter</kbd> potvrdi i dalje · prazno <kbd>Enter</kbd> preskoči · <kbd>↑</kbd><kbd>↓</kbd> susjedni · <kbd>Esc</kbd> šifra · <kbd>36+36+5</kbd> zbroj · <b>+kutija</b> = komadi jedne kutije · <kbd>+5</kbd> dodaj na postojeće · <kbd>Ctrl</kbd>+<kbd>Enter</kbd> zaključi · cijela nijansa: „7.“ · <b>Skener</b>: kutija = +kutija, komad = količina · <b>Učenje</b>: novi kod → artikl</div>
     </div>
   </div>
 
@@ -70,7 +90,7 @@
   <div class="inv-list" id="inv-list">
     {% for r in rows %}
     {% if r.sec %}<div class="inv-sec g-{{ r.color }}" data-g="{{ r.group_id }}"><span class="chip-dot"></span>{{ r.group }}</div>{% endif %}
-    <div class="inv-row g-{{ r.color }}" data-id="{{ r.id }}" data-g="{{ r.group_id }}" data-p="{{ r.scope }}" data-s="{{ r.search }}" data-name="{{ r.name }}" data-book="{{ r.book }}" data-code="{{ r.code }}" data-sku="{{ r.sku }}" data-bc="{{ r.barcode }}" data-box="{{ r.box_qty }}">
+    <div class="inv-row g-{{ r.color }}" data-id="{{ r.id }}" data-g="{{ r.group_id }}" data-p="{{ r.scope }}" data-s="{{ r.search }}" data-name="{{ r.name }}" data-book="{{ r.book }}" data-code="{{ r.code }}" data-sku="{{ r.sku }}" data-bc="{{ r.barcode }}" data-bx="{{ r.boxes }}" data-ux="{{ r.units }}" data-box="{{ r.box_qty }}">
       {% if let Some(v) = r.img_v %}
       <button type="button" class="inv-pic" onclick="invZoom({{ r.id }}, {{ v }}, this.closest('.inv-row').dataset.name)" aria-label="Povećaj sliku">
         <img src="/products/{{ r.id }}/image?size=thumb&v={{ v }}" alt="" loading="lazy" decoding="async" draggable="false">
@@ -314,10 +334,11 @@
   const byId = id => rows.find(x => x.dataset.id === String(id));
   const toast = m => { if (typeof showToast === 'function') showToast(m); };
 
+  const hasCode = (r, q) => (r.dataset.bx && r.dataset.bx.toLowerCase().split(',').includes(q)) || (r.dataset.ux && r.dataset.ux.toLowerCase().split(',').includes(q));
   function qLookup(q) {
     q = norm(q);
     if (!q) return [];
-    const exact = rows.filter(r => r.dataset.code === q || r.dataset.sku.toLowerCase() === q || r.dataset.bc === q);
+    const exact = rows.filter(r => r.dataset.code === q || r.dataset.sku.toLowerCase() === q || r.dataset.bc.toLowerCase() === q || hasCode(r, q));
     if (exact.length) return exact;
     const sub = rows.filter(r => r.dataset.s.includes(q));
     if (sub.length) return sub;
@@ -374,6 +395,7 @@
   // focus: 'qty' (default) | 'code' | 'none' — touch taps in the list never
   // pull focus into the panel (that pops the keyboard and jumps the view).
   function qSelect(r, focus) {
+    if (mode === 'teach' && ts.kind === 'new' && r) { teachResolved(r); return; }
     cur = r;
     rows.forEach(x => x.classList.toggle('cur', x === r));
     if (r) {
@@ -413,6 +435,7 @@
     const m = qLookup(q);
     if (m.length === 1) { qSelect(m[0]); return true; }
     if (m.length > 1) { if (fromQty) { qCode.value = q; qCode.focus(); } qPickShow(m); return true; }
+    if (mode === 'teach' && q.length >= 6) { qCode.value = ''; teachScan(q); return true; } // a fresh scan while resolving = teach this one instead
     toast('Nema artikla „' + q + '“.');
     (fromQty ? qQty : qCode).select();
     return false;
@@ -498,6 +521,7 @@
     document.getElementById('inv').classList.toggle('quick', quick);
     try { localStorage.setItem(QKEY, quick ? '1' : '0'); } catch (e) {}
     if (quick) {
+      if (mode !== 'unos') { window.invMode(mode, true); return; }
       if (!cur) {
         let last = null; try { last = localStorage.getItem(QCUR); } catch (e) {}
         const r = last && byId(last);
@@ -523,11 +547,308 @@
   // Scanner / keyboard keeps working when focus was lost (dialog closed, scrolling…).
   document.addEventListener('keydown', e => {
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !$('inv-review').open) { e.preventDefault(); window.invReview(); return; }
-    if (!quick || coarse || e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1) return;
+    if (!quick || mode !== 'unos' || coarse || e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1) return;
     if (e.target.closest('input, textarea, select, dialog[open], [contenteditable]')) return;
     qCode.focus();
   });
   $('inv-review').addEventListener('close', () => { if (quick) { if (cur) { qQty.focus(); qQty.select(); } else qCode.focus(); } });
+
+  // ---------- Skener / Učenje (Bluetooth scanner as a keyboard) ----------
+  // The scanner types the code and Enter with no input focused: a burst of
+  // keys (<160 ms apart) ending in Enter is a scan, slower keys are a person
+  // typing a quantity on a physical keyboard. Nothing on the panel ever holds
+  // focus in these modes, so the phone keyboard stays down and every scan
+  // reaches the document. Codes live on the rows: data-bc (product barcode),
+  // data-ux (learned piece codes), data-bx (learned carton codes).
+  //   Skener: carton code → counted += box_qty, piece code → numpad for the
+  //           quantity (a new scan books what was typed and moves on).
+  //   Učenje: known code → what it is (+ Odveži); new code → pick the article
+  //           (type the shade or scan a piece from the box) → Kutija / Komad.
+  let mode = 'unos';
+  const SLOG = KEY + '_scans';
+  let st = { kind: 'idle' };          // Skener: idle | qty | unknown | boxqty
+  let ts = { kind: 'idle' };          // Učenje: idle | known | new | kind
+  let expr = '';                      // numpad expression ("87", "36+36+5", "+5")
+  let slog = [];                      // [{id, kind:'box'|'set', before, after, delta, code, t}]
+  try { slog = JSON.parse(localStorage.getItem(SLOG) || '[]'); } catch (e) { slog = []; }
+  const codeMap = new Map();          // code → {r, kind:'box'|'unit', primary}
+  function mapRow(r) {
+    if (r.dataset.bc) codeMap.set(r.dataset.bc, { r, kind: 'unit', primary: true });
+    (r.dataset.ux || '').split(',').filter(Boolean).forEach(c => codeMap.set(c, { r, kind: 'unit' }));
+    (r.dataset.bx || '').split(',').filter(Boolean).forEach(c => codeMap.set(c, { r, kind: 'box' }));
+  }
+  rows.forEach(mapRow);
+  function codeHit(code) {
+    if (codeMap.has(code)) return codeMap.get(code);
+    const lc = code.toLowerCase();
+    for (const [k, v] of codeMap) if (k.toLowerCase() === lc) return v;
+    return null;
+  }
+  const inpOf = r => r.querySelector('.inv-in');
+  const short = r => r.dataset.name.replace(/^Silky Color /, '').replace(/ 100ml$/, '');
+
+  // Feedback: the scanner beeps on read, the app answers with a colour flash,
+  // a vibration pattern and (after the first tap) a tone — error is unmistakable.
+  let actx = null;
+  function beep(ok) {
+    try {
+      if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+      if (actx.state === 'suspended') actx.resume();
+      const o = actx.createOscillator(), g = actx.createGain();
+      o.type = 'sine'; o.frequency.value = ok ? 1320 : 220;
+      g.gain.value = .08; o.connect(g); g.connect(actx.destination);
+      o.start(); o.stop(actx.currentTime + (ok ? .09 : .3));
+    } catch (e) {}
+    if (navigator.vibrate) navigator.vibrate(ok ? 12 : [70, 50, 70]);
+    qBox.classList.remove('flash-ok', 'flash-bad'); void qBox.offsetWidth;
+    qBox.classList.add(ok ? 'flash-ok' : 'flash-bad');
+  }
+  function setQty(r, v) { inpOf(r).value = v; refresh(r); counts(); save(); recent = [r.dataset.id].concat(recent.filter(x => x !== r.dataset.id)).slice(0, 12); try { localStorage.setItem(QREC, JSON.stringify(recent)); } catch (e) {} }
+  function logPush(e) { slog.push(e); if (slog.length > 300) slog = slog.slice(-300); try { localStorage.setItem(SLOG, JSON.stringify(slog)); } catch (e2) {} }
+  function logSave() { try { localStorage.setItem(SLOG, JSON.stringify(slog)); } catch (e) {} }
+  function show(r) { if (r) qSelect(r, 'none'); else { cur = null; rows.forEach(x => x.classList.remove('cur')); qRender(); } }
+
+  // ---- Skener ----
+  function scanCount(code) {
+    if (st.kind === 'qty' && expr !== '') padOk(false); // what was typed for the previous piece is booked first
+    const hit = codeHit(code);
+    if (!hit) { st = { kind: 'unknown', code }; beep(false); render(); return; }
+    const r = hit.r;
+    if (hit.kind === 'box') {
+      const bx = boxOf(r);
+      if (!bx) { st = { kind: 'unknown', code, r, nobox: true }; beep(false); show(r); render(); return; }
+      const before = inpOf(r).value.trim();
+      const after = (parse(before) ?? 0) + bx;
+      setQty(r, fmt(after));
+      logPush({ id: r.dataset.id, kind: 'box', before, after, delta: bx, code, t: Date.now() });
+      st = { kind: 'idle', last: r, delta: bx, after };
+      beep(true); show(r); render(); return;
+    }
+    st = { kind: 'qty', r }; expr = '';
+    beep(true); show(r); render();
+  }
+  function padOk(next) {
+    if (st.kind === 'boxqty') { // Učenje asked for the carton size
+      const n = parse(expr);
+      if (n === null || n <= 0 || !Number.isInteger(n)) { toast('Upišite broj komada u kutiji.'); beep(false); return; }
+      st = { kind: 'idle' }; teachLink('box', n); return;
+    }
+    if (st.kind !== 'qty') return;
+    const r = st.r;
+    if (expr === '') { st = { kind: 'idle' }; render(); return; } // nothing typed = leave as is
+    const n = qEvalFor(r, expr);
+    if (n === null || n < 0) { toast('Neispravna količina.'); beep(false); return; }
+    const before = inpOf(r).value.trim();
+    setQty(r, fmt(n));
+    logPush({ id: r.dataset.id, kind: 'set', before, after: n, code: '', t: Date.now() });
+    st = { kind: 'idle', last: r, set: n }; expr = '';
+    if (next !== false) { beep(true); render(); }
+  }
+  function qEvalFor(r, raw) {
+    if (!raw.includes('+')) return parse(raw);
+    const parts = raw.split('+').map(x => x.trim());
+    let n = parts[0] === '' ? (parse(inpOf(r).value) ?? 0) : 0;
+    for (const x of parts) { if (x === '') continue; const v = parse(x); if (v === null) return null; n += v; }
+    return n;
+  }
+  function padKey(k) {
+    if (st.kind !== 'qty' && st.kind !== 'boxqty') return;
+    if (k === 'ok') { padOk(); return; }
+    if (k === 'C') expr = '';
+    else if (k === 'bs') expr = expr.slice(0, -1);
+    else if (k === 'box') { if (st.kind !== 'qty') return; const bx = boxOf(st.r); if (!bx) return; const base = expr === '' ? 0 : qEvalFor(st.r, expr); if (base === null) { toast('Neispravna količina.'); return; } expr = fmt(base + bx); }
+    else if (/^[0-9+.,]$/.test(k)) { if (st.kind === 'boxqty' && !/^\d$/.test(k)) return; expr += k === ',' ? '.' : k; }
+    else return;
+    if (navigator.vibrate) navigator.vibrate(6);
+    renderPad();
+  }
+  document.getElementById('is-pad').addEventListener('click', e => { const b = e.target.closest('button'); if (b) padKey(b.dataset.k); });
+  document.getElementById('is-pad').addEventListener('pointerdown', e => e.preventDefault()); // never take focus (keyboard stays down)
+
+  function undo(i) {
+    const e = slog[i]; if (!e) return;
+    const r = byId(e.id); if (!r) { slog.splice(i, 1); logSave(); render(); return; }
+    const now = parse(inpOf(r).value);
+    if (now === e.after) setQty(r, e.before);
+    else if (e.kind === 'box') setQty(r, fmt(Math.max(0, (now ?? 0) - e.delta)));
+    else { toast('Količina je u međuvremenu promijenjena — ispravite ručno.'); return; }
+    slog.splice(i, 1); logSave();
+    if (st.kind !== 'qty') st = { kind: 'idle', undone: codeOf(r) + (e.kind === 'box' ? ' −' + fmt(e.delta) : ' → ' + (e.before === '' ? 'bez unosa' : e.before)) };
+    toast('Poništeno: ' + codeOf(r) + (e.kind === 'box' ? ' −' + fmt(e.delta) : ' → ' + (e.before === '' ? 'bez unosa' : e.before)));
+    if (navigator.vibrate) navigator.vibrate(20);
+    show(r); render();
+  }
+  window.invScanUndo = function () { if (slog.length) undo(slog.length - 1); };
+  document.getElementById('is-log').addEventListener('click', e => {
+    const x = e.target.closest('.is-lg-x'); if (x) { undo(Number(x.dataset.i)); return; }
+    const c = e.target.closest('.is-lg'); if (c) { const r = byId(c.dataset.id); if (r) show(r); }
+  });
+
+  // ---- Učenje ----
+  function teachScan(code) {
+    const hit = codeHit(code);
+    if (ts.kind === 'new' && hit && hit.kind === 'unit') { teachResolved(hit.r); return; } // a piece from the box names the article
+    if (hit) { ts = { kind: 'known', code, hit }; beep(true); show(hit.r); render(); return; }
+    ts = { kind: 'new', code }; beep(true); show(null); render();
+    qCode.value = ''; qCode.focus();
+  }
+  function teachResolved(r) {
+    ts = { kind: 'kind', code: ts.code, r }; qCode.value = ''; qPickClose(); qCode.blur();
+    show(r); render();
+  }
+  function teachLink(kind, boxQty) {
+    const r = ts.r, code = ts.code;
+    if (!r || !code) return;
+    if (kind === 'box' && !boxOf(r) && !boxQty) { st = { kind: 'boxqty' }; expr = ''; render(); return; }
+    const body = new URLSearchParams({ code, product_id: r.dataset.id, kind, box_qty: boxQty ? String(boxQty) : '' });
+    fetch('/inventory/code', { method: 'POST', body, headers: { 'Content-Type': 'application/x-www-form-urlencoded' } })
+      .then(async res => { if (!res.ok) throw new Error((await res.text()) || 'Greška'); return res.json(); })
+      .then(j => {
+        // Forget the code wherever it was before (re-teach moves it), then attach it here.
+        const old = codeHit(code);
+        if (old && !old.primary) {
+          const key = old.kind === 'box' ? 'bx' : 'ux';
+          old.r.dataset[key] = (old.r.dataset[key] || '').split(',').filter(c => c && c !== code).join(',');
+          for (const [k, v] of codeMap) if (v === old) codeMap.delete(k);
+        }
+        if (!j.primary) {
+          const key = kind === 'box' ? 'bx' : 'ux';
+          const list = (r.dataset[key] || '').split(',').filter(Boolean); if (!list.includes(code)) list.push(code);
+          r.dataset[key] = list.join(',');
+          if (kind === 'unit') r.dataset.s = (r.dataset.s + ' ' + code.toLowerCase()).trim();
+          codeMap.set(code, { r, kind });
+        } else codeMap.set(code, { r, kind: 'unit', primary: true });
+        if (j.box_qty) r.dataset.box = String(j.box_qty);
+        toast((kind === 'box' ? 'Kutija (' + (j.box_qty || boxOf(r)) + ' kom) → ' : 'Komad → ') + short(r));
+        beep(true);
+        ts = { kind: 'idle', done: { code, kind, r } }; render();
+      })
+      .catch(err => { toast(String(err.message || err).replace(/<[^>]+>/g, '').slice(0, 160)); beep(false); });
+  }
+  function teachUnlink() {
+    if (ts.kind !== 'known' || ts.hit.primary) return;
+    const { code, hit } = ts;
+    fetch('/inventory/code/unlink', { method: 'POST', body: new URLSearchParams({ code }), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } })
+      .then(res => res.json())
+      .then(() => {
+        const key = hit.kind === 'box' ? 'bx' : 'ux';
+        hit.r.dataset[key] = (hit.r.dataset[key] || '').split(',').filter(c => c && c !== code).join(',');
+        codeMap.delete(code);
+        toast('Kod odvezan od ' + short(hit.r) + '.');
+        ts = { kind: 'idle' }; render();
+      })
+      .catch(() => { toast('Greška pri odvezivanju.'); beep(false); });
+  }
+  window.invTeach = function (what) {
+    if (what === 'box' || what === 'unit') { if (ts.kind === 'kind') teachLink(what); return; }
+    if (what === 'unlink') { teachUnlink(); return; }
+    if (what === 'cancel') { ts = { kind: 'idle' }; st = { kind: 'idle' }; qCode.value = ''; qPickClose(); qCode.blur(); render(); return; }
+    if (what === 'learn' && st.kind === 'unknown') { const code = st.code; window.invMode('teach'); teachScan(code); return; }
+    if (what === 'other') { ts = { kind: 'new', code: ts.code }; show(null); render(); qCode.value = ''; qCode.focus(); }
+  };
+
+  // ---- rendering ----
+  const btn = (label, act, cls) => '<button type="button" class="is-act ' + (cls || '') + '" onclick="invTeach(\'' + act + '\')">' + label + '</button>';
+  function renderPad() {
+    const box = $('is-qty');
+    const on = st.kind === 'qty' || st.kind === 'boxqty';
+    box.hidden = !on;
+    if (!on) return;
+    const r = st.kind === 'qty' ? st.r : ts.r;
+    const bx = st.kind === 'qty' ? boxOf(r) : 0;
+    $('is-box').disabled = !bx; $('is-box').querySelector('b').textContent = '+' + (bx || '?');
+    $('is-lbl').textContent = st.kind === 'boxqty' ? 'Komada u kutiji' : 'Količina' + (inpOf(r).value.trim() !== '' ? ' · uneseno ' + inpOf(r).value.trim() : '');
+    const n = expr === '' ? null : (st.kind === 'boxqty' ? parse(expr) : qEvalFor(r, expr));
+    $('is-expr').textContent = /[+]/.test(expr) ? expr + ' =' : '';
+    $('is-val').textContent = expr === '' ? '–' : (n === null ? '?' : fmt(n));
+    $('is-val').classList.toggle('bad', expr !== '' && n === null);
+  }
+  function renderLog() {
+    const el = $('is-log');
+    $('is-undo').hidden = mode !== 'scan' || !slog.length;
+    if (mode !== 'scan') { el.innerHTML = ''; return; }
+    const items = slog.slice(-10).reverse();
+    let html = '';
+    items.forEach(e => {
+      const i = slog.lastIndexOf(e); const r = byId(e.id); if (!r) return;
+      const what = e.kind === 'box' ? '<i>+' + fmt(e.delta) + '</i> kutija' : '<i>= ' + fmt(e.after) + '</i>';
+      html += '<span class="is-lg' + (e.kind === 'box' ? ' box' : '') + '" data-id="' + e.id + '"><b>' + esc(codeOf(r)) + '</b> ' + what + '<button type="button" class="is-lg-x" data-i="' + i + '" aria-label="Poništi"><svg class="ic"><use href="#i-x"/></svg></button></span>';
+    });
+    el.innerHTML = html ? '<span class="is-log-lbl">Skenirano</span>' + html : '<span class="is-log-lbl muted">Skenirano: ništa još</span>';
+  }
+  function render() {
+    const inv = document.getElementById('inv');
+    inv.classList.toggle('mode-scan', mode === 'scan');
+    inv.classList.toggle('mode-teach', mode === 'teach');
+    inv.classList.toggle('teach-new', mode === 'teach' && ts.kind === 'new');
+    $('iq-scan').hidden = mode === 'unos';
+    if (mode === 'unos') { renderLog(); return; }
+    const msg = $('is-msg'), acts = $('is-acts'), stat = $('is-status');
+    let text = '', cls = '', a = '';
+    if (mode === 'scan') {
+      if (st.kind === 'unknown') {
+        text = st.nobox ? 'Kutija bez veličine: <b>' + esc(short(st.r)) + '</b> — upišite <i>Kutija (kom)</i> u Proizvodima ili nauči ponovno' : 'Nepoznat kod <code>' + esc(st.code) + '</code>';
+        cls = 'bad'; a = btn('Nauči kod', 'learn', 'primary') + btn('Zanemari', 'cancel');
+      } else if (st.kind === 'qty') { text = 'Upiši količinu za <b>' + esc(short(st.r)) + '</b> · OK ili sljedeći sken'; cls = 'act'; }
+      else if (st.last && st.delta) { text = 'Kutija <b>+' + fmt(st.delta) + '</b> → ' + esc(short(st.last)) + ' uneseno <b>' + fmt(st.after) + '</b>'; cls = 'ok'; }
+      else if (st.last && st.set !== undefined) { text = esc(short(st.last)) + ' uneseno <b>' + fmt(st.set) + '</b>'; cls = 'ok'; }
+      else if (st.undone) { text = 'Poništeno: <b>' + esc(st.undone) + '</b>'; cls = 'act'; }
+      else text = 'Skeniraj kutiju ili komad';
+      if (!cur) { $('iq-name').textContent = 'Skeniraj kutiju ili komad'; $('iq-big').textContent = '—'; }
+    } else {
+      if (st.kind === 'boxqty') { text = 'Koliko komada ima u kutiji <b>' + esc(short(ts.r)) + '</b>?'; cls = 'act'; a = btn('Odustani', 'cancel'); }
+      else if (ts.kind === 'known') {
+        const h = ts.hit;
+        text = (h.kind === 'box' ? 'Kutija <b>+' + (boxOf(h.r) || '?') + '</b> → ' : 'Komad → ') + '<b>' + esc(short(h.r)) + '</b>' + (h.primary ? ' <small>(glavni barkod proizvoda)</small>' : '') + ' <code>' + esc(ts.code) + '</code>';
+        cls = 'ok'; a = (h.primary ? '' : btn('Odveži', 'unlink', 'danger')) + btn('Drugi artikl', 'other') + btn('U redu', 'cancel');
+      } else if (ts.kind === 'new') { text = 'Novi kod <code>' + esc(ts.code) + '</code> — upiši nijansu/šifru ili skeniraj komad iz kutije'; cls = 'act'; a = btn('Odustani', 'cancel'); }
+      else if (ts.kind === 'kind') { text = '<code>' + esc(ts.code) + '</code> → <b>' + esc(short(ts.r)) + '</b>: što je to?'; cls = 'act'; a = btn('Kutija' + (boxOf(ts.r) ? ' +' + boxOf(ts.r) : ''), 'box', 'primary') + btn('Komad', 'unit', 'primary') + btn('Odustani', 'cancel'); }
+      else if (ts.done) { text = 'Povezano: <code>' + esc(ts.done.code) + '</code> = ' + (ts.done.kind === 'box' ? 'kutija' : 'komad') + ' → <b>' + esc(short(ts.done.r)) + '</b>. Skeniraj sljedeći.'; cls = 'ok'; }
+      else text = 'Skeniraj kod kutije ili komada';
+      if (!cur) { $('iq-name').textContent = ts.kind === 'new' ? 'Koji je ovo artikl?' : 'Skeniraj kod kutije ili komada'; $('iq-big').textContent = '—'; }
+    }
+    msg.innerHTML = text; acts.innerHTML = a; stat.className = 'is-status ' + cls;
+    renderPad(); renderLog();
+  }
+  window.invMode = function (m, keep) {
+    mode = m;
+    try { localStorage.setItem(QKEY + '_mode', m); } catch (e) {}
+    document.querySelectorAll('.iq-modes button[data-m]').forEach(b => b.classList.toggle('sel', b.dataset.m === m));
+    ts = { kind: 'idle' }; st = { kind: 'idle' }; expr = '';
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    if (m === 'unos') { render(); if (!keep) { if (cur) qSelect(cur); else qCode.focus(); } return; }
+    if (actx === null && !keep) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} }
+    if (cur) qSelect(cur, 'none'); else qRender();
+    render();
+  };
+
+  // Burst detector: keys <160 ms apart + Enter = scan; slower = a person on a
+  // physical keyboard typing the quantity (digits reach the numpad after 160 ms).
+  let sbuf = '', stimer = null;
+  function flushTyped(b) { for (const ch of b) padKey(ch === ',' ? '.' : ch); }
+  document.addEventListener('keydown', e => {
+    if (!quick || mode === 'unos') return;
+    if ($('inv-review').open || $('inv-zoom').open) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.target.closest('input, textarea, select, [contenteditable]')) return;
+    if (e.key === 'Enter' || e.key === 'Tab') {
+      const b = sbuf; sbuf = ''; clearTimeout(stimer);
+      if (b.length >= 4) { e.preventDefault(); onScan(b); return; }
+      if (e.key === 'Tab') return;
+      e.preventDefault(); if (b) flushTyped(b); padKey('ok'); return;
+    }
+    if (e.key === 'Backspace') { e.preventDefault(); if (sbuf) sbuf = sbuf.slice(0, -1); else padKey('bs'); return; }
+    if (e.key === 'Escape') { e.preventDefault(); sbuf = ''; if (st.kind === 'qty' || st.kind === 'boxqty') { expr = ''; renderPad(); } else window.invTeach('cancel'); return; }
+    if (e.key.length !== 1) return;
+    e.preventDefault();
+    sbuf += e.key; clearTimeout(stimer);
+    stimer = setTimeout(() => { const b = sbuf; sbuf = ''; if (b.length >= 6) onScan(b); else flushTyped(b); }, 160);
+  }, true);
+  function onScan(code) {
+    code = code.trim(); if (!code) return;
+    if (mode === 'teach') teachScan(code); else if (mode === 'scan') scanCount(code);
+  }
+  // Teach mode's code field: an unknown long code typed/scanned there is a new code to teach (handled in qResolve).
 
   // Restore an unfinished count of this office (phone locked, page reloaded).
   const draft = load();
@@ -537,6 +858,8 @@
   document.getElementById('inv').dataset.scope = scope;
   chips(); counts(); window.invFilter();
   if (restored && typeof showToast === 'function') showToast('Nastavljen ranije započeti popis (' + restored + ' unosa).');
+  try { const m = localStorage.getItem(QKEY + '_mode'); if (m === 'scan' || m === 'teach') mode = m; } catch (e) {}
+  document.querySelectorAll('.iq-modes button[data-m]').forEach(b => b.classList.toggle('sel', b.dataset.m === mode));
   let qOn = false; try { qOn = localStorage.getItem(QKEY) !== '0'; } catch (e) {}
   if (qOn) window.invQuickToggle(true);
 })();

@@ -524,6 +524,10 @@ pub struct InvRow {
     /// key the quick-entry field resolves first; empty for other articles.
     pub code: String,
     pub barcode: String,
+    /// Learned carton codes (product_codes.kind = 'box'), comma-separated.
+    pub boxes: String,
+    /// Learned extra piece codes (kind = 'unit'), comma-separated.
+    pub units: String,
     /// Pieces per supplier carton (products.box_qty); 0 = unknown, no "+kutija".
     pub box_qty: i32,
     pub group_id: i64,
@@ -593,6 +597,17 @@ pub async fn inventura_page(State(state): State<AppState>, s: Session) -> AppRes
     .bind(s.office_id)
     .fetch_all(&state.pool)
     .await?;
+    // Learned scan codes of the brand: carton QR/barcodes and extra piece codes.
+    let codes: Vec<(i64, String, String)> =
+        sqlx::query_as("SELECT product_id, kind, code FROM product_codes WHERE brand_id = $1 ORDER BY id")
+            .bind(s.brand_id)
+            .fetch_all(&state.pool)
+            .await?;
+    let mut code_map: std::collections::HashMap<i64, (Vec<String>, Vec<String>)> = std::collections::HashMap::new();
+    for (pid, kind, code) in codes {
+        let e = code_map.entry(pid).or_default();
+        if kind == "box" { e.0.push(code) } else { e.1.push(code) }
+    }
     let mut groups: Vec<InvGroup> = vec![];
     let (mut n_retail, mut n_salon) = (0usize, 0usize);
     let mut last_group: Option<i64> = None;
@@ -623,14 +638,17 @@ pub async fn inventura_page(State(state): State<AppState>, s: Session) -> AppRes
             let sec = last_group != Some(group_id);
             last_group = Some(group_id);
             let barcode = barcode.unwrap_or_default();
+            let (boxes, units) = code_map.remove(&id).map(|(b, u)| (b.join(","), u.join(","))).unwrap_or_default();
             let code = if name.trim().starts_with("Silky Color ") { inv_label(&name).to_lowercase() } else { String::new() };
             InvRow {
                 scope,
                 sec,
                 label: inv_label(&name),
                 code,
-                search: format!("{} {} {}", name, sku, barcode).to_lowercase(),
+                search: format!("{} {} {} {}", name, sku, barcode, units).to_lowercase(),
                 barcode,
+                boxes,
+                units,
                 box_qty: box_qty.unwrap_or(0),
                 id,
                 name,
