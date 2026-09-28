@@ -537,7 +537,7 @@ pub async fn office_pricelist(
          FROM office_products op
          JOIN products p ON p.id = op.product_id
          JOIN offices o ON o.id = op.office_id
-         LEFT JOIN price_list_items pli ON pli.price_list_id = o.price_list_id AND pli.product_id = p.id
+         LEFT JOIN office_price_items pli ON pli.office_id = o.id AND pli.product_id = p.id
          LEFT JOIN product_groups g ON g.id = p.group_id
          WHERE op.office_id = $1 AND op.active AND p.active AND p.deleted_at IS NULL AND p.web_visible
            AND (o.price_list_id IS NULL OR pli.product_id IS NOT NULL)

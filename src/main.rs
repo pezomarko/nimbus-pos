@@ -61,6 +61,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tokio::spawn(einvoice::status_sweeper(pool.clone(), http.clone(), config.clone()));
     // Poklon bonovi: expiry transitions + draft monthly settlements.
     tokio::spawn(handlers::vouchers::daily_sweeper(pool.clone()));
+    // Blagajna: close yesterday for salons that didn't count the drawer (00:05 Zagreb).
+    tokio::spawn(handlers::register::auto_close_sweeper(pool.clone()));
 
     let mailer = mailer::transport(&config);
     if mailer.is_none() {
@@ -107,6 +109,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/bonovi/{id}", get(handlers::vouchers::detail))
         .route("/bonovi/{id}/pdf", get(handlers::vouchers::pdf))
         .route("/bonovi/{id}/potvrda.pdf", get(handlers::vouchers::potvrda))
+        .route("/bonovi/{id}/ponuda.pdf", get(handlers::vouchers::offer))
+        .route("/bonovi/{id}/ponuda/email", post(handlers::vouchers::offer_email_send))
         .route("/bonovi/{id}/escpos", get(handlers::vouchers::escpos))
         .route("/bonovi/{id}/print", post(handlers::vouchers::print))
         .route("/bonovi/{id}/email", post(handlers::vouchers::email_send))
@@ -137,6 +141,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/web-narudzbe", get(handlers::web_orders::list))
         .route("/web-narudzbe/{id}/pickup", post(handlers::web_orders::pickup))
         .route("/web-narudzbe/{id}/cancel", post(handlers::web_orders::cancel))
+        .route("/web-narudzbe/{id}/slip", get(handlers::print_queue::order_slip_page))
+        .route("/web-narudzbe/{id}/escpos", get(handlers::print_queue::order_escpos))
+        .route("/web-narudzbe/{id}/print", post(handlers::print_queue::order_print))
         // Invoices & reports
         .route("/invoices", get(handlers::invoices::list))
         .route("/invoices.csv", get(handlers::invoices::list_csv))
@@ -181,6 +188,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/print/tip/{id}/{sig}", get(handlers::print::service_tip))
         .route("/print/register/{id}/{sig}", get(handlers::print::service_register))
         .route("/print/test/{id}/{sig}", get(handlers::print::service_test))
+        .route("/print/weborder/{id}/{c}/{sig}", get(handlers::print_queue::service_slip))
         // Printer: this device's thermal printer — settings, test slip, drawer, CloudPRNT status
         .route("/printer", get(handlers::printer::page))
         .route("/printer/panel", get(handlers::printer::panel_fragment))
@@ -190,6 +198,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/printer/drawer", post(handlers::printer::drawer_kick))
         .route("/printer/drawer.escpos", get(handlers::printer::drawer_escpos))
         .route("/printer/ping", post(handlers::printer::ping))
+        .route("/printer/log", post(handlers::printer::log_event))
+        .route("/printer/cert/{name}", get(handlers::printer::cert_file))
+        // Print queue: remote slips (web shop pickups) pulled by the salon tablet
+        .route("/printer/queue", get(handlers::print_queue::poll))
+        .route("/printer/queue/{id}/claim", post(handlers::print_queue::claim_job))
+        .route("/printer/queue/{id}/escpos", get(handlers::print_queue::job_escpos))
+        .route("/printer/queue/{id}/ack", post(handlers::print_queue::ack))
+        .route("/printer/queue/{id}/done", post(handlers::print_queue::done))
         // Catalog
         .route("/products", get(handlers::products::list).post(handlers::products::create))
         .route("/products/groups", post(handlers::products::save_group))
@@ -236,6 +252,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/customers", get(handlers::customers::list).post(handlers::customers::create))
         .route("/customers/{id}", get(handlers::customers::detail).post(handlers::customers::update))
         .route("/customers/{id}/discounts", post(handlers::customers::add_discount))
+        .route("/customers/{id}/discounts/{did}", post(handlers::customers::edit_discount))
         .route("/customers/{id}/deactivate", post(handlers::customers::deactivate))
         // Ordering
         .route("/orders", get(handlers::orders::list).post(handlers::orders::create))

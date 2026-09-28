@@ -53,6 +53,9 @@ pub struct OfficeRow {
     pub name: String,
     pub company: String,
     pub list_id: Option<i64>,
+    /// Second list layered over the base one (its items win). Used by the
+    /// Dubrovnik hotels: shared base list + MODERNI/hotel-specials list.
+    pub extra_list_id: Option<i64>,
 }
 
 /// One brand's pricelists + offices; the global admin sees a section per
@@ -85,7 +88,8 @@ pub async fn list(State(state): State<AppState>, s: Session) -> AppResult<Html<S
             .await?;
     let lists: Vec<(i64, String, i64, i64, Option<String>)> = sqlx::query_as(
         "SELECT pl.id, pl.name, pl.brand_id, COUNT(p.id),
-                (SELECT string_agg(o.name, ', ' ORDER BY o.name) FROM offices o WHERE o.price_list_id = pl.id)
+                (SELECT string_agg(o.name || CASE WHEN o.price_list_id = pl.id THEN '' ELSE ' (dodatni)' END, ', ' ORDER BY o.name)
+                 FROM offices o WHERE o.price_list_id = pl.id OR o.extra_price_list_id = pl.id)
          FROM price_lists pl
          LEFT JOIN price_list_items pli ON pli.price_list_id = pl.id
          LEFT JOIN products p ON p.id = pli.product_id AND p.active
@@ -95,8 +99,8 @@ pub async fn list(State(state): State<AppState>, s: Session) -> AppResult<Html<S
     .bind(s.brand_id)
     .fetch_all(&state.pool)
     .await?;
-    let offices: Vec<(i64, String, String, i64, Option<i64>)> = sqlx::query_as(
-        "SELECT o.id, o.name, c.name, c.brand_id, o.price_list_id
+    let offices: Vec<(i64, String, String, i64, Option<i64>, Option<i64>)> = sqlx::query_as(
+        "SELECT o.id, o.name, c.name, c.brand_id, o.price_list_id, o.extra_price_list_id
          FROM offices o JOIN companies c ON c.id = o.company_id
          WHERE ($1 OR c.brand_id = $2) AND o.active ORDER BY o.name",
     )
@@ -123,11 +127,12 @@ pub async fn list(State(state): State<AppState>, s: Session) -> AppResult<Html<S
             offices: offices
                 .iter()
                 .filter(|o| o.3 == brand_id)
-                .map(|(id, name, company, _, list_id)| OfficeRow {
+                .map(|(id, name, company, _, list_id, extra_list_id)| OfficeRow {
                     id: *id,
                     name: name.clone(),
                     company: company.clone(),
                     list_id: *list_id,
+                    extra_list_id: *extra_list_id,
                 })
                 .collect(),
         })
@@ -203,6 +208,9 @@ pub struct AssignForm {
     pub office_id: i64,
     #[serde(default, deserialize_with = "super::empty_as_none")]
     pub price_list_id: Option<i64>,
+    /// "extra" = set the layered second list instead of the base one.
+    #[serde(default)]
+    pub kind: String,
 }
 
 pub async fn assign(
@@ -213,14 +221,22 @@ pub async fn assign(
     s.require(s.role.can_manage_catalog())?;
     // Office must be in reach (own brand, or any for the global admin) and the
     // pricelist must belong to the *office's* brand — never cross-brand.
-    let updated = sqlx::query(
+    let sql = if f.kind == "extra" {
+        "UPDATE offices o SET extra_price_list_id = $3
+         FROM companies c
+         WHERE o.id = $1 AND c.id = o.company_id
+           AND ($4 OR c.brand_id = $2)
+           AND ($3::bigint IS NULL OR EXISTS
+                (SELECT 1 FROM price_lists pl WHERE pl.id = $3 AND pl.brand_id = c.brand_id))"
+    } else {
         "UPDATE offices o SET price_list_id = $3
          FROM companies c
          WHERE o.id = $1 AND c.id = o.company_id
            AND ($4 OR c.brand_id = $2)
            AND ($3::bigint IS NULL OR EXISTS
-                (SELECT 1 FROM price_lists pl WHERE pl.id = $3 AND pl.brand_id = c.brand_id))",
-    )
+                (SELECT 1 FROM price_lists pl WHERE pl.id = $3 AND pl.brand_id = c.brand_id))"
+    };
+    let updated = sqlx::query(sql)
     .bind(f.office_id)
     .bind(s.brand_id)
     .bind(f.price_list_id)
@@ -373,7 +389,8 @@ pub async fn detail(
     .await?;
 
     let (offices,): (Option<String>,) = sqlx::query_as(
-        "SELECT string_agg(name, ', ' ORDER BY name) FROM offices WHERE price_list_id = $1",
+        "SELECT string_agg(name || CASE WHEN price_list_id = $1 THEN '' ELSE ' (dodatni)' END, ', ' ORDER BY name)
+         FROM offices WHERE price_list_id = $1 OR extra_price_list_id = $1",
     )
     .bind(id)
     .fetch_one(&state.pool)
@@ -663,7 +680,7 @@ pub async fn delete(
     s.require(s.role.can_manage_catalog())?;
     owned_list(&state, &s, id).await?;
     let (in_use,): (i64,) =
-        sqlx::query_as("SELECT COUNT(*) FROM offices WHERE price_list_id = $1")
+        sqlx::query_as("SELECT COUNT(*) FROM offices WHERE price_list_id = $1 OR extra_price_list_id = $1")
             .bind(id)
             .fetch_one(&state.pool)
             .await?;

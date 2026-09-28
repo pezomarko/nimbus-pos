@@ -105,7 +105,7 @@
             <td class="num">{{ d.card }}</td>
             <td class="num">{{ d.other }}</td>
             <td class="num"><strong>{{ d.total }}</strong></td>
-            <td class="num">{% if d.closed %}{{ d.counted }} <span class="badge {% if d.diff == "0,00" %}ok{% else if d.diff_neg %}err{% else %}warn{% endif %}">{{ d.diff }}</span>{% else %}<span class="muted">—</span>{% endif %}</td>
+            <td class="num">{% if d.closed %}{{ d.counted }} <span class="badge {% if d.diff == "0,00" %}ok{% else if d.diff_neg %}err{% else %}warn{% endif %}">{{ d.diff }}</span>{% if d.auto %} <span class="muted" title="{{ crate::handlers::register::AUTO_CLOSE_NOTE }}">auto</span>{% endif %}{% else %}<span class="muted">—</span>{% endif %}</td>
           </tr>
           {% endfor %}
           {% if days.is_empty() %}<tr><td colspan="6"><div class="empty"><svg class="ic"><use href="#i-calendar"/></svg><strong>Nema prometa</strong>U ovom mjesecu nema izdanih računa.</div></td></tr>{% endif %}

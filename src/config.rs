@@ -30,6 +30,10 @@ pub struct Config {
     pub smtp_from: String,
     /// Public base URL of this instance (QR verification links on vouchers).
     pub public_url: String,
+    /// Directory with the printer certificate bundle served from the Pisač
+    /// page (`ca.crt` for the tablets, `printers.pfx` + `password.txt` for the
+    /// Epson printers); see deploy/printer-cert/make_printer_cert.sh.
+    pub printer_cert_dir: String,
     /// Keys accepted by the loyalty API (`X-API-Key`); empty = API disabled.
     pub api_keys: Vec<String>,
     /// Brand that API-created customers join when their card isn't in the registry.
@@ -58,6 +62,7 @@ impl Config {
             eposlovanje_env: env::var("EPOSLOVANJE_ENV").unwrap_or_else(|_| "test".into()),
             eposlovanje_software_id: env::var("EPOSLOVANJE_SOFTWARE_ID")
                 .unwrap_or_else(|_| "NIMBUS-POS-1".into()),
+            printer_cert_dir: env::var("PRINTER_CERT_DIR").unwrap_or_else(|_| "printer-cert".into()),
             cloudprnt_secret: env::var("CLOUDPRNT_SECRET").ok().filter(|v| !v.trim().is_empty()),
             smtp_host: env::var("SMTP_HOST").unwrap_or_default(),
             smtp_port: env::var("SMTP_PORT").ok().and_then(|v| v.parse().ok()).unwrap_or(587),

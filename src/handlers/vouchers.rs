@@ -196,6 +196,9 @@ pub struct VoucherRow {
     pub issuer_company_id: i64,
     pub issuer_name: String,
     pub issuer_addr: String,
+    pub issuer_street: String,
+    pub issuer_city: String,
+    pub issuer_iban: Option<String>,
     pub issuer_oib: String,
     pub display_number: String,
     pub code: String,
@@ -228,7 +231,8 @@ pub struct VoucherRow {
 
 const VOUCHER_SQL: &str = "
     SELECT v.id, v.brand_id, v.issuer_company_id, c.name AS issuer_name,
-           trim(both ', ' FROM c.address || ', ' || c.city) AS issuer_addr, trim(c.oib) AS issuer_oib,
+           trim(both ', ' FROM c.address || ', ' || c.city) AS issuer_addr,
+           c.address AS issuer_street, c.city AS issuer_city, c.iban AS issuer_iban, trim(c.oib) AS issuer_oib,
            v.display_number, v.code, v.face_value, v.balance, v.status::text AS status,
            v.valid_until, v.reactivation_until, v.label, v.sold_at, o.name AS office_name,
            v.sold_register_id, u.display_name AS seller, v.channel, v.payment_method,
@@ -319,15 +323,47 @@ pub fn norm_card(uid: &str) -> String {
     uid.trim().to_uppercase()
 }
 
-/// A printed card of the brand (registry) → its UID, or an error.
+/// Registry sources a voucher may be loaded onto: a printed pool card
+/// (registered or not) or a card auto-generated for an online registration.
+/// A UID typed into the customer editor ('customer') or added by hand
+/// ('manual') is a real card for discounts, but never a voucher carrier.
+const VOUCHER_CARD_SOURCES: [&str; 2] = ["pool", "generated"];
+
+/// A card a voucher may be bound to → its UID, or an error the cashier can act on.
 async fn brand_card(pool: &PgPool, brand_id: i64, uid: &str) -> AppResult<String> {
     let uid = norm_card(uid);
-    let ok: Option<(String,)> = sqlx::query_as("SELECT uid FROM loyalty_cards WHERE uid = $1 AND brand_id = $2")
-        .bind(&uid)
-        .bind(brand_id)
-        .fetch_optional(pool)
-        .await?;
-    ok.map(|(u,)| u).ok_or(AppError::Bad(format!("Kartica {uid} nije u registru kartica.")))
+    let row: Option<(String, String)> =
+        sqlx::query_as("SELECT uid, source FROM loyalty_cards WHERE uid = $1 AND brand_id = $2")
+            .bind(&uid)
+            .bind(brand_id)
+            .fetch_optional(pool)
+            .await?;
+    match row {
+        None => Err(AppError::Bad(format!(
+            "Kartica {uid} nije u registru tiskanih kartica — bon se može vezati samo na karticu iz naše serije."
+        ))),
+        Some((_, src)) if !VOUCHER_CARD_SOURCES.contains(&src.as_str()) => Err(AppError::Bad(format!(
+            "Kartica {uid} nije iz serije tiskanih kartica (ručno upisana) — bon se ne može vezati na nju."
+        ))),
+        Some((u, _)) => Ok(u),
+    }
+}
+
+/// The holder's own registered card, but only when it is one a voucher may
+/// ride on (see [`VOUCHER_CARD_SOURCES`]); otherwise the voucher stays on the
+/// person alone.
+async fn holder_voucher_card(pool: &PgPool, brand_id: i64, customer_id: i64) -> AppResult<Option<String>> {
+    Ok(sqlx::query_as::<_, (String,)>(
+        "SELECT lc.uid FROM customers c JOIN loyalty_cards lc
+           ON lc.uid = upper(trim(c.loyalty_card_uid)) AND lc.brand_id = $2
+         WHERE c.id = $1 AND lc.source = ANY($3)",
+    )
+    .bind(customer_id)
+    .bind(brand_id)
+    .bind(&VOUCHER_CARD_SOURCES[..])
+    .fetch_optional(pool)
+    .await?
+    .map(|(u,)| u))
 }
 
 /// The registered owner of a card, if any.
@@ -392,22 +428,7 @@ pub(crate) async fn create_voucher(
         }
         card = Some(uid);
     } else if let Some(cid) = holder {
-        let own: Option<(Option<String>,)> = sqlx::query_as("SELECT loyalty_card_uid FROM customers WHERE id = $1")
-            .bind(cid)
-            .fetch_optional(&state.pool)
-            .await?;
-        if let Some((Some(u),)) = own {
-            let u = norm_card(&u);
-            if !u.is_empty() {
-                // Legacy cards not printed from the pool are still real cards.
-                sqlx::query("INSERT INTO loyalty_cards (uid, brand_id, source) VALUES ($1, $2, 'customer') ON CONFLICT DO NOTHING")
-                    .bind(&u)
-                    .bind(brand_id)
-                    .execute(&state.pool)
-                    .await?;
-                card = Some(u);
-            }
-        }
+        card = holder_voucher_card(&state.pool, brand_id, cid).await?;
     }
     let token: Option<uuid::Uuid> = f.token.trim().parse().ok();
     if let Some(t) = token {
@@ -532,18 +553,19 @@ async fn render_done(state: &AppState, s: &Session, id: i64, auto_print: bool, e
     let cfg = brand_cfg(&state.pool, s.brand_id).await?;
     let pcfg = super::print::load_printer(&state.pool, s.register_id).await?;
     let bytes = job_bytes(state, &cfg, &v, &pcfg);
-    let mut print_html = super::print::buttons_for_bytes(
+    // Till sale: the two slips print by themselves, like a receipt — on the
+    // LAN/CloudPRNT path AND the browser-side ePOS path (Prečko 25.9.2026:
+    // ePOS registers got only a button, so nothing came out on issue).
+    let print_html = super::print::buttons_for_bytes_auto(
         &pcfg,
         "Ispis bona",
         &format!("/bonovi/{id}/print"),
         &format!("/bonovi/{id}/escpos"),
         bytes,
+        auto_print,
+        "Ispiši bon ponovno",
+        "Bon je već ispisan (2 trake). Ispisati ponovno?",
     )?;
-    if auto_print && matches!(pcfg.mode.as_str(), "network" | "cloudprnt") && pcfg.addr.is_some() {
-        print_html = format!(
-            "<span hx-post=\"/bonovi/{id}/print\" hx-trigger=\"load delay:400ms\" hx-swap=\"none\"></span>{print_html}"
-        );
-    }
     super::html(VoucherDone {
         id,
         display_number: v.display_number.clone(),
@@ -597,8 +619,14 @@ pub async fn create_transfer(State(state): State<AppState>, s: Session, Form(f):
     }
     let paid = checkbox(&f.paid);
     let id = create_voucher(&state, s.brand_id, Some(s.sub), &f, issuer, None, None, "transfer", Some(PaymentMethod::Transfer), paid).await?;
-    if paid && !f.buyer_email.trim().is_empty() && state.mailer.is_some() {
-        if let Err(e) = email_voucher(&state, s.brand_id, id, f.buyer_email.trim()).await {
+    if !f.buyer_email.trim().is_empty() && state.mailer.is_some() {
+        // Paid → the voucher itself; unpaid → the offer with the HUB3 slip.
+        let sent = if paid {
+            email_voucher(&state, s.brand_id, id, f.buyer_email.trim()).await
+        } else {
+            email_offer(&state, s.brand_id, id, f.buyer_email.trim()).await
+        };
+        if let Err(e) = sent {
             tracing::warn!(voucher = id, error = %e, "voucher e-mail failed");
         }
     }
@@ -854,6 +882,63 @@ pub async fn person_ids(pool: &PgPool, brand_id: i64, customer_id: i64) -> AppRe
 
 /// Active vouchers of a person — linked to them or loaded on their card:
 /// (sum, count). The cart shows it as a hint.
+/// Active poklon bon balance sitting on a loyalty card by UID (registered or
+/// not). None = no such card in the registry and no voucher on it.
+pub async fn card_balance(pool: &PgPool, brand_id: i64, uid: &str) -> AppResult<Option<(Decimal, i64)>> {
+    if uid.is_empty() {
+        return Ok(None);
+    }
+    let known: Option<(String,)> = sqlx::query_as("SELECT uid FROM loyalty_cards WHERE uid = $1 AND brand_id = $2")
+        .bind(uid)
+        .bind(brand_id)
+        .fetch_optional(pool)
+        .await?;
+    let (sum, n): (Option<Decimal>, i64) = sqlx::query_as(
+        "SELECT SUM(balance), COUNT(*) FROM vouchers
+         WHERE brand_id = $1 AND card_uid = $2 AND status = 'active' AND balance > 0 AND valid_until >= $3",
+    )
+    .bind(brand_id)
+    .bind(uid)
+    .bind(today_zg())
+    .fetch_one(pool)
+    .await?;
+    if known.is_none() && n == 0 {
+        return Ok(None);
+    }
+    Ok(Some((sum.unwrap_or_default(), n)))
+}
+
+/// Active vouchers a cart can draw from: the person's (every duplicate row,
+/// their card) and/or a scanned card's. (id, balance, display_number), oldest expiry first.
+pub async fn holder_vouchers(
+    pool: &PgPool,
+    brand_id: i64,
+    customer_id: Option<i64>,
+    card_uid: Option<&str>,
+) -> AppResult<Vec<(i64, Decimal, String)>> {
+    let persons: Vec<i64> = match customer_id {
+        Some(cid) => person_ids(pool, brand_id, cid).await?,
+        None => vec![],
+    };
+    let card = card_uid.map(str::to_string).filter(|u| !u.is_empty());
+    if persons.is_empty() && card.is_none() {
+        return Ok(vec![]);
+    }
+    let rows: Vec<(i64, Decimal, String)> = sqlx::query_as(
+        "SELECT id, balance, display_number FROM vouchers WHERE brand_id = $1
+           AND (holder_customer_id = ANY($2) OR ($4::text IS NOT NULL AND card_uid = $4)
+                OR card_uid IN (SELECT upper(trim(loyalty_card_uid)) FROM customers WHERE id = ANY($2) AND loyalty_card_uid IS NOT NULL))
+           AND status = 'active' AND balance > 0 AND valid_until >= $3 ORDER BY valid_until, id",
+    )
+    .bind(brand_id)
+    .bind(&persons)
+    .bind(today_zg())
+    .bind(&card)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
 pub async fn customer_balance(pool: &PgPool, brand_id: i64, customer_id: i64) -> AppResult<(Decimal, i64)> {
     let ids = person_ids(pool, brand_id, customer_id).await?;
     let (sum, n): (Option<Decimal>, i64) = sqlx::query_as(
@@ -1036,7 +1121,9 @@ pub async fn lookup(State(state): State<AppState>, s: Session, Query(q): Query<L
 
 #[derive(Deserialize)]
 pub struct CustomerQuery {
-    #[serde(default)]
+    /// The picker inputs are named `holder_q` (so the enclosing sale/transfer
+    /// form does not collide with other `q` fields) — accept both.
+    #[serde(default, alias = "holder_q")]
     pub q: String,
     /// Element-id prefix of the dialog to fill ("sell", "transfer", "assign").
     #[serde(default)]
@@ -1049,6 +1136,8 @@ struct CustomerResults {
     target: String,
     /// (customer id or 0, name, hint, card uid) — a pool card without an owner has id 0.
     results: Vec<(i64, String, String, String)>,
+    /// Exactly one row and the query was that card's UID (a scan): pick it automatically.
+    auto: bool,
 }
 
 pub async fn customer_search(State(state): State<AppState>, s: Session, Query(q): Query<CustomerQuery>) -> AppResult<Html<String>> {
@@ -1056,7 +1145,7 @@ pub async fn customer_search(State(state): State<AppState>, s: Session, Query(q)
     let term = q.q.trim();
     let target: String = q.target.chars().filter(|c| c.is_ascii_alphanumeric()).take(16).collect();
     if term.is_empty() {
-        return super::html(CustomerResults { target, results: vec![] });
+        return super::html(CustomerResults { target, results: vec![], auto: false });
     }
     let rows: Vec<(i64, String, Option<String>)> = sqlx::query_as(
         "SELECT id, name, loyalty_card_uid FROM customers
@@ -1069,13 +1158,20 @@ pub async fn customer_search(State(state): State<AppState>, s: Session, Query(q)
     .bind(norm_card(term))
     .fetch_all(&state.pool)
     .await?;
-    let mut results: Vec<(i64, String, String, String)> = rows
-        .into_iter()
-        .map(|(id, name, card)| {
-            let uid = card.as_deref().map(norm_card).unwrap_or_default();
-            (id, name, if uid.is_empty() { String::new() } else { format!("kartica {uid}") }, uid)
-        })
-        .collect();
+    let mut results: Vec<(i64, String, String, String)> = Vec::with_capacity(rows.len());
+    for (id, name, card) in rows {
+        let uid = card.as_deref().map(norm_card).unwrap_or_default();
+        let mut hint = if uid.is_empty() { String::new() } else { format!("kartica {uid}") };
+        // Balance already on the card/person: the new bon is added to it.
+        let (sum, n) = customer_balance(&state.pool, s.brand_id, id).await?;
+        if n > 0 {
+            if !hint.is_empty() {
+                hint.push_str(" · ");
+            }
+            hint.push_str(&format!("već {} € na bonu", eur(sum)));
+        }
+        results.push((id, name, hint, uid));
+    }
     // A printed card nobody has registered yet: the voucher goes on the card,
     // the person follows when the card is registered.
     if results.is_empty() {
@@ -1085,10 +1181,15 @@ pub async fn customer_search(State(state): State<AppState>, s: Session, Query(q)
             .fetch_optional(&state.pool)
             .await?;
         if let Some((uid,)) = pool_card {
-            results.push((0, format!("Kartica {uid}"), "neregistrirana — bon ide na karticu".into(), uid));
+            let hint = match card_balance(&state.pool, s.brand_id, &uid).await? {
+                Some((sum, n)) if n > 0 => format!("neregistrirana · već {} € na bonu", eur(sum)),
+                _ => "neregistrirana — bon ide na karticu".into(),
+            };
+            results.push((0, format!("Kartica {uid}"), hint, uid));
         }
     }
-    super::html(CustomerResults { target, results })
+    let auto = results.len() == 1 && !results[0].3.is_empty() && results[0].3 == norm_card(term);
+    super::html(CustomerResults { target, results, auto })
 }
 
 #[derive(Deserialize)]
@@ -1115,21 +1216,7 @@ pub async fn set_holder(State(state): State<AppState>, s: Session, Path(id): Pat
         }
         card = Some(uid);
     } else if let Some(cid) = holder {
-        let own: Option<(Option<String>,)> = sqlx::query_as("SELECT loyalty_card_uid FROM customers WHERE id = $1")
-            .bind(cid)
-            .fetch_optional(&state.pool)
-            .await?;
-        if let Some((Some(u),)) = own {
-            let u = norm_card(&u);
-            if !u.is_empty() {
-                sqlx::query("INSERT INTO loyalty_cards (uid, brand_id, source) VALUES ($1, $2, 'customer') ON CONFLICT DO NOTHING")
-                    .bind(&u)
-                    .bind(s.brand_id)
-                    .execute(&state.pool)
-                    .await?;
-                card = Some(u);
-            }
-        }
+        card = holder_voucher_card(&state.pool, s.brand_id, cid).await?;
     }
     sqlx::query("UPDATE vouchers SET holder_customer_id = $2, card_uid = $3 WHERE id = $1")
         .bind(v.id)
@@ -1192,11 +1279,28 @@ fn voucher_slip(state: &AppState, cfg: &BrandCfg, v: &VoucherRow) -> crate::escp
 
 const NOT_AN_INVOICE: &str = "Ovo nije račun u smislu Zakona o PDV-u i Zakona o fiskalizaciji. Poklon bon je višenamjenski vrijednosni kupon (čl. 7.c Zakona o PDV-u): PDV se obračunava i račun izdaje pri korištenju bona za usluge ili proizvode.";
 
-fn potvrda_doc(v: &VoucherRow) -> crate::escpos::SimpleDoc {
+/// Which copy of the purchase confirmation a thermal slip is: the salon
+/// keeps one with the day's takings (it explains bon cash in the drawer at a
+/// Porezna count), the customer gets the other together with the bon.
+#[derive(Clone, Copy, PartialEq)]
+enum PotvrdaCopy {
+    Salon,
+    Customer,
+}
+
+fn potvrda_doc(v: &VoucherRow, copy: PotvrdaCopy) -> crate::escpos::SimpleDoc {
+    let (copy_label, footer) = match copy {
+        PotvrdaCopy::Salon => (
+            "ZA SALON",
+            format!("{NOT_AN_INVOICE}\n\nPRIMJERAK ZA SALON - cuvati uz dnevni utrzak.\n\nPotpis blagajnika: ____________________"),
+        ),
+        PotvrdaCopy::Customer => ("ZA KUPCA", NOT_AN_INVOICE.to_string()),
+    };
     crate::escpos::SimpleDoc {
         title: format!("POTVRDA O KUPNJI POKLON BONA {}", v.display_number),
         header: vec![v.issuer_name.clone(), v.issuer_addr.clone(), format!("OIB: {}", v.issuer_oib)],
         meta: vec![
+            ("Primjerak".into(), copy_label.into()),
             ("Datum".into(), fmt_dt(v.sold_at)),
             ("Poslovnica".into(), v.office_name.clone().unwrap_or_default()),
             ("Prodao".into(), v.seller.clone().unwrap_or_default()),
@@ -1209,13 +1313,16 @@ fn potvrda_doc(v: &VoucherRow) -> crate::escpos::SimpleDoc {
             eur(v.face_value),
         )],
         totals: vec![("UKUPNO".into(), format!("{} EUR", eur(v.face_value)))],
-        footer: NOT_AN_INVOICE.to_string(),
+        footer,
     }
 }
 
-/// One thermal job: the purchase confirmation, cut, then the voucher.
+/// One thermal job, two slips: (1) the salon's copy of the purchase
+/// confirmation, cut — the cashier keeps it; (2) the customer's copy joined
+/// to the voucher on one strip, cut — the cashier hands it over.
 fn job_bytes(state: &AppState, cfg: &BrandCfg, v: &VoucherRow, pcfg: &crate::escpos::PrinterCfg) -> Vec<u8> {
-    let mut bytes = crate::escpos::simple_doc_bytes(&potvrda_doc(v), pcfg);
+    let mut bytes = crate::escpos::simple_doc_bytes(&potvrda_doc(v, PotvrdaCopy::Salon), pcfg);
+    bytes.extend(crate::escpos::simple_doc_bytes_ext(&potvrda_doc(v, PotvrdaCopy::Customer), pcfg, false));
     bytes.extend(crate::escpos::voucher_bytes(&voucher_slip(state, cfg, v), pcfg));
     bytes
 }
@@ -1295,6 +1402,167 @@ fn potvrda_pdf(v: &VoucherRow) -> AppResult<(String, Vec<u8>)> {
         ..Default::default()
     })?;
     Ok((format!("potvrda-{}.pdf", v.display_number.replace('/', "-")), bytes))
+}
+
+/// Days the buyer has to pay a bank-transfer offer.
+const OFFER_DAYS: i64 = 7;
+
+/// Ponuda (offer) for a voucher that waits for a bank transfer: what to pay,
+/// where, with a HUB3 slip. The voucher number doubles as the offer number
+/// and as the poziv na broj (model HR00). Not an invoice — an MPV sale is no
+/// supply; the voucher PDF with the code follows once the money is in.
+fn offer_pdf(cfg: &BrandCfg, v: &VoucherRow) -> AppResult<(String, Vec<u8>)> {
+    use crate::pdf::{Col, PaymentSlip, PdfDoc};
+    use rust_decimal::prelude::ToPrimitive;
+    let created = v.sold_at.with_timezone(&Zagreb).date_naive();
+    let due = created + chrono::Duration::days(OFFER_DAYS);
+    let number = v.display_number.clone();
+    let reference = crate::hub3::reference_hr00(&number);
+    let iban = v.issuer_iban.as_deref().map(str::trim).filter(|i| !i.is_empty());
+    let mut meta = vec![
+        ("Datum ponude".to_string(), fmt_date(created)),
+        ("Ponuda vrijedi do".to_string(), fmt_date(due)),
+        ("IBAN".to_string(), iban.unwrap_or("—").to_string()),
+        ("Model / poziv na broj".to_string(), format!("HR00 {reference}")),
+        ("Opis plaćanja".to_string(), format!("Poklon bon {number}")),
+    ];
+    if !v.label.is_empty() {
+        meta.push(("Namjena (želja kupca)".into(), v.label.clone()));
+    }
+    if !v.recipient_name.is_empty() {
+        meta.push(("Bon glasi za".into(), v.recipient_name.clone()));
+    }
+    let mut party = Vec::new();
+    if !v.buyer_name.is_empty() {
+        party.push(v.buyer_name.clone());
+    }
+    if !v.buyer_email.is_empty() {
+        party.push(v.buyer_email.clone());
+    }
+    let note = format!(
+        "Ponuda nije račun. Poklon bon je višenamjenski vrijednosni kupon (čl. 7.c Zakona o PDV-u): PDV se ne obračunava pri prodaji bona, nego se račun s PDV-om izdaje pri korištenju bona za usluge ili proizvode. \
+         Nakon primitka uplate na gore navedeni IBAN poklon bon s jedinstvenim kodom šaljemo na e-mail kupca (ili ga kupac preuzima u salonu). \
+         Bon glasi na donositelja, vrijedi {} mjeseci od aktivacije i može se iskoristiti u više navrata do iskorištenja iznosa. {}. \
+         Opći uvjeti: https://studiomarcela.hr/poklon-bon",
+        cfg.validity_months,
+        cfg.valid_in()
+    );
+    let payment = iban.map(|iban| PaymentSlip {
+        hub3: crate::hub3::Hub3 {
+            amount_cents: (round2(v.face_value) * Decimal::from(100)).trunc().to_i64().unwrap_or(0),
+            payer: [v.buyer_name.clone(), String::new(), String::new()],
+            receiver: [v.issuer_name.clone(), v.issuer_street.clone(), v.issuer_city.clone()],
+            iban: iban.to_string(),
+            model: "00".into(),
+            reference: number.clone(),
+            purpose: String::new(),
+            description: format!("Poklon bon {number}"),
+        },
+        amount: format!("={}", eur(v.face_value)),
+    });
+    let bytes = crate::pdf::render(&PdfDoc {
+        title: format!("Ponuda {number}"),
+        issuer: vec![v.issuer_name.clone(), v.issuer_addr.clone(), format!("OIB: {}", v.issuer_oib)],
+        meta,
+        party_label: if party.is_empty() { String::new() } else { "Kupac".into() },
+        party,
+        columns: vec![
+            Col { header: "Naziv", weight: 12, right: false },
+            Col { header: "Kol.", weight: 2, right: true },
+            Col { header: "Iznos", weight: 4, right: true },
+        ],
+        rows: vec![vec![
+            format!("Poklon bon {} — višenamjenski vrijednosni kupon. {}", cfg.brand_name, cfg.valid_in()),
+            "1".into(),
+            format!("{} €", eur(v.face_value)),
+        ]],
+        totals: vec![
+            ("PDV".into(), "ne obračunava se (čl. 7.c ZPDV)".into()),
+            ("ZA UPLATU".into(), format!("{} €", eur(v.face_value))),
+        ],
+        note,
+        payment,
+        ..Default::default()
+    })?;
+    Ok((format!("ponuda-{}.pdf", number.replace('/', "-")), bytes))
+}
+
+/// Offer PDF — only while the voucher waits for the transfer.
+pub async fn offer(State(state): State<AppState>, s: Session, Path(id): Path<i64>) -> AppResult<Response> {
+    s.require(s.role.can_sell() || s.role.can_view_reports())?;
+    let v = load_voucher(&state.pool, s.brand_id, id).await?;
+    if v.status != "pending" {
+        return Err(AppError::Bad("Ponuda postoji samo za bon koji čeka uplatu.".into()));
+    }
+    let cfg = brand_cfg(&state.pool, s.brand_id).await?;
+    let (name, bytes) = offer_pdf(&cfg, &v)?;
+    Ok(crate::pdf::response(&name, bytes))
+}
+
+pub(crate) async fn email_offer(state: &AppState, brand_id: i64, id: i64, to: &str) -> Result<String, String> {
+    let Some(mailer) = state.mailer.as_ref() else {
+        return Err("Slanje e-maila nije konfigurirano na poslužitelju.".into());
+    };
+    let v = load_voucher(&state.pool, brand_id, id).await.map_err(|e| e.to_string())?;
+    if v.status != "pending" {
+        return Err("Ponuda postoji samo za bon koji čeka uplatu.".into());
+    }
+    let cfg = brand_cfg(&state.pool, brand_id).await.map_err(|e| e.to_string())?;
+    let (pdf_name, pdf) = offer_pdf(&cfg, &v).map_err(|e| e.to_string())?;
+    let due = v.sold_at.with_timezone(&Zagreb).date_naive() + chrono::Duration::days(OFFER_DAYS);
+    let footer = format!("{} · {} · OIB: {}", v.issuer_name, v.issuer_addr, v.issuer_oib);
+    let result = crate::mailer::send_document(
+        mailer,
+        &state.config.smtp_from,
+        crate::mailer::DocumentEmail {
+            to: to.to_string(),
+            subject: format!("Ponuda {} — poklon bon {}", v.display_number, cfg.brand_name),
+            intro: format!(
+                "u privitku je ponuda {} za poklon bon u vrijednosti {} €. Uplatu možete izvršiti skeniranjem 2D koda iz privitka u m-bankingu ili na IBAN {} (model HR00, poziv na broj {}, opis „Poklon bon {}“). Čim uplata sjedne, poklon bon s kodom šaljemo na ovu e-mail adresu.",
+                v.display_number,
+                eur(v.face_value),
+                v.issuer_iban.clone().unwrap_or_default(),
+                crate::hub3::reference_hr00(&v.display_number),
+                v.display_number
+            ),
+            note: format!("Ponuda vrijedi do {}. Ovo nije račun; račun se izdaje pri korištenju bona.", fmt_date(due)),
+            company: v.issuer_name.clone(),
+            footer,
+            pdf_name,
+            pdf,
+        },
+    )
+    .await;
+    match &result {
+        Ok(_) => {
+            let _ = sqlx::query("UPDATE vouchers SET buyer_email = $2, email_error = NULL, note = CASE WHEN note = '' THEN $3 ELSE note || ' | ' || $3 END WHERE id = $1")
+                .bind(id)
+                .bind(to)
+                .bind(format!("ponuda poslana na {to} {}", fmt_date(today_zg())))
+                .execute(&state.pool)
+                .await;
+        }
+        Err(e) => {
+            let _ = sqlx::query("UPDATE vouchers SET email_error = $2 WHERE id = $1")
+                .bind(id)
+                .bind(e)
+                .execute(&state.pool)
+                .await;
+        }
+    }
+    result
+}
+
+pub async fn offer_email_send(State(state): State<AppState>, s: Session, Path(id): Path<i64>, Form(f): Form<EmailForm>) -> AppResult<Html<String>> {
+    s.require(s.role.can_sell() || s.role.can_view_reports())?;
+    match email_offer(&state, s.brand_id, id, f.to.trim()).await {
+        Ok(resp) => Ok(Html(format!(
+            "<div class=\"alert ok\">Ponuda poslana na {} ({}).</div>",
+            askama::filters::escape(askama::Html, f.to.trim()).map(|v| v.to_string()).unwrap_or_default(),
+            askama::filters::escape(askama::Html, &resp).map(|v| v.to_string()).unwrap_or_default()
+        ))),
+        Err(e) => Err(AppError::Bad(e)),
+    }
 }
 
 pub async fn pdf(State(state): State<AppState>, s: Session, Path(id): Path<i64>) -> AppResult<Response> {
@@ -1593,7 +1861,7 @@ pub async fn detail(State(state): State<AppState>, s: Session, Path(id): Path<i6
         can_reactivate: manager && v.status == "expired" && v.balance > Decimal::ZERO && v.reactivation_until >= today,
         can_reactivate_late: owner && matches!(v.status.as_str(), "expired" | "lapsed") && (v.status == "lapsed" || v.reactivation_until < today),
         can_refund: owner && matches!(v.status.as_str(), "active" | "expired") && v.balance > Decimal::ZERO,
-        can_void: owner && matches!(v.status.as_str(), "active" | "pending") && sold_today && has_redemption.is_none(),
+        can_void: owner && (v.status == "pending" || (v.status == "active" && sold_today && has_redemption.is_none())),
         can_activate: owner && v.status == "pending",
         print_html,
         mail_configured: state.mailer.is_some(),
@@ -1717,8 +1985,9 @@ pub async fn void(State(state): State<AppState>, s: Session, Path(id): Path<i64>
     s.require(s.role.can_admin_company())?;
     let v = load_voucher(&state.pool, s.brand_id, id).await?;
     let today = today_zg();
-    if !matches!(v.status.as_str(), "active" | "pending") || v.sold_at.with_timezone(&Zagreb).date_naive() != today {
-        return Err(AppError::Bad("Poništiti se može samo bon prodan danas.".into()));
+    let same_day = v.sold_at.with_timezone(&Zagreb).date_naive() == today;
+    if !(v.status == "pending" || (v.status == "active" && same_day)) {
+        return Err(AppError::Bad("Poništiti se može samo bon prodan danas ili ponuda koja čeka uplatu.".into()));
     }
     let used: Option<(i64,)> = sqlx::query_as("SELECT id FROM voucher_transactions WHERE voucher_id = $1 AND kind = 'redeem' LIMIT 1")
         .bind(id)
@@ -1752,8 +2021,19 @@ pub async fn void(State(state): State<AppState>, s: Session, Path(id): Path<i64>
     Ok(Redirect::to(&format!("/bonovi/{id}")).into_response())
 }
 
+#[derive(Deserialize, Default)]
+pub struct ActivateForm {
+    /// Checkbox: e-mail the voucher PDF (with the code) on activation.
+    #[serde(default)]
+    pub send_email: String,
+    #[serde(default)]
+    pub to: String,
+}
+
 /// Bank-transfer sale: the payment arrived — the voucher goes live from today.
-pub async fn activate(State(state): State<AppState>, s: Session, Path(id): Path<i64>) -> AppResult<Response> {
+/// Delivery is the owner's choice: e-mail the PDF to the given address and/or
+/// leave it on the loyalty card / customer bound on the detail page.
+pub async fn activate(State(state): State<AppState>, s: Session, Path(id): Path<i64>, Form(f): Form<ActivateForm>) -> AppResult<Response> {
     s.require(s.role.can_admin_company())?;
     let v = load_voucher(&state.pool, s.brand_id, id).await?;
     if v.status != "pending" {
@@ -1781,8 +2061,9 @@ pub async fn activate(State(state): State<AppState>, s: Session, Path(id): Path<
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    if !v.buyer_email.is_empty() && state.mailer.is_some() {
-        if let Err(e) = email_voucher(&state, s.brand_id, id, &v.buyer_email).await {
+    let to = f.to.trim();
+    if checkbox(&f.send_email) && !to.is_empty() && state.mailer.is_some() {
+        if let Err(e) = email_voucher(&state, s.brand_id, id, to).await {
             tracing::warn!(voucher = id, error = %e, "voucher e-mail failed");
         }
     }
@@ -2364,6 +2645,7 @@ struct SettlementPage {
     paid_input: String,
     mismatch: bool,
     can_lock: bool,
+    lock_after_month: String, // non-empty while the period is still running (draft, owner)
     can_offset: Option<(i64, String, String)>, // opposite locked settlement: id, number, payable
     can_pay: bool,
 }
@@ -2429,7 +2711,10 @@ pub async fn settlement_detail(State(state): State<AppState>, s: Session, Path(i
         None => t.payable,
     };
     let mismatch = h.paid_amount.map(|p| p != expected).unwrap_or(false);
+    let period_end = h.period_month.checked_add_months(Months::new(1)).unwrap_or(h.period_month);
+    let month_ended = today_zg() >= period_end;
     super::html(SettlementPage {
+        lock_after_month: if owner && h.status == "draft" && !month_ended { fmt_date(period_end) } else { String::new() },
         period: h.period_month.format("%m/%Y").to_string(),
         number: h.display_number.clone().unwrap_or_else(|| "nacrt".into()),
         status: settlement_status_hr(&h.status),
@@ -2448,7 +2733,7 @@ pub async fn settlement_detail(State(state): State<AppState>, s: Session, Path(i
         paid_amount: h.paid_amount.map(eur).unwrap_or_default(),
         paid_input: format!("{:.2}", expected).replace('.', ","),
         mismatch,
-        can_lock: owner && h.status == "draft" && !raw.is_empty(),
+        can_lock: owner && h.status == "draft" && !raw.is_empty() && month_ended,
         can_offset,
         can_pay: owner && h.status == "locked",
         s,
@@ -2465,13 +2750,20 @@ pub async fn settlement_lock(State(state): State<AppState>, s: Session, Path(id)
     if h.status != "draft" {
         return Err(AppError::Bad("Obračun je već zaključan.".into()));
     }
+    let end = h.period_month.checked_add_months(Months::new(1)).unwrap_or(h.period_month);
+    if today_zg() < end {
+        return Err(AppError::Bad(format!(
+            "Obračun za {} može se zaključati tek nakon isteka mjeseca ({}); iskorištenja do kraja mjeseca još ulaze u njega.",
+            h.period_month.format("%m/%Y"),
+            fmt_date(end)
+        )));
+    }
     let raw = settlement_lines(&state.pool, &h).await?;
     if raw.is_empty() {
         return Err(AppError::Bad("Obračun nema stavki.".into()));
     }
     let pct = commission_pct(&state.pool, s.brand_id, h.issuer_company_id, h.redeemer_company_id, h.period_month).await?;
     let t = totals(&raw, pct, h.issuer_vat);
-    let end = h.period_month.checked_add_months(Months::new(1)).unwrap_or(h.period_month);
     let year = today_zg().year();
 
     let mut tx = state.pool.begin().await?;

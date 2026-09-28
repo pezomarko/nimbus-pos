@@ -21,30 +21,38 @@ use crate::AppState;
 /// daily booking is needed. Manual offices: today's booked movements (polog,
 /// in/out, payout) plus today's cash sales, exactly as journalled.
 pub async fn current_cash(pool: &PgPool, register_id: i64) -> AppResult<Decimal> {
+    cash_for_day(pool, register_id, today_zg()).await
+}
+
+pub(crate) fn today_zg() -> chrono::NaiveDate {
+    chrono::Utc::now().with_timezone(&Zagreb).date_naive()
+}
+
+/// Drawer cash for one (Zagreb) business day — see [`current_cash`]. Days in
+/// the past are valued with the register's *current* standing float, which is
+/// what the automatic cycle assumes stays in the drawer overnight.
+pub async fn cash_for_day(pool: &PgPool, register_id: i64, day: chrono::NaiveDate) -> AppResult<Decimal> {
     let (manual, float_amount, net_all, float_booked, cash_sales, voucher_cash): (bool, Decimal, Decimal, Decimal, Decimal, Decimal) =
         sqlx::query_as(
             "SELECT o.register_manual, r.float_amount,
                     COALESCE((SELECT SUM(CASE WHEN kind IN ('cash_out','payout') THEN -amount ELSE amount END)
                               FROM register_movements WHERE register_id = r.id
-                                AND (created_at AT TIME ZONE 'Europe/Zagreb')::date
-                                  = (now() AT TIME ZONE 'Europe/Zagreb')::date), 0),
+                                AND (created_at AT TIME ZONE 'Europe/Zagreb')::date = $2), 0),
                     COALESCE((SELECT SUM(amount) FROM register_movements
                               WHERE register_id = r.id AND kind = 'opening_float'
-                                AND (created_at AT TIME ZONE 'Europe/Zagreb')::date
-                                  = (now() AT TIME ZONE 'Europe/Zagreb')::date), 0),
+                                AND (created_at AT TIME ZONE 'Europe/Zagreb')::date = $2), 0),
                     COALESCE((SELECT SUM(total - voucher_amount) FROM invoices
                               WHERE register_id = r.id AND payment_method = 'cash'
-                                AND (issued_at AT TIME ZONE 'Europe/Zagreb')::date
-                                  = (now() AT TIME ZONE 'Europe/Zagreb')::date), 0),
+                                AND (issued_at AT TIME ZONE 'Europe/Zagreb')::date = $2), 0),
                     -- poklon bonovi prodani za gotovinu: novac je u ladici, nije promet
                     COALESCE((SELECT SUM(face_value) FROM vouchers
                               WHERE sold_register_id = r.id AND payment_method = 'cash' AND status <> 'void'
-                                AND (sold_at AT TIME ZONE 'Europe/Zagreb')::date
-                                  = (now() AT TIME ZONE 'Europe/Zagreb')::date), 0)
+                                AND (sold_at AT TIME ZONE 'Europe/Zagreb')::date = $2), 0)
              FROM registers r JOIN offices o ON o.id = r.office_id
              WHERE r.id = $1",
         )
         .bind(register_id)
+        .bind(day)
         .fetch_one(pool)
         .await?;
     let cash_sales = cash_sales + voucher_cash;
@@ -54,6 +62,90 @@ pub async fn current_cash(pool: &PgPool, register_id: i64) -> AppResult<Decimal>
         // Booked pologs don't double-count on top of the standing float.
         float_amount + (net_all - float_booked) + cash_sales
     })
+}
+
+/// Note stored on closings written by [`auto_close_once`]; the Dnevnik marks
+/// such rows as "auto" so a real count is distinguishable.
+pub const AUTO_CLOSE_NOTE: &str = "Automatski zaključeno u 00:00 (bez brojanja)";
+/// Days before the Nimbus cutover belong to wshp and are never auto-closed.
+const AUTO_CLOSE_FROM: &str = "2026-09-14";
+
+/// Nightly day-close for automatic-mode registers. Salons empty the drawer
+/// down to the polog every evening, so a day nobody closed by hand is closed
+/// with counted = expected shortly after midnight (Zagreb). Runs once at
+/// start-up too, so days missed while the process was down are caught up.
+pub async fn auto_close_sweeper(pool: PgPool) {
+    loop {
+        match auto_close_once(&pool).await {
+            Ok(0) => {}
+            Ok(n) => tracing::info!(closed = n, "auto day-close: closed unclosed days"),
+            Err(e) => tracing::error!(error = %e, "auto day-close failed"),
+        }
+        // Next 00:05 Zagreb.
+        let now = chrono::Utc::now().with_timezone(&Zagreb);
+        let next_day = now.date_naive() + chrono::Duration::days(1);
+        let target = next_day
+            .and_hms_opt(0, 5, 0)
+            .unwrap()
+            .and_local_timezone(Zagreb)
+            .single()
+            .unwrap_or_else(|| (next_day.and_hms_opt(1, 5, 0).unwrap()).and_local_timezone(Zagreb).earliest().unwrap());
+        let wait = (target.with_timezone(&chrono::Utc) - chrono::Utc::now())
+            .to_std()
+            .unwrap_or(std::time::Duration::from_secs(60));
+        tokio::time::sleep(wait).await;
+    }
+}
+
+/// Close every past day (since the cutover) that has receipts, cash movements
+/// or cash voucher sales on an automatic-mode register and no closing yet.
+/// Returns the number of closings written.
+pub async fn auto_close_once(pool: &PgPool) -> AppResult<u64> {
+    let today = today_zg();
+    let open: Vec<(i64, i64, chrono::NaiveDate)> = sqlx::query_as(
+        "WITH days AS (
+             SELECT register_id, (issued_at AT TIME ZONE 'Europe/Zagreb')::date AS d FROM invoices
+             UNION SELECT register_id, (created_at AT TIME ZONE 'Europe/Zagreb')::date FROM register_movements
+             UNION SELECT sold_register_id, (sold_at AT TIME ZONE 'Europe/Zagreb')::date FROM vouchers
+                    WHERE sold_register_id IS NOT NULL AND payment_method = 'cash' AND status <> 'void')
+         SELECT DISTINCT r.id, r.office_id, days.d
+         FROM days JOIN registers r ON r.id = days.register_id
+         JOIN offices o ON o.id = r.office_id
+         WHERE r.active AND NOT o.register_manual
+           AND days.d >= $1::date AND days.d < $2
+           AND NOT EXISTS (SELECT 1 FROM register_closings c WHERE c.register_id = r.id AND c.day = days.d)
+         ORDER BY days.d, r.id",
+    )
+    .bind(AUTO_CLOSE_FROM)
+    .bind(today)
+    .fetch_all(pool)
+    .await?;
+    if open.is_empty() {
+        return Ok(0);
+    }
+    // Nobody counted: attribute to the bootstrap admin (the note marks it as automatic).
+    let (user_id,): (i64,) =
+        sqlx::query_as("SELECT id FROM users WHERE role = 'admin' ORDER BY active DESC, id LIMIT 1")
+            .fetch_one(pool)
+            .await?;
+    let mut n = 0;
+    for (register_id, _office_id, day) in open {
+        let expected = cash_for_day(pool, register_id, day).await?;
+        let done = sqlx::query(
+            "INSERT INTO register_closings (register_id, day, expected, counted, note, user_id)
+             VALUES ($1, $2, $3, $3, $4, $5)
+             ON CONFLICT (register_id, day) DO NOTHING",
+        )
+        .bind(register_id)
+        .bind(day)
+        .bind(expected)
+        .bind(AUTO_CLOSE_NOTE)
+        .bind(user_id)
+        .execute(pool)
+        .await?;
+        n += done.rows_affected();
+    }
+    Ok(n)
 }
 
 #[derive(Template)]
@@ -111,6 +203,8 @@ pub struct DayRow {
     pub diff: String,
     pub diff_neg: bool,
     pub closed: bool,
+    /// Closed by the nightly job, not counted by hand.
+    pub auto: bool,
 }
 
 #[derive(Deserialize, Default)]
@@ -206,8 +300,8 @@ pub async fn state(
     .bind(month_start)
     .fetch_all(&state.pool)
     .await?;
-    let closings: Vec<(chrono::NaiveDate, Decimal, Decimal)> = sqlx::query_as(
-        "SELECT c.day, c.expected, c.counted FROM register_closings c
+    let closings: Vec<(chrono::NaiveDate, Decimal, Decimal, String)> = sqlx::query_as(
+        "SELECT c.day, c.expected, c.counted, c.note FROM register_closings c
          JOIN registers r ON r.id = c.register_id
          WHERE r.office_id = $1 AND c.day >= $2::date AND c.day < ($2::date + interval '1 month')",
     )
@@ -238,6 +332,7 @@ pub async fn state(
                 diff: diff.map(|v| if v.is_zero() { "0,00".to_string() } else { eur(v) }).unwrap_or_default(),
                 diff_neg: diff.map(|v| v < Decimal::ZERO).unwrap_or(false),
                 closed: closing.is_some(),
+                auto: closing.map(|c| c.3 == AUTO_CLOSE_NOTE).unwrap_or(false),
             }
         })
         .collect();

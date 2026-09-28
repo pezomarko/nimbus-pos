@@ -8,10 +8,10 @@
 //! carries that query so the test buttons target the same register.
 
 use askama::Template;
-use axum::extract::{Query, State};
-use axum::http::HeaderMap;
+use axum::extract::{Path, Query, State};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
-use axum::Form;
+use axum::{Form, Json};
 use chrono_tz::Europe::Zagreb;
 use serde::Deserialize;
 
@@ -26,6 +26,10 @@ const MODES: [&str; 7] = ["browser", "network", "webusb", "rawbt", "epos", "clou
 /// as offline.
 const ONLINE_SECS: i64 = 90;
 const JOB_ROWS: i64 = 8;
+/// Rows of the browser-side print log shown on the page (ePOS mode).
+const LOG_ROWS: i64 = 15;
+/// Browser print-log rows older than this are pruned on insert.
+const LOG_KEEP_DAYS: i32 = 90;
 
 #[derive(Deserialize)]
 pub struct RegisterQuery {
@@ -190,6 +194,87 @@ struct PrinterPanel {
     cloud_jobs: Vec<JobRow>,
     /// Base URL the print-service app must be able to reach (PUBLIC_URL).
     public_url: String,
+    /// ePOS mode: the browser-side print log (receipts, tests, certificate
+    /// probes) reported by static/js/print.js, newest first.
+    epos_log: Vec<LogRow>,
+    /// The printer certificate bundle exists on the server (deploy/printer-cert).
+    cert_ready: bool,
+    /// PKCS#12 password for the printer import ("" when the bundle is missing).
+    cert_password: String,
+}
+
+/// One row of `print_log` as rendered on the page.
+struct LogRow {
+    when: String,
+    what: String,
+    browser: String,
+    ok: bool,
+    stage: String,
+    detail: String,
+}
+
+/// "/invoices/123/escpos" → "Račun #123" etc.; probe targets name their trigger.
+fn log_what(kind: &str, target: &str) -> String {
+    if kind == "probe" {
+        return match target {
+            "kasa" => "Provjera certifikata (Kasa)".into(),
+            "pisac" => "Provjera certifikata (Pisač)".into(),
+            "banner" => "Provjera certifikata (upozorenje)".into(),
+            t => format!("Provjera certifikata ({t})"),
+        };
+    }
+    let parts: Vec<&str> = target.trim_start_matches('/').split(['/', '?']).collect();
+    match parts.as_slice() {
+        ["invoices", id, "tip", ..] => format!("Napojnica #{id}"),
+        ["invoices", id, ..] => format!("Račun #{id}"),
+        ["bonovi", id, ..] => format!("Poklon bon #{id}"),
+        ["printer", "test.escpos", ..] => "Testni ispis".into(),
+        ["printer", "drawer.escpos", ..] => "Otvaranje ladice".into(),
+        ["register", ..] => "Izvještaj blagajne".into(),
+        ["docs", id, ..] => format!("Dokument #{id}"),
+        _ => target.to_string(),
+    }
+}
+
+fn stage_label(ok: bool, stage: &str) -> &'static str {
+    if ok {
+        return "u redu";
+    }
+    match stage {
+        "server" => "bytes nisu dohvaćeni s poslužitelja",
+        "tls" => "preglednik odbio vezu (certifikat?)",
+        "unreachable" => "pisač nedostupan",
+        "timeout" => "pisač nije odgovorio (istek)",
+        "printer" => "pisač javio grešku",
+        "response" => "pisač odbio ispis",
+        _ => "neuspjelo",
+    }
+}
+
+async fn load_log(pool: &sqlx::PgPool, register_id: i64) -> AppResult<Vec<LogRow>> {
+    let rows: Vec<(chrono::DateTime<chrono::Utc>, String, String, bool, String, String, i32, String)> = sqlx::query_as(
+        "SELECT created_at, kind, target, ok, stage, error, ms, browser FROM print_log
+         WHERE register_id = $1 ORDER BY id DESC LIMIT $2",
+    )
+    .bind(register_id)
+    .bind(LOG_ROWS)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(at, kind, target, ok, stage, error, ms, browser)| LogRow {
+            when: at.with_timezone(&Zagreb).format("%d.%m. %H:%M:%S").to_string(),
+            what: log_what(&kind, &target),
+            browser,
+            ok,
+            stage: stage_label(ok, &stage).into(),
+            detail: if error.is_empty() { format!("{ms} ms") } else { format!("{ms} ms · {error}") },
+        })
+        .collect())
+}
+
+fn cert_path(state: &AppState, name: &str) -> std::path::PathBuf {
+    std::path::Path::new(&state.config.printer_cert_dir).join(name)
 }
 
 async fn panel_html(state: &AppState, s: &Session, t: &Target, headers: &HeaderMap) -> AppResult<String> {
@@ -260,7 +345,22 @@ async fn panel_html(state: &AppState, s: &Session, t: &Target, headers: &HeaderM
         cloud_queued: 0,
         cloud_jobs: Vec::new(),
         public_url: state.config.public_url.clone(),
+        epos_log: Vec::new(),
+        cert_ready: false,
+        cert_password: String::new(),
     };
+
+    if raw.mode == "epos" {
+        panel.epos_log = load_log(&state.pool, t.id).await?;
+        panel.cert_ready = cert_path(state, "ca.crt").is_file() && cert_path(state, "printers.pfx").is_file();
+        // Pezo 21.9.2026: anyone on the tablet may do the install, so the
+        // .pfx password is shown to every signed-in user (LAN printer only).
+        if panel.cert_ready {
+            panel.cert_password = std::fs::read_to_string(cert_path(state, "password.txt"))
+                .map(|p| p.trim().to_string())
+                .unwrap_or_default();
+        }
+    }
 
     if raw.mode == "cloudprnt" {
         let mac = super::cloudprnt::normalize_mac(&raw.addr);
@@ -500,4 +600,103 @@ pub async fn ping(
         super::toast(&format!("Pisač {addr} odgovara ({ms} ms).")),
         Html(String::new()),
     ))
+}
+
+// ---------- browser print log + certificate bundle ----------
+
+/// What static/js/print.js reports after every ePOS attempt or probe.
+#[derive(Deserialize)]
+pub struct LogBody {
+    #[serde(default)]
+    pub register: Option<i64>,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub target: String,
+    #[serde(default)]
+    pub printer: String,
+    pub ok: bool,
+    #[serde(default)]
+    pub stage: String,
+    #[serde(default)]
+    pub error: String,
+    #[serde(default)]
+    pub ms: i32,
+    #[serde(default)]
+    pub browser: String,
+    #[serde(default)]
+    pub client: serde_json::Value,
+}
+
+fn clip(s: &str, max: usize) -> String {
+    s.chars().take(max).collect()
+}
+
+/// POST /printer/log — the browser's account of an ePOS print or certificate
+/// probe. Failures also go to the app journal so `journalctl -u nimbus-pos`
+/// shows them without a DB query.
+pub async fn log_event(State(state): State<AppState>, s: Session, Json(b): Json<LogBody>) -> AppResult<StatusCode> {
+    let register_id = match b.register {
+        Some(id) if id != s.register_id => {
+            s.require(s.role.can_admin_company())?;
+            id
+        }
+        _ => s.register_id,
+    };
+    let kind = if b.kind == "probe" { "probe" } else { "print" };
+    let client = if b.client.is_object() { b.client.clone() } else { serde_json::json!({}) };
+    sqlx::query(
+        "INSERT INTO print_log (register_id, user_id, kind, target, printer, ok, stage, error, ms, browser, client)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+    )
+    .bind(register_id)
+    .bind(s.sub)
+    .bind(kind)
+    .bind(clip(&b.target, 200))
+    .bind(clip(&b.printer, 200))
+    .bind(b.ok)
+    .bind(clip(&b.stage, 40))
+    .bind(clip(&b.error, 500))
+    .bind(b.ms)
+    .bind(clip(&b.browser, 80))
+    .bind(&client)
+    .execute(&state.pool)
+    .await?;
+    if b.ok {
+        tracing::info!(register_id, user = s.sub, kind, target = %b.target, ms = b.ms, browser = %b.browser, "ePOS ok");
+    } else {
+        tracing::warn!(register_id, user = s.sub, kind, target = %b.target, printer = %b.printer,
+            stage = %b.stage, error = %b.error, ms = b.ms, browser = %b.browser, client = %client, "ePOS failed");
+    }
+    if kind == "probe" {
+        sqlx::query("DELETE FROM print_log WHERE created_at < now() - make_interval(days => $1)")
+            .bind(LOG_KEEP_DAYS)
+            .execute(&state.pool)
+            .await?;
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// GET /printer/cert/{ca.crt|printers.pfx} — the bundle from PRINTER_CERT_DIR.
+/// Any signed-in user may fetch it: the tablets install ca.crt themselves and
+/// the .pfx is uploaded to the printer from the same tablet (password on the
+/// page for admins). The private key inside the .pfx only ever protects the
+/// LAN hop to a receipt printer.
+pub async fn cert_file(State(state): State<AppState>, _s: Session, Path(name): Path<String>) -> AppResult<Response> {
+    let ctype = match name.as_str() {
+        "ca.crt" => "application/x-x509-ca-cert",
+        "ca.pem" => "application/x-pem-file",
+        "printers.pfx" => "application/x-pkcs12",
+        _ => return Err(AppError::NotFound),
+    };
+    let bytes = tokio::fs::read(cert_path(&state, &name)).await.map_err(|_| AppError::NotFound)?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, ctype.to_string()),
+            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\"")),
+            (header::CACHE_CONTROL, "no-store".to_string()),
+        ],
+        bytes,
+    )
+        .into_response())
 }

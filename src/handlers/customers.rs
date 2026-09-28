@@ -247,7 +247,7 @@ struct DetailPage {
     note: String,
     member: bool,
     created: String,
-    discounts: Vec<(String, String, String, String)>, // desc, percent, status, dates
+    discounts: Vec<(i64, String, String, String, String)>, // id, desc, percent, status, dates
     /// id, number, date, total, items summary
     purchases: Vec<(i64, String, String, String, String)>,
     total_spent: String,
@@ -277,9 +277,9 @@ pub async fn detail(
         return Err(AppError::NotFound);
     };
 
-    let discounts: Vec<(String, Decimal, String, chrono::DateTime<chrono::Utc>, Option<chrono::DateTime<chrono::Utc>>, Option<chrono::DateTime<chrono::Utc>>)> =
+    let discounts: Vec<(i64, String, Decimal, String, chrono::DateTime<chrono::Utc>, Option<chrono::DateTime<chrono::Utc>>, Option<chrono::DateTime<chrono::Utc>>)> =
         sqlx::query_as(
-            "SELECT description, percent, status::text, earned_at, used_at, expires_at
+            "SELECT id, description, percent, status::text, earned_at, used_at, expires_at
              FROM customer_discounts WHERE customer_id = $1 ORDER BY id DESC LIMIT 50",
         )
         .bind(id)
@@ -346,7 +346,7 @@ pub async fn detail(
         created: created.with_timezone(&Zagreb).format("%d.%m.%Y.").to_string(),
         discounts: discounts
             .into_iter()
-            .map(|(d, p, st, earned, used, expires)| {
+            .map(|(did, d, p, st, earned, used, expires)| {
                 let now = chrono::Utc::now();
                 let expired = expires.map(|e| e < now).unwrap_or(false) && st != "used";
                 let status_hr = match st.as_str() {
@@ -361,7 +361,7 @@ pub async fn detail(
                     (None, Some(e)) => format!("vrijedi do {}", e.with_timezone(&Zagreb).format("%d.%m.%Y.")),
                     (None, None) => format!("od {}", earned.with_timezone(&Zagreb).format("%d.%m.%Y.")),
                 };
-                (d, format!("{}%", p.normalize()), status_hr.to_string(), dates)
+                (did, d, p.normalize().to_string(), status_hr.to_string(), dates)
             })
             .collect(),
         purchases: purchases
@@ -504,5 +504,66 @@ pub async fn add_discount(
     .bind(expires)
     .execute(&state.pool)
     .await?;
+    Ok(Redirect::to(&format!("/customers/{id}")))
+}
+
+#[derive(Deserialize)]
+pub struct DiscountEditForm {
+    /// "save" (new percent) or "delete".
+    pub action: String,
+    #[serde(default)]
+    pub percent: String,
+}
+
+/// Change the percentage of an unused discount row (e.g. the permanent Loyalty
+/// 10 % → 20 % for a favoured customer) or remove it. Used rows are frozen —
+/// they document a receipt. wshp allowed exactly this on its loyalty page.
+pub async fn edit_discount(
+    State(state): State<AppState>,
+    s: Session,
+    Path((id, did)): Path<(i64, i64)>,
+    Form(f): Form<DiscountEditForm>,
+) -> AppResult<impl IntoResponse> {
+    s.require(s.role.can_manage_catalog())?;
+    let row: Option<(String,)> = sqlx::query_as(
+        "SELECT d.status::text FROM customer_discounts d
+         JOIN customers c ON c.id = d.customer_id
+         WHERE d.id = $1 AND d.customer_id = $2 AND c.brand_id = $3",
+    )
+    .bind(did)
+    .bind(id)
+    .bind(s.brand_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let Some((status,)) = row else {
+        return Err(AppError::NotFound);
+    };
+    if status == "used" {
+        return Err(AppError::Bad("Iskorišteni popust se ne može mijenjati.".into()));
+    }
+    match f.action.as_str() {
+        "delete" => {
+            sqlx::query("DELETE FROM customer_discounts WHERE id = $1")
+                .bind(did)
+                .execute(&state.pool)
+                .await?;
+        }
+        _ => {
+            let percent: Decimal = f
+                .percent
+                .trim()
+                .replace(',', ".")
+                .parse()
+                .map_err(|_| AppError::Bad("Neispravan postotak.".into()))?;
+            if percent <= Decimal::ZERO || percent > Decimal::from(100) {
+                return Err(AppError::Bad("Postotak mora biti između 0 i 100.".into()));
+            }
+            sqlx::query("UPDATE customer_discounts SET percent = $2 WHERE id = $1")
+                .bind(did)
+                .bind(percent)
+                .execute(&state.pool)
+                .await?;
+        }
+    }
     Ok(Redirect::to(&format!("/customers/{id}")))
 }

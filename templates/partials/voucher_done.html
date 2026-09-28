@@ -1,5 +1,7 @@
 <div style="text-align:center;padding:.5rem 0" id="checkout-done">
-  <h2>🎁 Poklon bon {{ display_number }}</h2>
+  {#- The sell dialog closes on success; say so out loud as well (the cashier is looking at the printer). -#}
+  <script>if (window.showToast) showToast('Poklon bon {{ display_number }} izdan — {{ amount }} €', 5000);</script>
+  <h2 style="display:flex;align-items:center;justify-content:center;gap:.5rem"><svg class="ic"><use href="#i-gift"/></svg> Poklon bon {{ display_number }}</h2>
   <p class="sum" style="font-size:1.6rem;font-weight:800">{{ amount }} €</p>
   <p class="mono" style="font-size:1.25rem;letter-spacing:.08em">{{ code_fmt }}</p>
   <p class="muted">vrijedi do {{ valid_until }} · izdavatelj {{ issuer }} · {{ status }}</p>
@@ -9,14 +11,14 @@
     Račun se izdaje pri korištenju bona.</p>
   <div class="toolbar" style="justify-content:center;margin-top:1rem">
     {{ print_html|safe }}
-    <a class="btn secondary" href="/bonovi/{{ id }}/pdf" target="_blank">📄 PDF bona</a>
+    <a class="btn secondary" href="/bonovi/{{ id }}/pdf" target="_blank"><svg class="ic"><use href="#i-file"/></svg> PDF bona</a>
     <a class="btn secondary" href="/bonovi/{{ id }}">Detalji</a>
-    <button class="btn" type="button" hx-post="/pos/cart" hx-vals='{"op":"clear","cart":"[]"}' hx-target="#cart-panel">➕ Novi račun</button>
+    <button class="btn" type="button" hx-post="/pos/cart" hx-vals='{"op":"clear","cart":"[]"}' hx-target="#cart-panel"><svg class="ic"><use href="#i-plus"/></svg> Novi račun</button>
   </div>
   {% if mail_configured %}
   <form style="margin-top:.8rem;justify-content:center" class="form-row" hx-post="/bonovi/{{ id }}/email" hx-target="#voucher-email-result">
     <input name="to" type="email" placeholder="e-mail kupca" value="{{ email_to }}" style="max-width:240px">
-    <button class="btn secondary sm" type="submit">📧 Pošalji PDF</button>
+    <button class="btn secondary sm" type="submit"><svg class="ic"><use href="#i-mail"/></svg> Pošalji PDF</button>
   </form>
   <div id="voucher-email-result"></div>
   {% endif %}

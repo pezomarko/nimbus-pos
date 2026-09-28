@@ -2,11 +2,11 @@
 {% block title %}Web narudžbe — Nimbus POS{% endblock %}
 {% block content %}
 <div class="page-head">
-  <div><h1>Web narudžbe</h1><div class="sub">Plaćene narudžbe sa studiomarcela.hr/shop — kupac preuzima u salonu. „Preuzeto" skida robu sa zalihe; „Otkaži" samo oslobađa rezervaciju (povrat novca radi se u Stripeu).</div></div>
+  <div><h1>Web narudžbe</h1><div class="sub">Plaćene narudžbe sa studiomarcela.hr/shop — kupac preuzima u salonu. Listić „Rezervacija web narudžbe” ispisuje se na pisaču salona čim narudžba stigne; kupac preuzima uz kod narudžbe iz potvrde ili osobnu iskaznicu. „Preuzeto" skida robu sa zalihe; „Otkaži" samo oslobađa rezervaciju (povrat novca radi se u Stripeu).</div></div>
 </div>
 
 <div class="card">
-  <form class="toolbar" method="get" action="/web-narudzbe" style="margin-bottom:.75rem">
+  <form class="toolbar" method="get" action="/web-narudzbe" style="margin-bottom:.75rem;flex-wrap:wrap;gap:.5rem">
     <select name="office" style="width:auto" onchange="this.form.submit()">
       <option value="" {% if office == "" %}selected{% endif %}>{{ s.office_name }} (moj salon)</option>
       <option value="all" {% if office == "all" %}selected{% endif %}>Svi saloni</option>
@@ -16,8 +16,14 @@
       <option value="" {% if show == "" %}selected{% endif %}>Čekaju preuzimanje</option>
       <option value="done" {% if show == "done" %}selected{% endif %}>+ preuzete / otkazane (60 dana)</option>
     </select>
-    <noscript><button class="btn secondary" type="submit">Prikaži</button></noscript>
+    <span style="display:inline-flex;gap:.35rem;align-items:center">
+      <input type="search" id="wo-ref" name="ref" value="{{ hl }}" placeholder="Kod narudžbe (SM…)" style="width:13rem" autocomplete="off" onsearch="this.form.submit()">
+      <button class="btn secondary" type="submit">Nađi</button>
+      <button class="btn secondary" type="button" onclick="nimbusQrScan('wo-ref')" title="Skeniraj QR s listića ili s kupčeve potvrde">📷 Skeniraj</button>
+    </span>
   </form>
+
+  {% if not_found %}<p class="badge warn" style="margin-bottom:.75rem">Narudžba „{{ hl }}” nije pronađena (provjerite kod ili je starija od 60 dana).</p>{% endif %}
 
   {% if open.is_empty() %}
   <p class="muted">Nema narudžbi koje čekaju preuzimanje.</p>
@@ -27,15 +33,19 @@
     <thead><tr><th>Narudžba</th><th>Kupac</th><th>Stavke</th><th>Salon</th><th class="num">Iznos</th><th></th></tr></thead>
     <tbody>
     {% for w in open %}
-    <tr>
-      <td><strong>{{ w.order_ref }}</strong><div class="muted">{{ w.created }}</div>{% if w.transfer_needed %}<span class="badge warn" title="Neka stavka nije bila na zalihi ovog salona — treba prijenos iz drugog salona">prijenos</span>{% endif %}</td>
+    <tr{% if w.hl %} class="hl" id="wo-hl"{% endif %}>
+      <td><strong>{{ w.order_ref }}</strong><div class="muted">{{ w.created }}</div>{% if w.transfer_needed %}<span class="badge warn" title="Neka stavka nije bila na zalihi ovog salona — treba prijenos iz drugog salona">prijenos</span>{% endif %}{% if !w.slip.is_empty() %}<div class="muted" style="font-size:.8rem">🖨️ {{ w.slip }}</div>{% endif %}</td>
       <td>{{ w.customer }}<div class="muted">{% if !w.phone.is_empty() %}<a href="tel:{{ w.phone }}">{{ w.phone }}</a>{% endif %}{% if !w.email.is_empty() %} · {{ w.email }}{% endif %}</div>{% if !w.note.is_empty() %}<div class="muted">„{{ w.note }}"</div>{% endif %}</td>
       <td>{% for l in w.lines %}<div>{{ l.qty }} × {{ l.name }}{% if !l.at_office %} <span class="badge warn">nije na zalihi ovdje</span>{% endif %}</div>{% endfor %}</td>
       <td>{{ w.office }}</td>
       <td class="num">{{ w.total }} €</td>
       <td class="num" style="white-space:nowrap">
-        {% if s.role.can_sell() %}<form method="post" action="/web-narudzbe/{{ w.id }}/pickup" style="display:inline" onsubmit="return confirm('Kupac je preuzeo robu? Zaliha se skida u ovom salonu.')"><input type="hidden" name="office" value="{{ office }}"><button class="btn" type="submit">Preuzeto</button></form>{% endif %}
+        {% if s.role.can_sell() %}<form method="post" action="/web-narudzbe/{{ w.id }}/pickup" style="display:inline" onsubmit="return confirm('Kupac je preuzeo robu? Provjerite kod narudžbe iz potvrde ili osobnu iskaznicu. Zaliha se skida u ovom salonu.')"><input type="hidden" name="office" value="{{ office }}"><button class="btn" type="submit">Preuzeto</button></form>{% endif %}
         {% if s.role.can_admin_company() %}<form method="post" action="/web-narudzbe/{{ w.id }}/cancel" style="display:inline" onsubmit="return confirm('Otkazati narudžbu? Rezervacija se oslobađa; povrat novca napravite u Stripeu.')"><input type="hidden" name="office" value="{{ office }}"><button class="btn secondary" type="submit">Otkaži</button></form>{% endif %}
+        <div style="margin-top:.35rem;display:flex;gap:.35rem;justify-content:flex-end;flex-wrap:wrap">
+          {{ w.buttons|safe }}
+          <a class="btn secondary" href="/web-narudzbe/{{ w.id }}/slip" target="_blank" rel="noopener" hx-boost="false" title="Listić kao stranica (za pregled ili ispis iz preglednika)">Listić</a>
+        </div>
       </td>
     </tr>
     {% endfor %}
@@ -52,7 +62,7 @@
     <thead><tr><th>Narudžba</th><th>Kupac</th><th>Stavke</th><th>Salon</th><th class="num">Iznos</th><th>Status</th></tr></thead>
     <tbody>
     {% for w in done %}
-    <tr class="muted">
+    <tr class="muted{% if w.hl %} hl{% endif %}"{% if w.hl %} id="wo-hl"{% endif %}>
       <td><strong>{{ w.order_ref }}</strong><div>{{ w.created }}</div></td>
       <td>{{ w.customer }}<div>{{ w.phone }}</div></td>
       <td>{% for l in w.lines %}<div>{{ l.qty }} × {{ l.name }}</div>{% endfor %}</td>
@@ -67,4 +77,13 @@
   {% endif %}
   {% endif %}
 </div>
+<script>
+  // A scan fills #wo-ref and fires 'search' → the form submits; a ?ref= hit scrolls to its row.
+  (function () {
+    var hl = document.getElementById('wo-hl');
+    if (hl) setTimeout(function () { hl.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, 50);
+    var inp = document.getElementById('wo-ref');
+    if (inp) inp.addEventListener('search', function () { if (inp.value) inp.form.submit(); });
+  })();
+</script>
 {% endblock %}

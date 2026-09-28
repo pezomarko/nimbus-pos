@@ -104,7 +104,7 @@ async fn main_fragment(state: &AppState, s: &Session, q: ListQuery) -> AppResult
          FROM office_products op
          JOIN products p ON p.id = op.product_id
          JOIN offices o ON o.id = op.office_id
-         LEFT JOIN price_list_items pli ON pli.price_list_id = o.price_list_id AND pli.product_id = p.id
+         LEFT JOIN office_price_items pli ON pli.office_id = o.id AND pli.product_id = p.id
          WHERE op.office_id = $1 AND op.active AND p.active AND NOT p.is_service
            AND ($2 = '' OR p.name ILIKE '%' || $2 || '%' OR p.barcode = $2)
            AND (NOT $3 OR (op.desired_stock > 0 AND op.stock < op.desired_stock))

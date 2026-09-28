@@ -17,11 +17,11 @@
     <input id="voucher-use" inputmode="decimal" value="{{ suggested_raw }}" data-total="{{ total_raw }}" oninput="nimbusVoucherCalc()" autocomplete="off"></label>
   <p style="margin:.3rem 0 .6rem">Ostatak za platiti: <strong><span id="voucher-rest">—</span> €</strong></p>
   <div id="voucher-split" class="pay-buttons" hidden>
-    <button class="btn success" type="button" onclick="nimbusVoucherApply('cash')">💶 Ostatak gotovina</button>
-    <button class="btn" type="button" onclick="nimbusVoucherApply('card')">💳 Ostatak kartica</button>
+    <button class="btn success" type="button" onclick="nimbusVoucherApply('cash')"><svg class="ic"><use href="#i-banknote"/></svg> Ostatak gotovina</button>
+    <button class="btn" type="button" onclick="nimbusVoucherApply('card')"><svg class="ic"><use href="#i-card"/></svg> Ostatak kartica</button>
   </div>
   <div id="voucher-full" hidden>
-    <button class="btn success lg" type="button" style="width:100%" onclick="nimbusVoucherApply('other')">🎁 Plati bonom</button>
+    <button class="btn success lg" type="button" style="width:100%" onclick="nimbusVoucherApply('other')"><svg class="ic"><use href="#i-gift"/></svg> Plati bonom</button>
   </div>
   <script>nimbusVoucherCalc();</script>
 </div>

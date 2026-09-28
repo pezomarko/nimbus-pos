@@ -12,6 +12,7 @@ pub mod orders;
 pub mod pos;
 pub mod pricelists;
 pub mod print;
+pub mod print_queue;
 pub mod printer;
 pub mod products;
 pub mod register;

@@ -2,7 +2,7 @@
 {% block title %}Cjenici — Nimbus POS{% endblock %}
 {% block content %}
 <div class="page-head"><div><h1>Cjenici</h1><div class="sub">{{ s.brand_name }}</div></div></div>
-<p class="muted">Cjenik određuje ponudu i cijene: u POS-u poslovnice prikazuju se samo proizvodi koji su u njezinu cjeniku. Više poslovnica može dijeliti isti cjenik — promjena vrijedi za sve njih odmah. Poslovnica bez cjenika nudi sve proizvode po osnovnim cijenama.{% if is_admin %} Kao administrator ovdje upravljate svim brandovima — nije potrebno mijenjati poslovnicu.{% endif %}</p>
+<p class="muted">Cjenik određuje ponudu i cijene: u POS-u poslovnice prikazuju se samo proizvodi koji su u njezinu cjeniku. Više poslovnica može dijeliti isti cjenik — promjena vrijedi za sve njih odmah. Poslovnica bez cjenika nudi sve proizvode po osnovnim cijenama. <strong>Dodatni cjenik</strong> se nadovezuje na osnovni: ponuda je unija oba, a za proizvod koji je u oba vrijedi cijena iz dodatnog (npr. svi saloni dijele „Cjenik Studio Marcela”, Dubrovnik uz njega ima „Dubrovnik – MODERNI”).{% if is_admin %} Kao administrator ovdje upravljate svim brandovima — nije potrebno mijenjati poslovnicu.{% endif %}</p>
 
 {% for sec in sections %}
 {% if is_admin %}<h2 style="margin-top:1.2rem">🏢 {{ sec.brand_name }}</h2>{% endif %}
@@ -10,7 +10,7 @@
   <div class="card">
     <h2>Poslovnice → cjenik</h2>
     <table class="data">
-      <thead><tr><th>Poslovnica</th><th>Cjenik</th><th></th></tr></thead>
+      <thead><tr><th>Poslovnica</th><th>Osnovni cjenik</th><th>Dodatni cjenik</th><th></th></tr></thead>
       <tbody>
         {% for o in sec.offices %}
         <tr>
@@ -27,10 +27,22 @@
               </select>
             </form>
           </td>
+          <td>
+            <form>
+              <select name="price_list_id"
+                      hx-post="/pricelists/assign" hx-vals='{"office_id":{{ o.id }},"kind":"extra"}'
+                      hx-include="this" hx-trigger="change" hx-target="next .assign-state">
+                <option value="">— nema —</option>
+                {% for l in sec.lists %}
+                <option value="{{ l.id }}" {% if o.extra_list_id.unwrap_or(-1) == l.id %}selected{% endif %}>{{ l.name }}</option>
+                {% endfor %}
+              </select>
+            </form>
+          </td>
           <td class="assign-state"></td>
         </tr>
         {% endfor %}
-        {% if sec.offices.is_empty() %}<tr><td colspan="3" class="muted">Nema aktivnih poslovnica.</td></tr>{% endif %}
+        {% if sec.offices.is_empty() %}<tr><td colspan="4" class="muted">Nema aktivnih poslovnica.</td></tr>{% endif %}
       </tbody>
     </table>
   </div>

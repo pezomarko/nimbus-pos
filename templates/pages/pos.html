@@ -1,7 +1,7 @@
 {% extends "shell.html" %}
 {% block title %}Kasa — Nimbus POS{% endblock %}
 {% block content %}
-<div class="pos-layout" id="pos-layout" data-voucher-prefix="{{ voucher_prefix }}" data-g="{{ g }}">
+<div class="pos-layout" id="pos-layout" data-voucher-prefix="{{ voucher_prefix }}" data-g="{{ g }}" data-epos-addr="{{ epos_addr }}">
   <section class="pos-main">
     <div class="pos-toolbar">
       <label class="pos-search">
@@ -14,8 +14,8 @@
         <button class="btn secondary sm" type="button" onclick="document.getElementById('new-item-dialog').showModal()">
           <svg class="ic"><use href="#i-plus"/></svg> Ručni unos</button>
         <button class="btn secondary sm" type="button" title="Prodaja poklon bona (izdaje tvrtka ove blagajne)"
-                onclick="document.getElementById('voucher-sell-dialog').showModal()">
-          <svg class="ic"><use href="#i-gift"/></svg> Prodaja bona</button>
+                onclick="nimbusVoucherSellOpen()">
+          <svg class="ic"><use href="#i-gift"/></svg> Poklon bon</button>
       </div>
     </div>
     <div class="pos-chips" id="pos-chips">
@@ -54,44 +54,83 @@
   </aside>
 </div>
 
-<dialog id="voucher-sell-dialog" class="dlg-dismiss">
-  <form hx-post="/vouchers/sell" hx-target="#cart-panel" style="width:min(400px,100%)"
-        hx-on::after-request="if(event.detail.successful){this.reset();this.elements['token'].value=crypto.randomUUID();document.getElementById('voucher-sell-dialog').close()}">
+<dialog id="voucher-sell-dialog" class="dlg-dismiss" onclose="nimbusVoucherSellReset()">
+  {#- Till sale of a poklon bon: amount → (scan a loyalty card) → cash/card. Everything
+      else (recipient, message, e-mail, buyer) is optional and folded away. The
+      after-request guard matters: the card search inside the form also fires
+      htmx:afterRequest and must not reset/close the dialog. -#}
+  <form id="voucher-sell-form" hx-post="/vouchers/sell" hx-trigger="submit[nimbusVoucherSellReady()]" hx-target="#cart-panel" style="width:min(440px,100%)"
+        data-issuer="{{ s.company_name }}"
+        onsubmit="if(!nimbusVoucherSellReady()){event.preventDefault()}"
+        hx-on::after-request="if(event.detail.elt!==this)return;if(event.detail.successful){this.reset();nimbusVoucherHolder('sell',0,'','');this.elements['token'].value=crypto.randomUUID();nimbusVoucherSellBack();document.getElementById('voucher-sell-dialog').close()}else{nimbusVoucherSellBack()}">
     <input type="hidden" name="token" value="{{ voucher_token }}">
-    <h3 style="margin-top:0">🎁 Prodaja poklon bona</h3>
-    <p class="muted" style="margin-top:0">Izdavatelj: <strong>{{ s.company_name }}</strong> · vrijedi u svim salonima. Nije račun — bez PDV-a i fiskalizacije; račun se izdaje pri korištenju.</p>
-    <div class="quick-cash" style="margin-bottom:.4rem">
+    {#- Payment lands here from the confirmation step; the cash/card buttons only open that step. -#}
+    <input type="hidden" name="payment" id="sell-payment" value="">
+    <h3 style="margin-top:0;display:flex;align-items:center;gap:.5rem"><svg class="ic"><use href="#i-gift"/></svg> Poklon bon</h3>
+    <p class="muted" style="margin:0 0 .4rem">Izdaje <strong>{{ s.company_name }}</strong> · vrijedi u svim salonima · račun se izdaje tek pri korištenju.</p>
+    <div id="voucher-sell-steps">
+
+    <div class="sell-step"><span class="sell-step-n">1</span><span>Iznos</span></div>
+    <div class="quick-cash" style="margin:.2rem 0 .4rem">
       <button type="button" class="btn secondary" onclick="nimbusVoucherAmount(30)">30</button>
       <button type="button" class="btn secondary" onclick="nimbusVoucherAmount(50)">50</button>
       <button type="button" class="btn secondary" onclick="nimbusVoucherAmount(80)">80</button>
       <button type="button" class="btn secondary" onclick="nimbusVoucherAmount(100)">100</button>
       <button type="button" class="btn secondary" onclick="nimbusVoucherAmount(150)">150</button>
     </div>
-    <div class="form-row">
-      <label class="field"><span>Iznos € *</span><input id="voucher-sell-amount" name="amount" inputmode="decimal" required placeholder="50,00" autocomplete="off"></label>
-      <label class="field"><span>Za uslugu (opc.)</span><input name="label" maxlength="60" placeholder="npr. Hair Filler tretman" autocomplete="off"></label>
-    </div>
-    <div class="form-row">
-      <label class="field"><span>Za koga</span><input name="recipient_name" maxlength="80" autocomplete="off"></label>
-      <label class="field"><span>Poruka</span><input name="message" maxlength="120" autocomplete="off"></label>
-    </div>
-    <div class="form-row">
-      <label class="field"><span>Kupac (ime)</span><input name="buyer_name" maxlength="80" autocomplete="off"></label>
-      <label class="field"><span>E-mail kupca (PDF)</span><input name="buyer_email" type="email" maxlength="120" autocomplete="off"></label>
-    </div>
+    <label class="field"><span>Iznos € *</span>
+      <input id="voucher-sell-amount" name="amount" inputmode="decimal" required placeholder="50,00" autocomplete="off"
+             onkeydown="if(event.key==='Enter'){event.preventDefault();document.getElementById('sell-holder-q').focus()}"></label>
+
+    <div class="sell-step"><span class="sell-step-n">2</span><span>Loyalty kartica</span><span class="sell-step-hint">nova ili postojeća · bez kartice = papirnati bon / PDF</span></div>
     <input type="hidden" name="holder_customer_id" id="sell-holder-id" value="">
     <input type="hidden" name="card_uid" id="sell-card-uid" value="">
-    <label class="field"><span>Na loyalty karticu (osoba koja će bon koristiti — opcionalno)</span>
-      <input id="sell-holder-q" name="holder_q" placeholder="skeniraj karticu ili upiši ime…" autocomplete="off"
-             hx-get="/vouchers/customer" hx-vals='{"target":"sell"}' hx-trigger="input changed delay:300ms, search" hx-target="#sell-holder-results"></label>
-    <div id="sell-holder-results"></div>
-    <p id="sell-holder-name" class="muted" style="margin:.2rem 0 .4rem"></p>
-    <div class="pay-buttons" style="margin-top:.6rem">
-      <button class="btn success lg" type="submit" name="payment" value="cash">💶 Gotovina</button>
-      <button class="btn lg" type="submit" name="payment" value="card">💳 Kartica</button>
+    <div class="cart-customer-search" id="sell-holder-box">
+      <svg class="ic"><use href="#i-scan"/></svg>
+      <input type="search" id="sell-holder-q" name="holder_q" placeholder="Skeniraj karticu ili upiši ime kupca…" autocomplete="off"
+             hx-get="/vouchers/customer" hx-vals='{"target":"sell"}' hx-trigger="input changed delay:300ms, search" hx-target="#sell-holder-results"
+             onkeydown="if(event.key==='Enter'){event.preventDefault();htmx.trigger(this,'search')}">
+      <button class="btn ghost icon qr-btn" type="button" title="Skeniraj karticu kamerom" aria-label="Skeniraj karticu kamerom" onclick="nimbusQrScan('sell-holder-q')"><svg class="ic"><use href="#i-camera"/></svg></button>
+      <div id="sell-holder-results"></div>
+    </div>
+    <p id="sell-holder-name" class="sell-holder-picked" hidden><svg class="ic"><use href="#i-check"/></svg><span></span>
+      <button type="button" class="btn ghost icon sm" title="Ukloni karticu" aria-label="Ukloni karticu" onclick="nimbusVoucherHolder('sell',0,'','')"><svg class="ic"><use href="#i-x"/></svg></button></p>
+
+    <details class="sell-more">
+      <summary>Više: za koga, poruka, e-mail za PDF…</summary>
+      <div class="form-row">
+        <label class="field"><span>Za koga</span><input name="recipient_name" maxlength="80" autocomplete="off"></label>
+        <label class="field"><span>Poruka</span><input name="message" maxlength="120" autocomplete="off"></label>
+      </div>
+      <div class="form-row">
+        <label class="field"><span>Kupac (ime)</span><input name="buyer_name" maxlength="80" autocomplete="off"></label>
+        <label class="field"><span>E-mail kupca (šalje PDF)</span><input name="buyer_email" type="email" maxlength="120" autocomplete="off"></label>
+      </div>
+      <label class="field"><span>Namjena (samo tekst na bonu — bon vrijedi za sve usluge)</span><input name="label" maxlength="60" placeholder="npr. za tretman" autocomplete="off"></label>
+    </details>
+
+    <div class="sell-step"><span class="sell-step-n">3</span><span>Naplata</span></div>
+    <div class="pay-buttons">
+      <button class="btn success lg" type="button" onclick="nimbusVoucherConfirm('cash')"><svg class="ic"><use href="#i-banknote"/></svg> Gotovina</button>
+      <button class="btn lg" type="button" onclick="nimbusVoucherConfirm('card')"><svg class="ic"><use href="#i-card"/></svg> Kartica</button>
     </div>
     <div style="display:flex;justify-content:flex-end;margin-top:.6rem">
       <button class="btn secondary" type="button" onclick="document.getElementById('voucher-sell-dialog').close()">Odustani</button>
+    </div>
+    </div>
+
+    {#- Step 4: what is about to happen, in plain words, before anything is written. -#}
+    <div id="voucher-sell-confirm" hidden>
+      <div class="sell-step"><span class="sell-step-n">4</span><span>Provjera prije izdavanja</span></div>
+      <div id="voucher-sell-summary" class="sell-summary"></div>
+      <p class="muted" style="margin:.5rem 0 0;font-size:.8rem">Htjeli ste <em>naplatiti uslugu</em> bonom? Odustanite i skenirajte karticu ili kod bona u košarici (gumb „Bon“).</p>
+      <div style="margin-top:.6rem">
+        <button class="btn success lg" type="button" id="voucher-sell-go" style="width:100%;justify-content:center" onclick="nimbusVoucherSellGo()"><svg class="ic"><use href="#i-check"/></svg> <span>Potvrdi — izdaj bon</span></button>
+      </div>
+      <div style="display:flex;justify-content:space-between;margin-top:.6rem">
+        <button class="btn secondary" type="button" onclick="nimbusVoucherSellBack()">← Natrag</button>
+        <button class="btn secondary" type="button" onclick="document.getElementById('voucher-sell-dialog').close()">Odustani</button>
+      </div>
     </div>
   </form>
 </dialog>
@@ -149,4 +188,9 @@
     </div>
   </form>
 </dialog>
+{#- ePOS registers: probe the printer certificate from this browser at most every
+    30 min (print.js), so the 7-day Chrome exception expiring shows up as a banner
+    before the first customer, not as a failed receipt. Works on full loads
+    (print.js is deferred) and on boosted navigations (already loaded). -#}
+<script>if (typeof nimbusEposAutoProbe === 'function') nimbusEposAutoProbe(); else document.addEventListener('DOMContentLoaded', () => nimbusEposAutoProbe());</script>
 {% endblock %}

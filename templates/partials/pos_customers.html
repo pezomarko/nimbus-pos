@@ -1,11 +1,20 @@
 {% if !results.is_empty() %}
 <div class="card" style="padding:.5rem;margin-top:.4rem">
   {% for r in results %}
+  {% if r.0 == 0 %}
+  {#- A printed loyalty card nobody registered yet, carrying a poklon bon: pay with it. -#}
+  <button class="btn secondary sm" style="display:flex;width:100%;margin-bottom:.3rem;justify-content:space-between" type="button"
+          hx-post="/pos/cart" hx-vals='{"op":"recalc","card_uid":"{{ r.3 }}"}'
+          hx-include="#cart-form" hx-target="#cart-panel">
+    <span><svg class="ic"><use href="#i-card"/></svg> {{ r.1 }}</span><span class="muted">{{ r.2 }}</span>
+  </button>
+  {% else %}
   <button class="btn secondary sm" style="display:flex;width:100%;margin-bottom:.3rem;justify-content:space-between" type="button"
           hx-post="/pos/cart" hx-vals='{"op":"recalc","customer_id":{{ r.0 }}}'
           hx-include="#cart-form" hx-target="#cart-panel">
     <span>{{ r.1 }}</span><span class="muted">{{ r.2 }}</span>
   </button>
+  {% endif %}
   {% endfor %}
 </div>
 {% endif %}

@@ -181,7 +181,7 @@ rečenica „vrijedi u svim salonima Studio Marcela".
 | Kanal | Faza | Izdavatelj | Isprave |
 |---|---|---|---|
 | Kasa bilo kojeg salona — gotovina/kartica | 1 | **firma tog salona** | **Poklon bon** (80 mm ili PDF A4/e-mail) + **Potvrda o kupnji** (nefiskalna, `PB-n/gggg` u seriji te firme) |
-| Uplata na žiro (uplatnica/HUB3) | 1 | firma na čiji je račun uplaćeno | vlasnik iz stranice *Bonovi* → *Novi bon (uplata na račun)* nakon izvoda; bon e-mailom |
+| Uplata na žiro (uplatnica/HUB3) | 1 | firma na čiji je račun uplaćeno | vlasnik iz stranice *Bonovi* → *Bon plaćen na račun*: bez kvačice „uplata primljena“ bon je `pending` i kupcu ide **ponuda** (`/bonovi/{id}/ponuda.pdf`, HUB3, poziv HR00 = broj bona, rok 7 d; auto e-mail ako je upisan); nakon izvoda *Uplata primljena — aktiviraj* → bon e-mailom (17.9.2026) |
 | Tvrtka kupuje N bonova (npr. za zaposlenike) | 3 | Studio Marcela d.o.o., virman | **eRačun**: stavke „Poklon bon (višenamjenski vrijednosni kupon) PB-…", KPD 66.19.99, **bez PDV-a** (kategorija O, čl. 7.c ZPDV) |
 | Web (studiomarcela.hr) — kartica | 3 | Studio Marcela d.o.o. preko payment gatewaya | bon PDF e-mailom; 14 dana pravo odustanka |
 
@@ -247,7 +247,10 @@ ladice.
    tog izvođača (broj računa, datum, poslovnica, iznos), zbroj, provizija po
    ugovoru, PDV na proviziju (samo ako je izdavatelj u sustavu), **iznos za
    isplatu = neto iskorišteno − provizija (s PDV-om)**.
-2. Do 5. vlasnik pregleda i **zaključa** → obračun dobiva broj `NAM-n/gggg`
+2. Do 5. vlasnik pregleda i **zaključa** (od 15. 9. 2026. zaključavanje je
+   moguće tek nakon isteka mjeseca — par izdavatelj/izvođač ima jedan obračun
+   po mjesecu, pa bi ranije zaključavanje gurnulo kasnija iskorištenja u
+   sljedeći mjesec) → obračun dobiva broj `NAM-n/gggg`
    u seriji izdavatelja, transakcije se trajno vežu na obračun, automatski
    nastaje **B2B račun provizije** izdavatelja prema izvođaču i šalje se kao
    eRačun. PDF + CSV + HTML obračuna; PDF sadrži HUB3 2D kod za uplatu
@@ -857,6 +860,43 @@ na jednom računu. Legacy artikl „Poklon bon 50" u katalogu (naslijeđen iz
 wshp-a) treba deaktivirati — bon se više ne prodaje kao stavka računa.
 
 ---
+
+### 8.14 Kasa — pojednostavljeni tok (14. 9. 2026.)
+
+Pezo: „u salonu kupac traži bon — treba ga staviti na postojeću ili novu
+loyalty karticu i naplatiti gotovinom/karticom; klik, skeniraj, naplati."
+Pregled na testu pokazao je da je pozadina (izdavatelj = firma blagajne,
+`voucher_transactions` s firmom/poslovnicom/blagajnom/operaterom pri prodaji
+i pri svakom iskorištenju, `invoice_vouchers`, Promet/Namire) točna, ali je
+tok na kasi bio zakopan i dijelom pokvaren:
+
+- **Bug:** upis/sken kartice u dijalogu prodaje zatvarao je i resetirao
+  dijalog (htmx `afterRequest` pretrage kartice bubblao je do `hx-on` na
+  formi). Vezanje bona na karticu pri prodaji zato nije radilo.
+- **Bug:** u dijalogu plaćanja bonom istodobno su se vidjeli „Ostatak
+  gotovina/kartica" i „Plati bonom" (`.pay-buttons{display:grid}` jači od
+  `hidden`).
+- Prodaja = mali gumb u alatnoj traci + 9 polja; kartica zadnja i
+  „opcionalno". Plaćanje = ⋯ Ostalo → Poklon bon → kod → Provjeri → …;
+  pretraga kupca u košarici nije poznavala neregistrirane kartice s bonom.
+
+Napravljeno: pločica **Poklon bon** prva u gridu (svaki pregled, i pretraga
+„bon"), dijalog u 3 koraka (Iznos → Loyalty kartica [sken, kamera, točan sken
+se sam odabere, Enter ne šalje formu] → Gotovina/Kartica; ostalo pod „Više");
+u košarici pretraga kartice prepoznaje pool karticu s bonom i otvara plaćanje
+bonom, kupac sa saldom dobiva veliki gumb **Plati bonom · X €** iznad
+Gotovina/Kartica, gumb **Bon** uz „Ostalo" prima sken bona ili kartice u bilo
+kojem trenutku, sken QR-a kartice u tražilici proizvoda ide u pretragu
+kupca. Ikone SVG umjesto emojija, SW v59.
+
+**Dopuna istog dana (Pezo: „klik bojanje → sken kartice → za platiti 10 €“):**
+sken kartice u košarici (registrirane ili ne — `CartForm.card_uid`) automatski
+odbija bon (`holder_vouchers`, `use_voucher` checkbox za isključenje), košarica
+pokazuje „Poklon bon −X“ i podebljano „Za platiti“; potpuno pokriven račun ima
+jedan gumb „Izdaj račun · plaćeno bonom“ (način O), inače Gotovina/Kartica nose
+bon preko `data-voucher-*` na `#pos-total`. Pregled računa uvijek završava
+podebljanim okvirom „Za naplatu …“ = račun − bon + napojnica (nikad iznos bez
+napojnice). SW v60. Deploy TEST + PROD 14. 9. 2026.
 
 ## 9. Odluke
 

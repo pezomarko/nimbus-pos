@@ -1,0 +1,30 @@
+<div class="receipt">
+  <p class="c"><strong>STUDIO MARCELA</strong><br>{{ w.office }}</p>
+  <hr>
+  <p class="c" style="font-size:16px"><strong>{% if w.cancelled %}OTKAZANA WEB NARUDŽBA{% else %}REZERVACIJA WEB NARUDŽBE{% endif %}</strong></p>
+  <p class="c" style="font-size:20px;margin:6px 0"><strong>{{ w.order_ref }}</strong></p>
+  <hr>
+  <table>
+    <tr><td>Kupac</td><td class="r"><strong>{{ w.customer }}</strong></td></tr>
+    {% if !w.phone.is_empty() %}<tr><td>Mobitel</td><td class="r">{{ w.phone }}</td></tr>{% endif %}
+    <tr><td>Naručeno</td><td class="r">{{ w.created }}</td></tr>
+  </table>
+  {% if !w.note.is_empty() %}<p>Napomena kupca: „{{ w.note }}”</p>{% endif %}
+  <hr>
+  <table>
+    {% for l in w.lines %}
+    <tr><td><strong>{{ l.0 }} × {{ l.1 }}</strong>{% if !l.2 %}<br>! NIJE NA ZALIHI OVDJE — prijenos{% endif %}</td></tr>
+    {% endfor %}
+  </table>
+  <hr>
+  <table><tr><td><strong>Plaćeno online</strong></td><td class="r"><strong>{{ w.total }} EUR</strong></td></tr></table>
+  <hr>
+  {% if w.cancelled %}
+  <p><strong>Narudžba je otkazana.</strong> Ako je roba već pripremljena, vrati je na policu.</p>
+  {% else %}
+  {% if w.transfer_needed %}<p><strong>PRIJENOS: dio robe nije ovdje.</strong> Naruči prijenos iz drugog salona i javi kupcu kad stigne.</p>{% else %}<p><strong>Pripremi i odloži za kupca.</strong></p>{% endif %}
+  <p>Predaja uz KOD NARUDŽBE iz potvrde (e-mail / mobitel) ILI osobnu iskaznicu na ime kupca.</p>
+  <p>Pri predaji: POS → Web narudžbe → Preuzeto (skida zalihu).</p>
+  {% endif %}
+  {% if !qr_svg.is_empty() %}<div class="qr">{{ qr_svg|safe }}<br><small>Skeniraj = otvori narudžbu u POS-u</small></div>{% endif %}
+</div>

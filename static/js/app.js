@@ -4,14 +4,14 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js');
 }
 
-function showToast(msg) {
+function showToast(msg, ms) {
   const box = document.getElementById('toast');
   if (!box) return;
   const el = document.createElement('div');
   el.className = 't';
   el.textContent = msg;
   box.appendChild(el);
-  setTimeout(() => el.remove(), 3500);
+  setTimeout(() => el.remove(), ms || 3500);
 }
 
 document.addEventListener('toast', (e) => showToast(e.detail.value || e.detail));
@@ -157,6 +157,20 @@ function nimbusConfirmPay(method, partnerId, partnerName, voucher) {
   const d = document.getElementById('checkout-confirm');
   if (!d) return;
   const isPartner = method === 'partner';
+  const totalEl = document.getElementById('pos-total');
+  const total = parseFloat((totalEl && totalEl.dataset.total) || '0');
+  // Automatic poklon bon on the customer's/card's balance (cart option on):
+  // the plain Gotovina/Kartica buttons carry it; a fully covered sale is "O".
+  if (!voucher && !isPartner && totalEl && totalEl.dataset.voucherIds && parseFloat(totalEl.dataset.voucherAmount || '0') > 0) {
+    const amt = parseFloat(totalEl.dataset.voucherAmount);
+    voucher = {
+      ids: totalEl.dataset.voucherIds,
+      label: totalEl.dataset.voucherLabel || '',
+      amount: amt.toFixed(2),
+      remainder: Math.max(0, total - amt).toFixed(2),
+    };
+  }
+  if (voucher && parseFloat(voucher.remainder) <= 0.005 && (method === 'cash' || method === 'card')) method = 'other';
   document.getElementById('pay-method').value = isPartner ? 'transfer' : method;
   document.getElementById('pay-partner').value = isPartner ? partnerId : '';
   // Voucher legs are set only by nimbusVoucherApply; any other path clears them.
@@ -166,14 +180,15 @@ function nimbusConfirmPay(method, partnerId, partnerName, voucher) {
     vIds.value = voucher ? voucher.ids : '';
     vAmt.value = voucher ? voucher.amount : '';
   }
-  const labels = { cash: '💶 Gotovina', card: '💳 Kartica', transfer: '🏦 Transakcijski račun', other: '🎁 Poklon bon' };
+  const labels = { cash: 'Gotovina', card: 'Kartica', transfer: 'Transakcijski račun', other: 'Poklon bon' };
   document.getElementById('confirm-method').textContent =
-    isPartner ? '🤝 ' + partnerName : (voucher && method !== 'other' ? '🎁 Bon + ' + labels[method] : (labels[method] || method));
+    isPartner ? partnerName : (voucher && method !== 'other' ? 'Bon + ' + labels[method] : (labels[method] || method));
   const vRow = document.getElementById('confirm-voucher');
   const dueRow = document.getElementById('confirm-due');
   if (vRow && dueRow) {
     vRow.hidden = !voucher;
-    dueRow.hidden = !voucher;
+    // The remainder line only earns its place when a tip makes the charge differ from it.
+    dueRow.hidden = true;
     if (voucher) {
       document.getElementById('confirm-voucher-code').textContent = voucher.label;
       document.getElementById('confirm-voucher-amt').textContent = '−' + voucher.amount.replace('.', ',') + ' €';
@@ -205,16 +220,21 @@ function nimbusConfirmPay(method, partnerId, partnerName, voucher) {
         tip.toFixed(2).replace('.', ',') + ' €';
     }
   }
-  // Receipt + tip = the one amount keyed into the terminal / taken in cash.
+  // Receipt − bon + tip = the one amount keyed into the terminal / taken in
+  // cash. Always shown, bold: the cashier never has to add the tip themselves.
   if (chargeRow) {
-    chargeRow.hidden = !showTip;
-    if (showTip) {
-      const totalEl = document.getElementById('pos-total');
-      const due = parseFloat((totalEl && totalEl.dataset.total) || '0') - (voucher ? parseFloat(voucher.amount || '0') : 0) + tip;
-      document.getElementById('confirm-charge-label').textContent =
-        method === 'card' ? 'Za naplatu karticom' : (method === 'cash' ? 'Za naplatu gotovinom' : 'Za naplatu');
-      document.getElementById('confirm-charge-amt').textContent = due.toFixed(2).replace('.', ',') + ' €';
-    }
+    chargeRow.hidden = isPartner;
+    const due = total - (voucher ? parseFloat(voucher.amount || '0') : 0) + (showTip ? tip : 0);
+    let label = 'Za naplatu';
+    if (method === 'card') label = 'Za naplatu karticom';
+    else if (method === 'cash') label = 'Za naplatu gotovinom';
+    else if (method === 'transfer') label = 'Na transakcijski račun';
+    else if (method === 'other') label = showTip ? 'Za naplatu gotovinom (napojnica)' : 'Plaćeno bonom — ništa za naplatu';
+    if (showTip && method !== 'other') label += ' (račun + napojnica)';
+    if (showTip && voucher && dueRow) dueRow.hidden = false;
+    document.getElementById('confirm-charge-label').textContent = label;
+    document.getElementById('confirm-charge-amt').textContent = due.toFixed(2).replace('.', ',') + ' €';
+    chargeRow.classList.toggle('zero', due <= 0.005);
   }
   nimbusQuickCash(voucher, showTip ? tip : 0);
   document.getElementById('confirm-issue').textContent =
@@ -272,7 +292,104 @@ function nimbusCashChange() {
 // ---- poklon bon: sale dialog + payment by voucher ---------------------------
 function nimbusVoucherAmount(v) {
   const i = document.getElementById('voucher-sell-amount');
-  if (i) { i.value = String(v); i.focus(); }
+  if (i) { i.value = String(v); }
+  // Amount chosen → the scanner goes into the card field next.
+  const q = document.getElementById('sell-holder-q');
+  if (q) q.focus();
+}
+// Poklon bon sale dialog (tile / toolbar button): amount first.
+function nimbusVoucherSellOpen() {
+  const d = document.getElementById('voucher-sell-dialog');
+  if (!d) return;
+  if (!d.open) d.showModal();
+  const a = document.getElementById('voucher-sell-amount');
+  if (a) a.focus();
+}
+function nimbusVoucherSellReset() {
+  const f = document.getElementById('voucher-sell-form');
+  if (f) f.reset();
+  nimbusVoucherHolder('sell', 0, '', '');
+  nimbusVoucherSellBack();
+}
+// The form may only submit once a payment was confirmed on step 4 (the
+// cash/card buttons open that step; Enter in a text field must not skip it).
+function nimbusVoucherSellReady() {
+  const p = document.getElementById('sell-payment');
+  return !!(p && p.value);
+}
+function nimbusVoucherSellBack() {
+  const p = document.getElementById('sell-payment');
+  if (p) p.value = '';
+  const steps = document.getElementById('voucher-sell-steps');
+  const conf = document.getElementById('voucher-sell-confirm');
+  const go = document.getElementById('voucher-sell-go');
+  if (steps) steps.hidden = false;
+  if (conf) conf.hidden = true;
+  if (go) go.disabled = false;
+}
+function nimbusVoucherEsc(s) {
+  return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+// Step 4: spell out what the sale does (issuer, amount, card, money, slips)
+// and only then let the cashier issue the bon.
+function nimbusVoucherConfirm(pay) {
+  const f = document.getElementById('voucher-sell-form');
+  const amtEl = document.getElementById('voucher-sell-amount');
+  if (!f || !amtEl) return;
+  const amt = parseFloat((amtEl.value || '').trim().replace(/\./g, '').replace(',', '.').replace(/[^0-9.]/g, ''));
+  if (!(amt >= 10 && amt <= 1000)) {
+    amtEl.setCustomValidity('Iznos bona: 10,00 – 1.000,00 €');
+    amtEl.reportValidity();
+    setTimeout(() => amtEl.setCustomValidity(''), 2000);
+    amtEl.focus();
+    return;
+  }
+  const esc = nimbusVoucherEsc;
+  const eur = amt.toLocaleString('hr-HR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+  const issuer = f.dataset.issuer || '';
+  const holderId = parseInt(document.getElementById('sell-holder-id').value || '0', 10) || 0;
+  const uid = (document.getElementById('sell-card-uid').value || '').trim();
+  const holderSlot = document.querySelector('#sell-holder-name span');
+  const holder = ((holderSlot && holderSlot.textContent) || '').replace(/^Bon ide na karticu:\s*/, '').trim();
+  const email = (f.elements['buyer_email'].value || '').trim();
+  const recipient = (f.elements['recipient_name'].value || '').trim();
+  const buyer = (f.elements['buyer_name'].value || '').trim();
+  let card;
+  if (holderId > 0) {
+    card = '<b>Postojeća loyalty kartica</b> klijenta <b>' + esc(holder) + '</b> — bon se puni na tu karticu; troši se skeniranjem kartice u košarici.';
+  } else if (uid) {
+    card = '<b>Nova (neregistrirana) kartica ' + esc(uid) + '</b> iz serije tiskanih kartica — bon je na kartici, kupac je može registrirati poslije.';
+  } else {
+    card = '<b>Bez kartice</b> — papirnati bon s kodom na ispisu' + (email ? ' + PDF bona na <b>' + esc(email) + '</b>' : '') + '.';
+  }
+  const money = pay === 'cash'
+    ? 'Uzmite <b>' + eur + '</b> gotovine — ide u ladicu i u Blagajni se vodi kao „Poklon bon – gotovina“.'
+    : 'Naplatite <b>' + eur + '</b> na POS terminalu.';
+  const rows = [
+    ['Što', '<b>Novi poklon bon ' + eur + '</b>' + (recipient ? ' za <b>' + esc(recipient) + '</b>' : '') + (buyer ? ', kupuje ' + esc(buyer) : '') + '. Vrijedi 12 mjeseci u svim salonima, za sve usluge i proizvode.'],
+    ['Izdaje', '<b>' + esc(issuer) + '</b> (firma ove kase).'],
+    ['Kartica', card],
+    ['Naplata', money + ' <b>Fiskalni račun se NE izdaje</b> — bon nije račun; PDV i račun idu tek kad se bon iskoristi.'],
+    ['Ispis', 'Pisač ispisuje <b>2 trake</b>: <b>1. Potvrda ZA SALON</b> — potpišite i zadržite uz dnevni utržak · <b>2. Potvrda ZA KUPCA + bon</b> — dajte kupcu.'],
+  ];
+  const box = document.getElementById('voucher-sell-summary');
+  box.innerHTML = rows.map((r) => '<div class="sell-summary-row"><span>' + r[0] + '</span><span>' + r[1] + '</span></div>').join('');
+  const go = document.getElementById('voucher-sell-go');
+  const goLabel = go && go.querySelector('span');
+  if (goLabel) goLabel.textContent = 'Potvrdi — izdaj bon · ' + (pay === 'cash' ? 'Gotovina' : 'Kartica') + ' ' + eur;
+  go.dataset.pay = pay;
+  document.getElementById('voucher-sell-steps').hidden = true;
+  document.getElementById('voucher-sell-confirm').hidden = false;
+  go.focus();
+}
+function nimbusVoucherSellGo() {
+  const go = document.getElementById('voucher-sell-go');
+  const p = document.getElementById('sell-payment');
+  const f = document.getElementById('voucher-sell-form');
+  if (!go || !p || !f || !go.dataset.pay) return;
+  p.value = go.dataset.pay;
+  go.disabled = true;
+  if (window.htmx) htmx.trigger(f, 'submit');
 }
 function nimbusVoucherOpen(code) {
   const d = document.getElementById('voucher-dialog');
@@ -280,6 +397,9 @@ function nimbusVoucherOpen(code) {
   const input = document.getElementById('voucher-code-input');
   const result = document.getElementById('voucher-result');
   if (result) result.innerHTML = '';
+  // A card held by the cart (unregistered) is looked up like a scan.
+  const cardEl = document.getElementById('voucher-card-uid');
+  if (!code && cardEl && cardEl.dataset.uid) code = cardEl.dataset.uid;
   if (input) input.value = code || '';
   d.showModal();
   // A scanned code, or a customer already picked in the cart, looks up right away.
@@ -325,6 +445,12 @@ function nimbusVoucherApply(method) {
     remainder: remainder.toFixed(2),
   });
 }
+// A card scan that matched exactly one holder row is picked without another tap.
+document.addEventListener('htmx:afterSettle', (e) => {
+  const t = e.detail && e.detail.target;
+  const pick = t && t.querySelector && t.querySelector('[data-autopick]');
+  if (pick) pick.click();
+});
 // Customer picker in the sell / transfer / assign dialogs (loyalty card holder).
 function nimbusVoucherHolder(target, id, name, uid) {
   const idEl = document.getElementById(target + '-holder-id');
@@ -334,8 +460,12 @@ function nimbusVoucherHolder(target, id, name, uid) {
   const res = document.getElementById(target + '-holder-results');
   if (idEl) idEl.value = id > 0 ? id : '';
   if (uidEl) uidEl.value = uid || '';
-  if (nameEl) nameEl.textContent = '🎁 na kartici: ' + name + (uid ? ' (' + uid + ')' : '');
-  if (q) q.value = name;
+  const text = name ? 'Bon ide na karticu: ' + name + (uid && !name.includes(uid) ? ' (' + uid + ')' : '') : '';
+  if (nameEl) {
+    const slot = nameEl.querySelector('span');
+    if (slot) { slot.textContent = text; nameEl.hidden = !text; } else { nameEl.textContent = text ? '🎁 ' + text : ''; }
+  }
+  if (q) q.value = '';
   if (res) res.innerHTML = '';
 }
 // A scanned voucher code in the product search opens the voucher payment
@@ -346,7 +476,19 @@ document.addEventListener('keydown', (e) => {
   if (!(q instanceof HTMLInputElement) || q.name !== 'q') return;
   const layout = document.getElementById('pos-layout');
   const prefix = (layout && layout.dataset.voucherPrefix) || '';
-  const norm = (q.value || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
+  const raw = (q.value || '').trim();
+  // QR of a loyalty card (…/loyalty/UID) scanned into the product search → customer.
+  const card = raw.match(/\/loyalty\/([A-Za-z0-9]+)/);
+  if (card) {
+    e.preventDefault();
+    q.value = '';
+    const cq = document.getElementById('customer-q');
+    if (cq) { cq.value = card[1]; cq.dispatchEvent(new Event('search', { bubbles: true })); cq.focus(); }
+    else nimbusVoucherOpen(card[1]);
+    return;
+  }
+  const bon = raw.match(/\/bon\/([A-Za-z0-9-]+)/);
+  const norm = (bon ? bon[1] : raw).toUpperCase().replace(/[^0-9A-Z]/g, '');
   if (norm.length === prefix.length + 9 && norm.startsWith(prefix)) {
     e.preventDefault();
     q.value = '';

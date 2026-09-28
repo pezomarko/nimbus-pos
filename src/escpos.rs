@@ -513,6 +513,12 @@ pub struct SimpleDoc {
 }
 
 pub fn simple_doc_bytes(sd: &SimpleDoc, cfg: &PrinterCfg) -> Vec<u8> {
+    simple_doc_bytes_ext(sd, cfg, true)
+}
+
+/// `cut = false` ends the document with a short feed and no cut, so the
+/// next document printed in the same job stays on the same slip.
+pub fn simple_doc_bytes_ext(sd: &SimpleDoc, cfg: &PrinterCfg, cut: bool) -> Vec<u8> {
     let mut d = Doc::new(cfg);
     d.align(Align::Center).bold(true);
     d.line(&sd.title);
@@ -543,7 +549,12 @@ pub fn simple_doc_bytes(sd: &SimpleDoc, cfg: &PrinterCfg) -> Vec<u8> {
         d.rule();
         d.line(&sd.footer);
     }
-    d.finish(cfg)
+    if cut {
+        d.finish(cfg)
+    } else {
+        d.feed(2);
+        d.buf
+    }
 }
 
 /// Potvrda o napojnici: a short slip tying a tip to its receipt (printed
@@ -689,6 +700,87 @@ pub fn voucher_bytes(v: &VoucherSlip, cfg: &PrinterCfg) -> Vec<u8> {
     d.align(Align::Left).rule();
     for t in &v.terms {
         d.line(t);
+    }
+    d.finish(cfg)
+}
+
+// ---------- web shop pickup slip ----------
+
+/// "Rezervacija web narudžbe": printed in the pickup salon the moment the
+/// shop registers a paid order (or its cancellation), so the goods are packed
+/// before the customer walks in. The order code doubles as the pickup token
+/// (it is in the customer's confirmation e-mail); the QR opens the order in
+/// the POS so "Preuzeto" is one scan away.
+pub struct WebOrderSlip {
+    pub office: String,
+    pub order_ref: String,
+    pub created: String, // "22.09.2026. 10:15"
+    pub customer: String,
+    pub phone: String,
+    pub note: String,
+    /// qty, name, in stock at this office
+    pub lines: Vec<(i64, String, bool)>,
+    pub total: String, // "45,00"
+    pub transfer_needed: bool,
+    pub cancelled: bool,
+    pub qr_data: String,
+}
+
+pub fn web_order_slip_bytes(w: &WebOrderSlip, cfg: &PrinterCfg) -> Vec<u8> {
+    let mut d = Doc::new(cfg);
+    d.align(Align::Center).bold(true).line("STUDIO MARCELA").bold(false).line(&w.office).rule();
+    if w.cancelled {
+        d.size(0x11).bold(true).line("OTKAZANA").line("WEB NARUDŽBA").bold(false).size(0);
+    } else {
+        d.size(0x11).bold(true).line("REZERVACIJA").line("WEB NARUDŽBE").bold(false).size(0);
+    }
+    d.feed(1);
+    d.size(0x11).bold(true).line(&w.order_ref).bold(false).size(0);
+    d.feed(1);
+    d.align(Align::Left).rule();
+    d.kv("Kupac", &w.customer);
+    if !w.phone.is_empty() {
+        d.kv("Mobitel", &w.phone);
+    }
+    d.kv("Naručeno", &w.created);
+    if !w.note.is_empty() {
+        d.line("Napomena kupca:");
+        d.line(&format!("  {}", w.note));
+    }
+    d.rule();
+    for (qty, name, at_office) in &w.lines {
+        d.bold(true).line(&format!("{qty} x {name}")).bold(false);
+        if !at_office {
+            d.line("    ! NIJE NA ZALIHI OVDJE - prijenos");
+        }
+    }
+    d.rule();
+    d.kv_big("Plaćeno online", &format!("{} EUR", w.total));
+    d.rule();
+    if w.cancelled {
+        d.bold(true).line("Narudžba je otkazana.").bold(false);
+        d.line("Ako je roba već pripremljena,");
+        d.line("vrati je na policu.");
+    } else {
+        if w.transfer_needed {
+            d.bold(true).line("PRIJENOS: dio robe nije ovdje.").bold(false);
+            d.line("Naruči prijenos iz drugog salona");
+            d.line("i javi kupcu kad stigne.");
+        } else {
+            d.bold(true).line("Pripremi i odloži za kupca.").bold(false);
+        }
+        d.feed(1);
+        d.line("Predaja uz KOD NARUDŽBE iz");
+        d.line("potvrde (e-mail / mobitel) ILI");
+        d.line("osobnu iskaznicu na ime kupca.");
+        d.feed(1);
+        d.line("Pri predaji: POS > Web narudžbe");
+        d.line("> Preuzeto (skida zalihu).");
+    }
+    if !w.qr_data.is_empty() {
+        d.feed(1);
+        d.align(Align::Center).qr(&w.qr_data, 6);
+        d.line("Skeniraj = otvori narudžbu u POS-u").align(Align::Left);
     }
     d.finish(cfg)
 }

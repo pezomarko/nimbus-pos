@@ -4,3 +4,4 @@
 *.pfx
 *.jks
 /target-deploy
+printer-cert/

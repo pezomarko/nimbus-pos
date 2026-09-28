@@ -40,7 +40,7 @@
           Postavke pisača (Epson Web Config): <em>Print Settings → Printing Control → Print Speed</em> — Level1 (sporo) … Level10/13 (brzo); niža razina = tiši i uredniji ispis.
           <em>Secure Printing → Disable</em> za ePOS. Gumb <em>Set</em> sprema i sam ponovno pokreće pisač.</p>
         {% endif %}
-        {% if mode == "epos" %}<p class="muted" style="margin-bottom:0">Ispis šalje ovaj preglednik izravno na pisač u lokalnoj mreži. Ako ne prolazi: u web sučelju pisača isključite „Secure Printing" (ePOS-Print), a u ovom pregledniku jednom otvorite gornju https adresu i prihvatite certifikat — inače preglednik tiho odbija slanje.</p>{% endif %}
+        {% if mode == "epos" %}<p class="muted" style="margin-bottom:0">Ispis šalje ovaj preglednik izravno na pisač u lokalnoj mreži. Ako ne prolazi: u web sučelju pisača isključite „Secure Printing" (ePOS-Print) i pogledajte karticu <em>Certifikat pisača</em> dolje.</p>{% endif %}
         {% if mode == "webusb" %}<p class="muted" style="margin-bottom:0">Radi u Chromeu / Edgeu. Prvi ispis otvara izbornik USB uređaja — odaberite pisač, izbor se pamti.</p>{% endif %}
         {% if mode == "rawbt" %}<p class="muted" style="margin-bottom:0">Android: instalirajte aplikaciju RawBT i u njoj uparite Bluetooth (ili USB) pisač; gumb otvara RawBT s listićem.</p>{% endif %}
         {% if mode == "escpos_service" %}<p class="muted" style="margin-bottom:0">Isti način kao stari POS: telefon s aplikacijom „ESC/POS Print Service” i uparenim Bluetooth pisačem. Gumb otvara aplikaciju, ona dohvati račun s poslužitelja ({{ public_url }}) i ispiše ga. Ladica se ovim putem ne otvara.</p>{% endif %}
@@ -102,6 +102,70 @@
       {% endif %}
     </div>
   </div>
+
+  {% if mode == "epos" %}
+  <div class="card" id="epos-cert-card">
+    <h2>Certifikat pisača (ePOS)</h2>
+    <p class="muted">Ispis iz aplikacije ide preko <span class="mono">https://{{ printer_host }}</span>. Pisač tvornički ima <em>samopotpisani</em> certifikat, a preglednik ga pamti kao iznimku <strong>samo 7 dana i samo za taj preglednik</strong> (Chrome, Samsung Internet i instalirana aplikacija svaki za sebe). Zato ispis „sam od sebe" stane svakih tjedan dana.</p>
+    <div class="toolbar" style="margin-bottom:.5rem">
+      <button class="btn" type="button" onclick="nimbusEposCheck('{{ addr }}', this)">🔐 Provjeri certifikat</button>
+      <a class="btn secondary" href="https://{{ printer_host }}/cgi-bin/epos/service.cgi?devid=local_printer" target="_blank" rel="noopener" hx-boost="false" title="Otvara pisač u ovom istom pregledniku — ako se pojavi upozorenje o certifikatu: Napredno → Nastavi">↗ Otvori pisač i prihvati (privremeno, 7 dana)</a>
+    </div>
+    <p id="epos-cert-status" class="muted" style="margin:0 0 .8rem">Provjera šalje mali zahtjev pisaču iz <strong>ovog</strong> preglednika — isti put kao pravi račun — i zapisuje rezultat u dnevnik dolje.</p>
+    <details class="steps" open>
+      <summary><strong>Na licu mjesta — redoslijed kad pisač ne ispisuje</strong></summary>
+      <ol>
+        <li><strong>U aplikaciji koja prodaje</strong> (ikona Nimbus na početnom zaslonu, ne „neki" preglednik) otvorite Pisač → <em>Provjeri certifikat</em>. Rezultat piše koji je preglednik i što se dogodilo; isto se zapisuje u dnevnik dolje.</li>
+        <li><strong>„preglednik odbio vezu (certifikat?)"</strong> → to je certifikat. Brzo: gumb <em>Otvori pisač i prihvati</em> → na upozorenju <em>Napredno → Nastavi na …</em> → vratite se u aplikaciju → ponovno <em>Provjeri certifikat</em>. Vrijedi 7 dana. Trajno: koraci A + B dolje (10 min, jednom).</li>
+        <li><strong>„pisač nedostupan" / „nije odgovorio"</strong> → nije certifikat: napajanje pisača, mrežni kabel / WiFi, samotest pisača (ugašen pisač → drži <em>Feed</em> i upali) ispisuje IP — mora biti <span class="mono">{{ printer_host }}</span>. Je li tablet na istoj mreži (ne na mobilnim podacima)?</li>
+        <li>Nakon popravka: <em>Testni ispis</em> iz iste aplikacije.</li>
+      </ol>
+    </details>
+    {% if cert_ready %}
+    <details class="steps">
+      <summary><strong>A · Tablet (Samsung Galaxy Tab) — instalacija našeg CA certifikata, jednom po tabletu</strong></summary>
+      <ol>
+        <li>Na tabletu, u aplikaciji Nimbus, dodirnite <a href="/printer/cert/ca.crt" hx-boost="false">preuzmi ca.crt</a> (sprema se u <em>Preuzimanja</em>). Ako preglednik pita „zadržati datoteku?" → <em>Zadrži</em>.</li>
+        <li><em>Postavke → Sigurnost i privatnost → Ostale sigurnosne postavke</em> (na nekim verzijama „Više sigurnosnih postavki") <em>→ Instaliraj s pohrane uređaja → CA certifikat → Svejedno instaliraj</em> (ako traži, upišite PIN tableta) → u odabiru datoteke otvorite <em>Preuzimanja</em> i dodirnite <span class="mono">ca.crt</span>. Poruka: „Certifikat CA je instaliran".</li>
+        <li>Provjera: u Postavkama pod <em>Korisnički certifikati</em> vidi se „Studio Marcela Printer CA". Obavijest „Mrežu možda nadzire treća strana" je normalna i može se zanemariti.</li>
+        <li>Certifikat vrijedi za sve preglednike i aplikacije na tabletu (Samsung Internet, Chrome, instalirani Nimbus) — ništa više ne treba prihvaćati.</li>
+      </ol>
+    </details>
+    <details class="steps">
+      <summary><strong>B · Pisač (Epson TM-T20IV, web sučelje) — uvoz printers.pfx, jednom po pisaču</strong></summary>
+      <ol>
+        <li>Na istom tabletu dodirnite <a href="/printer/cert/printers.pfx" hx-boost="false">preuzmi printers.pfx</a>{% if !cert_password.is_empty() %} — lozinka datoteke: <span class="mono">{{ cert_password }}</span>{% else %} (lozinka datoteke nedostaje na poslužitelju — javite Pezi){% endif %}.</li>
+        <li>Otvorite <a href="https://{{ printer_host }}/" target="_blank" rel="noopener" hx-boost="false">https://{{ printer_host }}/</a> (upozorenje o certifikatu → <em>Napredno → Nastavi</em>; zadnji put). Gore desno <em>Advanced Settings</em> → <em>Administrator Login</em> → lozinka = <strong>serijski broj pisača</strong> (naljepnica na dnu / samotest, npr. X6QF…).</li>
+        <li>Kartica <em>Network Security</em> → lijevo <em>SSL/TLS</em> → <em>Certificate</em>. U bloku <em>CA-signed Certificate</em> dodirnite <em>Import</em>.</li>
+        <li><em>File Format</em> = <strong>Certificate with Private Key (PKCS#12)</strong>. <em>Server Certificate</em> → odaberite datoteku <span class="mono">printers.pfx</span> iz Preuzimanja. <em>Password</em> = lozinka gore. <em>OK</em> → „Setup Complete".</li>
+        <li>Natrag na <em>SSL/TLS → Certificate</em>: padajući izbornik <em>Server Certificate</em> = <strong>CA-signed Certificate</strong> → <em>Next</em> → potvrdite. Zatim <em>Reboot Network</em> (ili ugasite/upalite pisač). Pričekajte ~30 s.</li>
+        <li>Stariji Epson (TM-T20II, TM-T88V — izbornik izgleda drukčije): <em>SSL/TLS → Certificate Import</em> → File Type <em>Password Protected PKCS#12 Certificate</em> → datoteka + lozinka → <em>Import</em> → <em>Reset</em>; nakon restarta <em>SSL/TLS → Certificate List</em> → Server Certificate = <em>CA-Signed Certificate 1</em> → <em>Send</em> → <em>Reset</em>.</li>
+        <li>Provjera: <a href="https://{{ printer_host }}/" target="_blank" rel="noopener" hx-boost="false">https://{{ printer_host }}/</a> otvara se <strong>bez upozorenja</strong> (lokot), a <em>Provjeri certifikat</em> gore javlja „u redu". Testni ispis.</li>
+      </ol>
+      <p class="muted" style="margin:.4rem 0 0">Isti <span class="mono">printers.pfx</span> vrijedi za sve naše pisače (u njemu su IP adrese svih salona) do 2036.; <span class="mono">ca.crt</span> do 2046. Novi pisač ili nova IP adresa = Pezo ponovno generira paket (<span class="mono">deploy/printer-cert/make_printer_cert.sh</span>) i ponavlja samo korak B na tom pisaču.</p>
+    </details>
+    {% else %}
+    <p class="muted" style="margin:0">Paket certifikata (ca.crt + printers.pfx) nije postavljen na ovom poslužitelju — vidi <span class="mono">deploy/printer-cert/make_printer_cert.sh</span>.</p>
+    {% endif %}
+  </div>
+
+  <div class="card">
+    <h2>Dnevnik ispisa — što je preglednik javio</h2>
+    <p class="muted">Svaki račun, test i provjera certifikata iz ove blagajne, kako ih je prijavio preglednik koji je ispisivao (zadnjih 15).</p>
+    <div class="table-wrap">
+      <table class="data">
+        <thead><tr><th>Kada</th><th>Što</th><th>Preglednik</th><th>Rezultat</th><th>Detalj</th></tr></thead>
+        <tbody>
+          {% for r in epos_log %}
+          <tr><td class="mono">{{ r.when }}</td><td>{{ r.what }}</td><td>{{ r.browser }}</td><td><span class="badge {% if r.ok %}ok{% else %}err{% endif %}">{{ r.stage }}</span></td><td class="muted">{{ r.detail }}</td></tr>
+          {% endfor %}
+          {% if epos_log.is_empty() %}<tr><td colspan="5" class="muted">Još nema zapisa — nastaju od prvog ispisa nakon ove nadogradnje.</td></tr>{% endif %}
+        </tbody>
+      </table>
+    </div>
+    <button class="btn secondary sm" type="button" style="margin-top:.6rem" hx-get="/printer/panel{{ q }}" hx-target="#printer-panel" hx-swap="outerHTML">↻ Osvježi</button>
+  </div>
+  {% endif %}
 
   {% if mode == "cloudprnt" %}
   <div class="card">

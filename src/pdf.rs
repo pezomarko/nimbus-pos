@@ -198,55 +198,122 @@ impl CellDecorator for RuleDecorator {
     }
 }
 
-/// HUB3A-style payment slip (nalog za plaćanje): payer/receiver blocks and
-/// the PDF417 barcode on the left, amount/IBAN/model fields in the middle,
-/// a receipt stub (talon) on the right — the layout utility companies print
-/// at the bottom of their invoices. Hand-drawn at fixed mm coordinates.
+/// HUB 3A payment slip ("Nalog za nacionalna plaćanja") drawn after the
+/// official form: orange frame, character cells for amount / IBAN / model,
+/// payer and receiver boxes on the left, the receipt stub (potvrda) on the
+/// right and the PDF417 2D code bottom-left. Geometry is kept in the form's
+/// own pixel grid (906 × 380 for a 210 mm wide form) and scaled to the
+/// available width, so proportions match the printed original.
 struct SlipElement {
     hub3: crate::hub3::Hub3,
     amount: String,
     barcode: crate::pdf417::Pdf417,
-    /// Form frame top in mm below the cut line (the element's y=0).
+    /// Form top in mm below the cut line (the element's y=0).
     top: f64,
     /// Total element height in mm.
     h: f64,
 }
 
-/// Total slip height in mm when embedded at the bottom of an invoice.
-const SLIP_H: f64 = 64.0;
-/// Height of the slip form frame in mm.
-const SLIP_FRAME_H: f64 = 59.0;
+/// Total slip height in mm when embedded at the bottom of a document
+/// (cut line + form at A4 content width ≈ 76 mm + slack).
+const SLIP_H: f64 = 82.0;
+/// The form grid: width and height in form pixels.
+const FORM_W: f64 = 906.0;
+const FORM_H: f64 = 380.0;
 
-impl SlipElement {
-    fn dashed_h(&self, area: &genpdf::render::Area<'_>, x0: f64, x1: f64, y: f64, style: Style) {
-        let mut x = x0;
-        while x < x1 {
-            let end = (x + 1.8).min(x1);
-            area.draw_line(vec![Position::new(x, y), Position::new(end, y)], style);
-            x += 3.0;
-        }
+const ORANGE: Color = Color::Rgb(232, 96, 52);
+const ORANGE_FILL: Color = Color::Rgb(252, 226, 214);
+const INK: Color = Color::Rgb(20, 20, 20);
+
+/// Drawing helpers on a scaled form grid.
+struct Grid<'a, 'b> {
+    area: &'a genpdf::render::Area<'b>,
+    fc: &'a genpdf::fonts::FontCache,
+    s: f64,
+    top: f64,
+}
+
+impl Grid<'_, '_> {
+    fn x(&self, px: f64) -> f64 {
+        px * self.s
     }
-
-    fn dashed_v(&self, area: &genpdf::render::Area<'_>, x: f64, y0: f64, y1: f64, style: Style) {
-        let mut y = y0;
-        while y < y1 {
-            let end = (y + 1.8).min(y1);
-            area.draw_line(vec![Position::new(x, y), Position::new(x, end)], style);
-            y += 3.0;
-        }
+    fn y(&self, px: f64) -> f64 {
+        self.top + px * self.s
     }
-
-    fn rect(&self, area: &genpdf::render::Area<'_>, x0: f64, y0: f64, x1: f64, y1: f64, style: Style) {
-        area.draw_line(
-            vec![
-                Position::new(x0, y0),
-                Position::new(x1, y0),
-                Position::new(x1, y1),
-                Position::new(x0, y1),
-                Position::new(x0, y0),
-            ],
-            style,
+    fn line(&self, x0: f64, y0: f64, x1: f64, y1: f64, color: Color) {
+        self.area.draw_line(
+            vec![Position::new(self.x(x0), self.y(y0)), Position::new(self.x(x1), self.y(y1))],
+            Style::new().with_color(color),
         );
+    }
+    fn rect(&self, x0: f64, y0: f64, x1: f64, y1: f64, color: Color) {
+        let st = Style::new().with_color(color);
+        self.area.draw_line(
+            vec![
+                Position::new(self.x(x0), self.y(y0)),
+                Position::new(self.x(x1), self.y(y0)),
+                Position::new(self.x(x1), self.y(y1)),
+                Position::new(self.x(x0), self.y(y1)),
+                Position::new(self.x(x0), self.y(y0)),
+            ],
+            st,
+        );
+    }
+    /// Solid-looking fill from dense 1 pt horizontal strokes.
+    fn fill(&self, x0: f64, y0: f64, x1: f64, y1: f64, color: Color) {
+        let st = Style::new().with_color(color);
+        let (ya, yb) = (self.y(y0) + 0.2, self.y(y1) - 0.2);
+        let mut y = ya;
+        while y <= yb {
+            self.area.draw_line(vec![Position::new(self.x(x0) + 0.2, y), Position::new(self.x(x1) - 0.2, y)], st);
+            y += 0.3;
+        }
+    }
+    fn dashed_v(&self, x: f64, y0: f64, y1: f64, color: Color) {
+        let st = Style::new().with_color(color);
+        let (xm, mut y, yb) = (self.x(x), self.y(y0), self.y(y1));
+        while y < yb {
+            let end = (y + 1.6).min(yb);
+            self.area.draw_line(vec![Position::new(xm, y), Position::new(xm, end)], st);
+            y += 2.8;
+        }
+    }
+    fn dashed_h(&self, x0: f64, x1: f64, y: f64, color: Color) {
+        let st = Style::new().with_color(color);
+        let (ym, mut x, xb) = (self.y(y), self.x(x0), self.x(x1));
+        while x < xb {
+            let end = (x + 1.6).min(xb);
+            self.area.draw_line(vec![Position::new(x, ym), Position::new(end, ym)], st);
+            x += 2.8;
+        }
+    }
+    fn text(&self, x: f64, y: f64, style: Style, s: &str) {
+        let _ = self.area.print_str(self.fc, Position::new(self.x(x), self.y(y)), style, s);
+    }
+    fn text_r(&self, x_right: f64, y: f64, style: Style, s: &str) {
+        let w: f64 = style.str_width(self.fc, s).into();
+        let _ = self.area.print_str(self.fc, Position::new(self.x(x_right) - w, self.y(y)), style, s);
+    }
+    /// A row of `n` character cells; `value` is written one glyph per cell,
+    /// right-aligned when `right` (amounts), else left-aligned.
+    fn cells(&self, x0: f64, y0: f64, x1: f64, y1: f64, n: usize, value: &str, right: bool, style: Style) {
+        let cw = (x1 - x0) / n as f64;
+        self.rect(x0, y0, x1, y1, ORANGE);
+        for i in 1..n {
+            self.line(x0 + cw * i as f64, y0, x0 + cw * i as f64, y1, ORANGE);
+        }
+        let chars: Vec<char> = value.chars().collect();
+        let offset = if right { n.saturating_sub(chars.len()) } else { 0 };
+        // print_str's y is the line top; the baseline sits ≈1.05 × font size
+        // below it and cap height is ≈0.72 × — centre the caps in the cell.
+        let font_mm: f64 = style.font_size() as f64 * 0.3528;
+        let ty = (self.y(y0) + self.y(y1)) / 2.0 - font_mm * 0.69;
+        for (i, ch) in chars.iter().take(n).enumerate() {
+            let s = ch.to_string();
+            let w: f64 = style.str_width(self.fc, &s).into();
+            let cx = self.x(x0 + cw * (offset + i) as f64 + cw / 2.0) - w / 2.0;
+            let _ = self.area.print_str(self.fc, Position::new(cx, ty), style, &s);
+        }
     }
 }
 
@@ -261,53 +328,109 @@ impl Element for SlipElement {
             return Ok(RenderResult { size: Size::new(0, 0), has_more: true });
         }
         let w: f64 = area.size().width.into();
-        let fc = &context.font_cache;
-        let cap = Style::new().with_font_size(6).with_color(MUTED);
-        let val8 = Style::new().with_font_size(8);
-        let val9 = Style::new().bold().with_font_size(9);
-        let val10 = Style::new().bold().with_font_size(10);
-        let thin = Style::new().with_color(RULE_DARK);
-        let light = Style::new().with_color(Color::Rgb(150, 150, 150));
+        let g = Grid { area: &area, fc: &context.font_cache, s: w / FORM_W, top: self.top };
+        let lab = Style::new().with_font_size(6).with_color(ORANGE);
+        let lab_b = Style::new().bold().with_font_size(6).with_color(ORANGE);
+        let title = Style::new().bold().with_font_size(11).with_color(ORANGE);
+        let val = Style::new().with_font_size(8).with_color(INK);
+        let val_b = Style::new().bold().with_font_size(8).with_color(INK);
+        let cell = Style::new().bold().with_font_size(9).with_color(INK);
+        let tiny = Style::new().with_font_size(5).with_color(ORANGE);
 
-        let txt = |x: f64, y: f64, style: Style, s: &str| {
-            let _ = area.print_str(fc, Position::new(x, y), style, s);
-        };
-        let txt_r = |x_right: f64, y: f64, style: Style, s: &str| {
-            let width: f64 = style.str_width(fc, s).into();
-            let _ = area.print_str(fc, Position::new(x_right - width, y), style, s);
-        };
+        // Cut line above the form.
+        g.dashed_h(0.0, FORM_W, -self.top / g.s, Color::Rgb(150, 150, 150));
 
-        // Cut line and form frame with the talon divider.
-        self.dashed_h(&area, 0.0, w, 0.0, light);
-        let (top, bot) = (self.top, self.top + SLIP_FRAME_H);
-        txt(0.0, top - 3.2, cap, "NALOG ZA PLAĆANJE (HUB 3A)");
-        txt_r(w, top - 3.2, cap, "Primjerak za platitelja");
-        self.rect(&area, 0.0, top, w, bot, thin);
-        let talon = w - 61.0;
-        self.dashed_v(&area, talon, top, bot, light);
+        // Frames.
+        g.text_r(630.0, 2.0, title, "NALOG ZA NACIONALNA PLAĆANJA");
+        g.rect(24.0, 26.0, 630.0, 362.0, ORANGE);
+        g.rect(645.0, 26.0, 878.0, 362.0, ORANGE);
+        g.dashed_v(637.5, 0.0, FORM_H, Color::Rgb(150, 150, 150));
 
-        // Left: payer, receiver, barcode.
-        txt(3.0, top + 2.0, cap, "PLATITELJ (naziv/ime i adresa)");
+        // Fills first (strokes go on top).
+        g.fill(218.0, 50.0, 630.0, 80.0, ORANGE_FILL);
+        g.fill(218.0, 110.0, 630.0, 140.0, ORANGE_FILL);
+        g.fill(645.0, 26.0, 878.0, 48.0, ORANGE_FILL);
+
+        // Main grid.
+        g.line(24.0, 110.0, 630.0, 110.0, ORANGE);
+        g.line(24.0, 238.0, 630.0, 238.0, ORANGE);
+        g.line(218.0, 26.0, 218.0, 238.0, ORANGE);
+        for y in [50.0, 80.0, 140.0, 172.0, 210.0] {
+            g.line(218.0, y, 630.0, y, ORANGE);
+        }
+        g.line(275.0, 238.0, 275.0, 362.0, ORANGE);
+        g.line(455.0, 238.0, 455.0, 362.0, ORANGE);
+
+        // Payer / receiver.
+        g.text(28.0, 30.0, lab_b, "PLATITELJ (naziv/ime i adresa):");
         for (i, line) in self.hub3.payer.iter().enumerate() {
-            txt(3.0, top + 5.3 + i as f64 * 3.6, val8, line);
+            g.text(30.0, 44.0 + 15.0 * i as f64, val, line);
         }
-        txt(3.0, top + 18.5, cap, "PRIMATELJ (naziv/ime i adresa)");
+        g.text(28.0, 114.0, lab_b, "PRIMATELJ (naziv/ime i adresa):");
         for (i, line) in self.hub3.receiver.iter().enumerate() {
-            txt(3.0, top + 21.8 + i as f64 * 3.6, val8, line);
+            g.text(30.0, 128.0 + 15.0 * i as f64, val, line);
         }
 
-        let bc_x = 2.5;
-        let bc_y = top + 36.5;
-        // Leave ≥3 mm quiet zone before the field column (fx − 1.5 box edge).
-        let bc_w = talon - 62.0;
-        let module = (bc_w / self.barcode.width as f64).min(0.26);
-        let row_h = module * 3.0;
+        // Row 1: hitno / valuta / iznos.
+        g.text(222.0, 31.0, lab, "Hitno:");
+        g.rect(252.0, 31.0, 265.0, 44.0, ORANGE);
+        g.text(272.0, 27.0, lab, "Valuta");
+        g.text(272.0, 36.0, lab, "plaćanja:");
+        g.cells(312.0, 31.0, 354.0, 45.0, 3, "EUR", false, cell);
+        g.text(372.0, 31.0, lab, "Iznos:");
+        let digits: String = self.amount.chars().filter(|c| *c != ',' && *c != '.').collect();
+        g.cells(410.0, 31.0, 625.0, 45.0, 15, &digits, true, cell);
+        // Decimal divider: doubled line before the last two cells.
+        let dec_x = 410.0 + (625.0 - 410.0) / 15.0 * 13.0;
+        g.line(dec_x - 1.2, 31.0, dec_x - 1.2, 45.0, ORANGE);
+
+        // Row 2/3: payer account (left blank).
+        g.text(222.0, 53.0, lab, "IBAN ili broj računa");
+        g.text(222.0, 62.0, lab, "platitelja:");
+        g.cells(328.0, 58.0, 625.0, 74.0, 21, "", false, cell);
+        g.text(222.0, 81.0, lab, "Model:");
+        g.cells(222.0, 92.0, 298.0, 106.0, 4, "", false, cell);
+        g.text(308.0, 81.0, lab, "Poziv na broj platitelja:");
+        g.rect(308.0, 92.0, 625.0, 106.0, ORANGE);
+
+        // Row 4/5: receiver account, model + poziv na broj.
+        g.text(222.0, 113.0, lab, "IBAN ili broj računa");
+        g.text(222.0, 122.0, lab, "primatelja:");
+        g.cells(328.0, 118.0, 625.0, 134.0, 21, self.hub3.iban.trim(), false, cell);
+        g.text(222.0, 141.0, lab, "Model:");
+        g.cells(222.0, 152.0, 298.0, 168.0, 4, &format!("HR{}", self.hub3.model), false, cell);
+        g.text(308.0, 141.0, lab, "Poziv na broj primatelja:");
+        g.rect(308.0, 152.0, 625.0, 168.0, ORANGE);
+        g.text(312.0, 153.0, val_b, &self.hub3.reference());
+
+        // Row 6: šifra namjene + opis plaćanja.
+        g.text(222.0, 173.0, lab, "Šifra namjene:");
+        g.cells(222.0, 184.0, 298.0, 198.0, 4, &self.hub3.purpose, false, cell);
+        g.text(308.0, 178.0, lab, "Opis");
+        g.text(308.0, 187.0, lab, "plaćanja:");
+        g.rect(352.0, 176.0, 625.0, 208.0, ORANGE);
+        g.text(356.0, 184.0, val, &self.hub3.description);
+
+        // Row 7: datum izvršenja (blank).
+        g.text(222.0, 211.0, lab, "Datum izvršenja:");
+        g.cells(222.0, 223.0, 298.0, 236.0, 8, "", false, cell);
+
+        // Bottom band: 2D code, stamp, signature.
+        g.text(279.0, 241.0, lab, "Pečat korisnika PU");
+        g.text(459.0, 241.0, lab, "Potpis korisnika PU");
+        g.text(27.0, 349.0, tiny, "Obr. HUB 3A");
+        let bc_x = g.x(33.0);
+        let bc_y = g.y(246.0);
+        let bc_w = g.x(240.0);
+        let bc_h = g.y(350.0) - bc_y;
+        let module = (bc_w / self.barcode.width as f64).min(0.27);
+        let row_h = (module * 3.0).min(bc_h / self.barcode.matrix.len().max(1) as f64);
         let scans = (row_h / 0.25).ceil().max(2.0) as usize;
         let black = Style::new().with_color(Color::Rgb(0, 0, 0));
         for (r, row) in self.barcode.matrix.iter().enumerate() {
             let y0 = bc_y + r as f64 * row_h;
-            for s in 0..scans {
-                let y = y0 + (s as f64 + 0.5) * row_h / scans as f64;
+            for sc in 0..scans {
+                let y = y0 + (sc as f64 + 0.5) * row_h / scans as f64;
                 let mut x = 0;
                 while x < row.len() {
                     if row[x] {
@@ -329,48 +452,26 @@ impl Element for SlipElement {
             }
         }
 
-        // Middle column: currency/amount, IBAN, model + poziv, opis.
-        let fx = talon - 56.0;
-        let fr = talon - 4.0; // right edge of the field boxes
-        txt(fx, top + 2.0, cap, "VALUTA");
-        txt(fx, top + 5.3, val9, "EUR");
-        txt(fx + 24.0, top + 2.0, cap, "IZNOS");
-        self.rect(&area, fx + 22.0, top + 4.6, fr, top + 10.0, light);
-        txt_r(fr - 1.5, top + 5.3, val10, &self.amount);
-        txt(fx, top + 12.5, cap, "IBAN PRIMATELJA");
-        self.rect(&area, fx - 1.5, top + 15.1, fr, top + 20.5, light);
-        txt(fx, top + 15.9, val9, self.hub3.iban.trim());
-        txt(fx, top + 23.0, cap, "MODEL");
-        txt(fx + 18.0, top + 23.0, cap, "POZIV NA BROJ");
-        self.rect(&area, fx - 1.5, top + 25.6, fx + 14.0, top + 31.0, light);
-        self.rect(&area, fx + 16.5, top + 25.6, fr, top + 31.0, light);
-        txt(fx, top + 26.4, val9, &format!("HR{}", self.hub3.model));
-        txt(fx + 18.0, top + 26.4, val9, &self.hub3.reference());
-        txt(fx, top + 33.5, cap, "OPIS PLAĆANJA");
-        txt(fx, top + 36.8, val8, &self.hub3.description);
-        txt(fx, bot - 7.5, cap, "POTPIS PLATITELJA");
-        area.draw_line(
-            vec![Position::new(fx, bot - 2.5), Position::new(fr, bot - 2.5)],
-            light,
-        );
-
-        // Talon (receipt stub).
-        let tx = talon + 3.0;
-        let tr = w - 3.0;
-        txt(tx, top + 2.0, cap, "IZNOS");
-        txt_r(tr, top + 2.0, cap, "EUR");
-        txt_r(tr, top + 5.3, val10, &self.amount);
-        txt(tx, top + 12.5, cap, "IBAN PRIMATELJA");
-        txt(tx, top + 15.9, val8, self.hub3.iban.trim());
-        txt(tx, top + 23.0, cap, "MODEL I POZIV NA BROJ");
-        txt(tx, top + 26.4, val8, &format!("HR{}  {}", self.hub3.model, self.hub3.reference()));
-        txt(tx, top + 33.5, cap, "OPIS PLAĆANJA");
-        txt(tx, top + 36.8, val8, &self.hub3.description);
-        txt(tx, bot - 7.5, cap, "POTPIS PRIMATELJA");
-        area.draw_line(
-            vec![Position::new(tx, bot - 2.5), Position::new(tr, bot - 2.5)],
-            light,
-        );
+        // Potvrda (receipt stub).
+        g.text(649.0, 30.0, lab_b, "Valuta i iznos:");
+        g.text_r(872.0, 28.0, val_b, &format!("EUR {}", self.amount));
+        g.rect(649.0, 55.0, 874.0, 85.0, ORANGE);
+        g.text(652.0, 56.0, lab, "IBAN (račun) platitelja ili Platitelj:");
+        g.text(652.0, 68.0, val, &self.hub3.payer[0]);
+        g.rect(649.0, 90.0, 874.0, 110.0, ORANGE);
+        g.text(652.0, 93.0, lab, "Model i poziv na broj platitelja:");
+        g.rect(649.0, 115.0, 874.0, 142.0, ORANGE);
+        g.text(652.0, 116.0, lab, "IBAN (račun) primatelja:");
+        g.text(652.0, 126.0, val_b, self.hub3.iban.trim());
+        g.rect(649.0, 148.0, 874.0, 176.0, ORANGE);
+        g.text(652.0, 149.0, lab, "Model i poziv na broj primatelja:");
+        g.text(652.0, 160.0, val_b, &format!("HR{}  {}", self.hub3.model, self.hub3.reference()));
+        g.rect(649.0, 181.0, 874.0, 238.0, ORANGE);
+        g.text(652.0, 182.0, lab, "Opis plaćanja:");
+        g.text(652.0, 193.0, val, &self.hub3.description);
+        g.text(652.0, 205.0, val, &self.hub3.receiver[0]);
+        g.line(645.0, 238.0, 878.0, 238.0, ORANGE);
+        g.text(649.0, 241.0, lab, "Ovjera");
 
         Ok(RenderResult {
             size: Size::new(area.size().width, Mm::from(self.h)),
@@ -621,7 +722,7 @@ pub fn render(doc: &PdfDoc) -> AppResult<Vec<u8>> {
                 hub3: slip.hub3.clone(),
                 amount: slip.amount.clone(),
                 barcode,
-                top: 4.0,
+                top: 5.0,
                 h: SLIP_H,
             });
         }
@@ -782,9 +883,9 @@ pub fn render_slip(title: &str, slip: &PaymentSlip) -> AppResult<Vec<u8>> {
         hub3: slip.hub3.clone(),
         amount: slip.amount.clone(),
         barcode,
-        // Center the 59 mm frame in the 99 mm strip: ~21 mm below the cut.
-        top: 21.0,
-        h: 81.0,
+        // Center the ~76 mm form in the 99 mm strip: ~11 mm below the cut.
+        top: 11.0,
+        h: 90.0,
     });
 
     let mut out = Vec::new();

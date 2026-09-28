@@ -555,7 +555,7 @@ async fn deliver(
         let dest_retail: Option<(Decimal,)> = sqlx::query_as(
             "SELECT COALESCE(pli.price, p.price) FROM products p
              JOIN offices o ON o.id = $1
-             LEFT JOIN price_list_items pli ON pli.price_list_id = o.price_list_id AND pli.product_id = p.id
+             LEFT JOIN office_price_items pli ON pli.office_id = o.id AND pli.product_id = p.id
              WHERE p.id = $2",
         )
         .bind(office_id)
@@ -591,7 +591,7 @@ async fn deliver(
             let transfer: Option<(Decimal,)> = sqlx::query_as(
                 "SELECT COALESCE(pli.price, p.price) FROM products p
                  JOIN offices o ON o.id = $1
-                 LEFT JOIN price_list_items pli ON pli.price_list_id = o.price_list_id AND pli.product_id = p.id
+                 LEFT JOIN office_price_items pli ON pli.office_id = o.id AND pli.product_id = p.id
                  WHERE p.id = $2",
             )
             .bind(src)

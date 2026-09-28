@@ -2,9 +2,10 @@
 <div class="card" style="padding:.5rem;margin-top:.4rem">
   {% for r in results %}
   <button class="btn secondary sm" style="display:flex;width:100%;margin-bottom:.3rem;justify-content:space-between" type="button"
-          onclick="nimbusVoucherHolder('{{ target }}', {{ r.0 }}, this.dataset.name, this.dataset.uid)" data-name="{{ r.1 }}" data-uid="{{ r.3 }}">
-    <span>{% if r.0 == 0 %}🪪 {% else %}👤 {% endif %}{{ r.1 }}</span><span class="muted">{{ r.2 }}</span>
+          onclick="nimbusVoucherHolder('{{ target }}', {{ r.0 }}, this.dataset.name, this.dataset.uid)" data-name="{{ r.1 }}" data-uid="{{ r.3 }}"{% if auto %} data-autopick{% endif %}>
+    <span>{% if r.0 == 0 %}<svg class="ic"><use href="#i-card"/></svg> {% else %}<svg class="ic"><use href="#i-user"/></svg> {% endif %}{{ r.1 }}</span><span class="muted">{{ r.2 }}</span>
   </button>
+  {#- data-autopick: a scanned card that matched exactly one row — app.js clicks it on settle. -#}
   {% endfor %}
 </div>
 {% endif %}

@@ -55,6 +55,12 @@ fn sanitize_reference(s: &str, max_bytes: usize) -> String {
     out.trim_matches('-').to_string()
 }
 
+/// Public helper: the poziv na broj (model HR00) a document number becomes
+/// ("PB-2/2026" → "2-2026"), so it can be printed next to the barcode.
+pub fn reference_hr00(number: &str) -> String {
+    sanitize_reference(number, 22)
+}
+
 impl Hub3 {
     /// The exact byte content of the PDF417 barcode.
     pub fn barcode_text(&self) -> String {

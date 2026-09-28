@@ -353,12 +353,17 @@ pub async fn create_order(
     .await?;
     tx.commit().await?;
     tracing::info!(order = %order_ref, id, office = o.office_id, transfer_needed, "shop api: web order registered");
+    // Reservation slip for the pickup salon — printed by the salon tablet on its next poll.
+    let label = format!("Web narudžba {order_ref} — {}", ne(&o.customer.name).unwrap_or("kupac"));
+    if let Err(e) = super::print_queue::enqueue(&state.pool, o.office_id, super::print_queue::KIND_ORDER, id, &label).await {
+        tracing::warn!(order = %order_ref, error = %e, "shop api: could not queue the pickup slip");
+    }
     Ok((StatusCode::CREATED, Json(order_json(id, &order_ref, "paid", transfer_needed))))
 }
 
 /// POST /rest/api/shop/orders/{ref}/cancel — releases the reservation.
 pub async fn cancel_order(State(state): State<AppState>, _k: ApiKey, Path(order_ref): Path<String>) -> ApiResult<Json<Value>> {
-    let Some((id, status)) = sqlx::query_as::<_, (i64, String)>("SELECT id, status FROM web_orders WHERE order_ref = $1")
+    let Some((id, status, office_id)) = sqlx::query_as::<_, (i64, String, i64)>("SELECT id, status, office_id FROM web_orders WHERE order_ref = $1")
         .bind(order_ref.trim())
         .fetch_optional(&state.pool)
         .await?
@@ -367,6 +372,9 @@ pub async fn cancel_order(State(state): State<AppState>, _k: ApiKey, Path(order_
     };
     if status == "paid" {
         super::web_orders::cancel_inner(&state.pool, id).await.map_err(app_err)?;
+        if let Err(e) = super::print_queue::on_order_cancelled(&state.pool, office_id, id, order_ref.trim()).await {
+            tracing::warn!(order = %order_ref, error = %e, "shop api: could not queue the cancellation slip");
+        }
     }
     Ok(Json(json!({ "id": id, "status": if status == "paid" { "cancelled" } else { status.as_str() } })))
 }
@@ -476,12 +484,41 @@ pub struct HolderQuery {
     phone: Option<String>,
     email: Option<String>,
     user_uuid: Option<String>,
+    /// A scanned loyalty card (bare UID or the https://…/loyalty/<UID> QR URL):
+    /// vouchers loaded on it are listed too, whoever holds them — a poklon bon
+    /// on a pool card is a bearer instrument and may be anonymous.
+    card_uid: Option<String>,
 }
 
-/// GET /rest/api/shop/vouchers?phone=&email=&userUuid= — the holder's usable
-/// vouchers (active or expired-but-reactivatable, with balance), newest first.
+/// A scanned card's UID from the raw QR content (URL or bare UID).
+fn scanned_card_uid(raw: &str) -> String {
+    let raw = raw.trim();
+    let uid = match raw.rfind("/loyalty/") {
+        Some(i) => raw[i + 9..].trim_matches('/'),
+        None => raw,
+    };
+    vouchers::norm_card(uid)
+}
+
+/// GET /rest/api/shop/vouchers?phone=&email=&userUuid=&cardUid= — the holder's
+/// usable vouchers (active or expired-but-reactivatable, with balance) plus the
+/// ones on a scanned card, newest first. `card` reports whether the scanned
+/// card exists in the registry (no personal data about its owner).
 pub async fn list_vouchers(State(state): State<AppState>, _k: ApiKey, Query(q): Query<HolderQuery>) -> ApiResult<Json<Value>> {
     let pool = &state.pool;
+    let card = ne(&q.card_uid).map(scanned_card_uid).filter(|u| !u.is_empty());
+    let mut card_json = Value::Null;
+    if let Some(uid) = &card {
+        let known: Option<(bool,)> = sqlx::query_as(
+            "SELECT EXISTS(SELECT 1 FROM customers c WHERE c.active AND upper(trim(c.loyalty_card_uid)) = lc.uid)
+             FROM loyalty_cards lc WHERE lc.uid = $1 AND lc.brand_id = $2",
+        )
+        .bind(uid)
+        .bind(state.config.loyalty_brand_id)
+        .fetch_optional(pool)
+        .await?;
+        card_json = json!({ "uid": uid, "known": known.is_some(), "registered": known.map(|k| k.0).unwrap_or(false) });
+    }
     let mut ids: Vec<i64> = vec![];
     if let Some(u) = ne(&q.user_uuid) {
         if let Some(c) = by_uuid(pool, u).await? {
@@ -506,26 +543,30 @@ pub async fn list_vouchers(State(state): State<AppState>, _k: ApiKey, Query(q): 
     let mut ids = all;
     ids.sort_unstable();
     ids.dedup();
-    if ids.is_empty() {
-        return Ok(Json(json!({ "vouchers": [] })));
+    if ids.is_empty() && card.is_none() {
+        return Ok(Json(json!({ "vouchers": [], "card": card_json })));
     }
-    let rows: Vec<(i64, String, String, Decimal, Decimal, String, NaiveDate, String, String, String)> = sqlx::query_as(
+    let rows: Vec<(i64, String, String, Decimal, Decimal, String, NaiveDate, String, String, String, Option<String>)> = sqlx::query_as(
         "SELECT DISTINCT v.id, v.display_number, v.code, v.face_value, v.balance, v.status::text, v.valid_until,
-                c.name, v.recipient_name, v.label
+                c.name, v.recipient_name, v.label, v.card_uid
          FROM vouchers v JOIN companies c ON c.id = v.issuer_company_id
          WHERE v.brand_id = $1 AND v.balance > 0 AND v.status IN ('active', 'expired')
            AND (v.holder_customer_id = ANY($2)
-                OR v.card_uid IN (SELECT upper(trim(loyalty_card_uid)) FROM customers WHERE id = ANY($2) AND loyalty_card_uid IS NOT NULL))
+                OR v.card_uid IN (SELECT upper(trim(loyalty_card_uid)) FROM customers WHERE id = ANY($2) AND loyalty_card_uid IS NOT NULL)
+                OR ($3::text IS NOT NULL AND v.card_uid = $3))
          ORDER BY v.id DESC",
     )
     .bind(state.config.loyalty_brand_id)
     .bind(&ids)
+    .bind(&card)
     .fetch_all(pool)
     .await?;
     let list: Vec<Value> = rows
         .into_iter()
-        .map(|(id, num_, code, face, bal, status, until, issuer, recipient, label)| {
+        .map(|(id, num_, code, face, bal, status, until, issuer, recipient, label, card_uid)| {
             json!({
+                "cardUid": card_uid,
+                "onScannedCard": card.as_deref().is_some() && card.as_deref() == card_uid.as_deref(),
                 "id": id,
                 "displayNumber": num_,
                 "code": code,
@@ -541,7 +582,7 @@ pub async fn list_vouchers(State(state): State<AppState>, _k: ApiKey, Query(q): 
             })
         })
         .collect();
-    Ok(Json(json!({ "vouchers": list })))
+    Ok(Json(json!({ "vouchers": list, "card": card_json })))
 }
 
 /// GET /rest/api/shop/vouchers/check/{code} — the legacy wshp `voucher/{code}`

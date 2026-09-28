@@ -30,7 +30,7 @@ const GRID_SQL: &str = "
     FROM office_products op
     JOIN products p ON p.id = op.product_id
     JOIN offices o ON o.id = op.office_id
-    LEFT JOIN price_list_items pli ON pli.price_list_id = o.price_list_id AND pli.product_id = p.id
+    LEFT JOIN office_price_items pli ON pli.office_id = o.id AND pli.product_id = p.id
     LEFT JOIN product_images pi ON pi.product_id = p.id
     LEFT JOIN product_groups g ON g.id = p.group_id
     LEFT JOIN service_families f ON f.id = p.family_id
@@ -58,7 +58,7 @@ const GROUPS_SQL: &str = "
     FROM office_products op
     JOIN products p ON p.id = op.product_id
     JOIN offices o ON o.id = op.office_id
-    LEFT JOIN price_list_items pli ON pli.price_list_id = o.price_list_id AND pli.product_id = p.id
+    LEFT JOIN office_price_items pli ON pli.office_id = o.id AND pli.product_id = p.id
     LEFT JOIN product_groups g ON g.id = p.group_id
     WHERE op.office_id = $1 AND op.active AND p.active
       AND (o.price_list_id IS NULL OR pli.product_id IS NOT NULL)
@@ -75,7 +75,7 @@ const FAMILY_SQL: &str = "
     JOIN products p ON p.id = op.product_id
     JOIN offices o ON o.id = op.office_id
     JOIN service_families f ON f.id = p.family_id
-    LEFT JOIN price_list_items pli ON pli.price_list_id = o.price_list_id AND pli.product_id = p.id
+    LEFT JOIN office_price_items pli ON pli.office_id = o.id AND pli.product_id = p.id
     LEFT JOIN product_groups g ON g.id = p.group_id
     WHERE op.office_id = $1 AND op.active AND p.active AND p.family_id = $2
       AND (o.price_list_id IS NULL OR pli.product_id IS NOT NULL)
@@ -279,12 +279,25 @@ struct PosPage {
     /// Poklon bon sale dialog: idempotency token + brand code prefix (scanner detection).
     voucher_token: String,
     voucher_prefix: String,
+    /// Show the "Poklon bon" tile first in the grid.
+    voucher_tile: bool,
+    /// Printer address when this register prints via Epson ePOS ("" otherwise):
+    /// print.js probes the printer certificate from this browser on load.
+    epos_addr: String,
 }
 
 #[derive(Template)]
 #[template(path = "partials/pos_grid.html")]
 struct GridPartial {
     items: Vec<GridItem>,
+    voucher_tile: bool,
+}
+
+/// The poklon bon tile sits first in every browse view and in searches that
+/// look for it; a search for something else hides it.
+fn voucher_tile_for(q: &str) -> bool {
+    let q = q.trim().to_lowercase();
+    q.is_empty() || "poklon bon".contains(q.as_str())
 }
 
 #[derive(Template)]
@@ -310,6 +323,22 @@ pub struct CartView {
     pub token: String,
     /// Active poklon bon balance on the selected customer's card ("" = none).
     pub customer_vouchers: String,
+    /// Unregistered card held by the cart ("" = none); shown in place of a customer.
+    pub card_uid: String,
+    /// Poklon bon auto-deduction: vouchers found for the customer/card.
+    pub voucher_available: bool,
+    pub voucher_ids: String,
+    pub voucher_labels: String,
+    pub voucher_balance: String,
+    /// Amount the vouchers cover on this cart (min(balance, total)), raw + formatted.
+    pub voucher_cover_raw: String,
+    pub voucher_cover: String,
+    /// Cashier kept the deduction on (default) — the pay buttons carry the voucher legs.
+    pub voucher_on: bool,
+    /// What is left to pay after the bon: raw + formatted; `fully_by_voucher` = 0 due.
+    pub due_raw: String,
+    pub due: String,
+    pub fully_by_voucher: bool,
     /// Discount / tip panel starts open when any of its fields carries a value.
     pub adj_open: bool,
     pub adj_summary: String,
@@ -342,6 +371,13 @@ pub struct CartForm {
     pub product_id: Option<i64>,
     #[serde(default, deserialize_with = "super::empty_as_none")]
     pub customer_id: Option<i64>,
+    /// A scanned loyalty card that is not (yet) registered to a person — the
+    /// cart holds it so the poklon bon on it can pay.
+    #[serde(default)]
+    pub card_uid: String,
+    /// "0" = the cashier switched the automatic poklon bon deduction off.
+    #[serde(default)]
+    pub use_voucher: String,
     #[serde(default)]
     pub disc_pct: String,
     #[serde(default)]
@@ -427,6 +463,8 @@ pub async fn screen(
     let cart = build_cart_view(&state, &s, &CartForm { customer_id: sq.customer, ..CartForm::default() }, vec![]).await?;
     let cart_html = cart.render().map_err(|e| AppError::Bad(e.to_string()))?;
     let voucher_prefix = super::vouchers::brand_cfg(&state.pool, s.brand_id).await?.prefix;
+    let printer = super::print::load_printer_row(&state.pool, s.register_id).await?;
+    let epos_addr = if printer.mode == "epos" { printer.addr.trim().to_string() } else { String::new() };
     super::html(PosPage {
         s,
         active: "pos",
@@ -436,6 +474,8 @@ pub async fn screen(
         g,
         voucher_token: uuid::Uuid::new_v4().to_string(),
         voucher_prefix,
+        voucher_tile: true,
+        epos_addr,
     })
 }
 
@@ -446,7 +486,7 @@ pub async fn grid(
 ) -> AppResult<Html<String>> {
     s.require(s.role.can_sell())?;
     let items = load_grid(&state, s.office_id, &query.q, &query.f, query.g).await?;
-    super::html(GridPartial { items })
+    super::html(GridPartial { items, voucher_tile: voucher_tile_for(&query.q) })
 }
 
 /// All cart mutations: add/inc/dec/remove/clear/set_customer/clear_customer/recalc.
@@ -469,7 +509,7 @@ pub async fn cart(
                      FROM office_products op
                      JOIN products p ON p.id = op.product_id
                      JOIN offices o ON o.id = op.office_id
-                     LEFT JOIN price_list_items pli ON pli.price_list_id = o.price_list_id AND pli.product_id = p.id
+                     LEFT JOIN office_price_items pli ON pli.office_id = o.id AND pli.product_id = p.id
                      WHERE op.office_id = $1 AND op.product_id = $2 AND op.active AND p.active
                        AND (o.price_list_id IS NULL OR pli.product_id IS NOT NULL)",
                 )
@@ -618,7 +658,8 @@ pub async fn cart(
 #[derive(Template)]
 #[template(path = "partials/pos_customers.html")]
 struct CustomerResults {
-    results: Vec<(i64, String, String)>, // id, name, hint
+    /// (customer id or 0 for an unregistered card, name, hint, card uid)
+    results: Vec<(i64, String, String, String)>,
 }
 
 #[derive(Deserialize)]
@@ -648,17 +689,32 @@ pub async fn customer_search(
     .bind(q)
     .fetch_all(&state.pool)
     .await?;
-    let results = rows
-        .into_iter()
-        .map(|(id, name, uid, member)| {
-            let hint = match (uid, member) {
-                (Some(u), _) => format!("kartica {u}"),
-                (None, true) => "loyalty član".to_string(),
-                _ => String::new(),
-            };
-            (id, name, hint)
-        })
-        .collect();
+    let mut results: Vec<(i64, String, String, String)> = Vec::with_capacity(rows.len());
+    for (id, name, uid, member) in rows {
+        let mut hint = match (&uid, member) {
+            (Some(u), _) => format!("kartica {u}"),
+            (None, true) => "loyalty član".to_string(),
+            _ => String::new(),
+        };
+        // Poklon bon balance on the person/card — the cashier sees it before picking.
+        let (sum, n) = super::vouchers::customer_balance(&state.pool, s.brand_id, id).await?;
+        if n > 0 {
+            if !hint.is_empty() {
+                hint.push_str(" · ");
+            }
+            hint.push_str(&format!("bon {} €", eur(sum)));
+        }
+        results.push((id, name, hint, uid.unwrap_or_default()));
+    }
+    // A printed loyalty card nobody has registered yet: it can still carry a
+    // poklon bon (sold onto the card at a till) — offer to pay with it.
+    if results.is_empty() {
+        let uid = super::vouchers::norm_card(q);
+        if let Some((sum, n)) = super::vouchers::card_balance(&state.pool, s.brand_id, &uid).await? {
+            let hint = if n > 0 { format!("neregistrirana · bon {} €", eur(sum)) } else { "neregistrirana kartica · nema bona".to_string() };
+            results.push((0, format!("Kartica {uid}"), hint, uid));
+        }
+    }
     super::html(CustomerResults { results })
 }
 
@@ -786,13 +842,32 @@ async fn build_cart_view(
         .map(|(n,)| n),
         None => None,
     };
-    let customer_vouchers = match (form.customer_id, customer_name.is_some()) {
-        (Some(cid), true) => {
-            let (sum, n) = super::vouchers::customer_balance(&state.pool, s.brand_id, cid).await?;
-            if n > 0 { format!("{} € ({n})", eur(sum)) } else { String::new() }
+    let customer_id = if customer_name.is_some() { form.customer_id } else { None };
+    // A scanned, unregistered card only matters when it is a known card or carries a bon.
+    let mut card_uid = String::new();
+    if customer_id.is_none() {
+        let uid = super::vouchers::norm_card(&form.card_uid);
+        if !uid.is_empty() && super::vouchers::card_balance(&state.pool, s.brand_id, &uid).await?.is_some() {
+            card_uid = uid;
         }
-        _ => String::new(),
+    }
+    let holder = super::vouchers::holder_vouchers(
+        &state.pool,
+        s.brand_id,
+        customer_id,
+        if card_uid.is_empty() { None } else { Some(card_uid.as_str()) },
+    )
+    .await?;
+    let voucher_balance: Decimal = holder.iter().map(|v| v.1).sum();
+    let customer_vouchers = if customer_id.is_some() && !holder.is_empty() {
+        format!("{} € ({})", eur(voucher_balance), holder.len())
+    } else {
+        String::new()
     };
+    let voucher_available = !holder.is_empty();
+    let voucher_on = voucher_available && form.use_voucher.trim() != "0";
+    let voucher_cover = round2(voucher_balance.min(pricing.total));
+    let due = if voucher_on { round2(pricing.total - voucher_cover) } else { pricing.total };
     let nonzero = |v: &str| v.trim().replace(',', ".").parse::<Decimal>().map(|d| !d.is_zero()).unwrap_or(false);
     let mut adj = vec![];
     if nonzero(&form.disc_pct) { adj.push(format!("−{} %", form.disc_pct.trim())); }
@@ -805,6 +880,17 @@ async fn build_cart_view(
         adj_summary: adj.join(" · "),
         line_count: lines.len(),
         customer_vouchers,
+        card_uid,
+        voucher_available,
+        voucher_ids: holder.iter().map(|v| v.0.to_string()).collect::<Vec<_>>().join(","),
+        voucher_labels: holder.iter().map(|v| v.2.clone()).collect::<Vec<_>>().join(", "),
+        voucher_balance: eur(voucher_balance),
+        voucher_cover_raw: format!("{voucher_cover:.2}"),
+        voucher_cover: eur(voucher_cover),
+        voucher_on,
+        due_raw: format!("{due:.2}"),
+        due: eur(due),
+        fully_by_voucher: voucher_on && !lines.is_empty() && due.is_zero() && voucher_cover > Decimal::ZERO,
         cart_json: encode_cart(&lines),
         lines: lines
             .iter()
@@ -819,7 +905,7 @@ async fn build_cart_view(
         discount_desc: pricing.desc,
         total: eur(pricing.total),
         total_raw: format!("{:.2}", pricing.total),
-        customer_id: if customer_name.is_some() { form.customer_id } else { None },
+        customer_id,
         customer_name,
         loyalty,
         disc_pct: form.disc_pct.clone(),
@@ -994,7 +1080,7 @@ pub async fn checkout(
          FROM office_products op
          JOIN products p ON p.id = op.product_id
          JOIN offices o ON o.id = op.office_id
-         LEFT JOIN price_list_items pli ON pli.price_list_id = o.price_list_id AND pli.product_id = p.id
+         LEFT JOIN office_price_items pli ON pli.office_id = o.id AND pli.product_id = p.id
          WHERE op.office_id = $1 AND op.product_id = ANY($2)
            AND (o.price_list_id IS NULL OR pli.product_id IS NOT NULL)",
     )

@@ -10,6 +10,8 @@
   {% if let Some(cid) = customer_id %}
   <input type="hidden" name="customer_id" value="{{ cid }}">
   {% endif %}
+  {% if !card_uid.is_empty() %}<input type="hidden" name="card_uid" value="{{ card_uid }}">{% endif %}
+  <input type="hidden" name="use_voucher" value="{% if voucher_on %}1{% else if voucher_available %}0{% endif %}">
 
   {#- Phone: collapsed cart bar (tap to open the sheet). Hidden on wider screens. -#}
   <div class="cart-bar" data-lines="{{ line_count }}">
@@ -26,8 +28,7 @@
     {% if let Some(cname) = customer_name %}
     <div class="cart-customer">
       <svg class="ic"><use href="#i-user"/></svg>
-      <span class="cart-customer-name">{{ cname }}
-        {% if !customer_vouchers.is_empty() %}<span class="badge ok" title="Aktivni poklon bonovi na kartici — plati bonom u naplati">🎁 {{ customer_vouchers }}</span>{% endif %}</span>
+      <span class="cart-customer-name">{{ cname }}</span>
       <button class="btn ghost icon sm" type="button" title="Ukloni kupca" aria-label="Ukloni kupca"
               hx-post="/pos/cart" hx-vals='{"op":"recalc","customer_id":""}'
               hx-include="closest form" hx-params="not customer_id"
@@ -41,6 +42,16 @@
       {{ opt.label }}
     </label>
     {% endfor %}
+    {% else if !card_uid.is_empty() %}
+    <div class="cart-customer">
+      <svg class="ic"><use href="#i-card"/></svg>
+      <span class="cart-customer-name">Kartica {{ card_uid }} <span class="muted">neregistrirana</span></span>
+      <button class="btn ghost icon sm" type="button" title="Ukloni karticu" aria-label="Ukloni karticu"
+              hx-post="/pos/cart" hx-vals='{"op":"recalc","card_uid":""}'
+              hx-include="closest form" hx-params="not card_uid"
+              hx-sync="#cart-panel:queue all" hx-indicator="#cart-busy"
+              hx-target="#cart-panel"><svg class="ic"><use href="#i-x"/></svg></button>
+    </div>
     {% else %}
     <div class="cart-customer-search">
       <svg class="ic"><use href="#i-user"/></svg>
@@ -50,6 +61,16 @@
       <button class="btn ghost icon qr-btn" type="button" title="Skeniraj karticu kamerom" aria-label="Skeniraj karticu kamerom" onclick="nimbusQrScan('customer-q')"><svg class="ic"><use href="#i-camera"/></svg></button>
       <div id="customer-results"></div>
     </div>
+    {% endif %}
+    {% if voucher_available %}
+    {#- Poklon bon on the customer/card: deducted automatically, one tap to opt out. -#}
+    <label class="loyalty-opt voucher-opt">
+      <input class="cart-recalc" style="width:auto" type="checkbox" {% if voucher_on %}checked{% endif %}
+             onchange="this.form.elements['use_voucher'].value=this.checked?'1':'0'">
+      <svg class="ic"><use href="#i-gift"/></svg>
+      <span>Poklon bon {{ voucher_labels }} <span class="muted">· saldo {{ voucher_balance }} €</span></span>
+      {% if !empty %}<strong class="voucher-opt-amt">−{{ voucher_cover }} €</strong>{% endif %}
+    </label>
     {% endif %}
 
     <div class="lines">
@@ -92,20 +113,37 @@
   </div>
 
   <div class="cart-foot">
-    <div class="pos-total" id="pos-total" data-total="{{ total_raw }}">
+    {#- data-voucher-*: the automatic bon legs the pay buttons carry into checkout. -#}
+    <div class="pos-total{% if voucher_on && !empty %} has-voucher{% endif %}" id="pos-total" data-total="{{ total_raw }}"
+         data-voucher-ids="{% if voucher_on %}{{ voucher_ids }}{% endif %}" data-voucher-amount="{% if voucher_on %}{{ voucher_cover_raw }}{% endif %}"
+         data-voucher-label="{{ voucher_labels }}" data-due="{{ due_raw }}">
       <span>Ukupno</span>
       <span class="sum">{{ total }} €</span>
     </div>
+    {% if voucher_on && !empty %}
+    <div class="pos-voucher-line"><span><svg class="ic"><use href="#i-gift"/></svg> Poklon bon</span><span>−{{ voucher_cover }} €</span></div>
+    <div class="pos-due"><span>Za platiti</span><span class="sum">{{ due }} €</span></div>
+    {% endif %}
+    {% if fully_by_voucher %}
+    <div class="pay-buttons one" id="pay-buttons">
+      <button class="btn success lg" type="button" onclick="nimbusConfirmPay('other')"><svg class="ic"><use href="#i-gift"/></svg> Izdaj račun · plaćeno bonom</button>
+    </div>
+    {% else %}
     <div class="pay-buttons" id="pay-buttons">
       <button class="btn success lg" type="button" {% if empty %}disabled{% endif %}
               onclick="nimbusConfirmPay('cash')"><svg class="ic"><use href="#i-banknote"/></svg> Gotovina</button>
       <button class="btn lg" type="button" {% if empty %}disabled{% endif %}
               onclick="nimbusConfirmPay('card')"><svg class="ic"><use href="#i-card"/></svg> Kartica</button>
     </div>
+    {% endif %}
     {% if !empty %}
     <div class="cart-more" id="more-pay">
+      <span style="display:flex;gap:.5rem">
+      <button class="btn secondary sm" type="button" title="Plaćanje poklon bonom — skeniraj bon ili karticu"
+              onclick="nimbusVoucherOpen('')"><svg class="ic"><use href="#i-gift"/></svg> Bon</button>
       <button class="btn secondary sm" type="button" title="Ostali načini naplate"
               onclick="document.getElementById('other-pay-dialog').showModal()">⋯ Ostalo</button>
+      </span>
       <button class="btn ghost sm" type="button" title="Isprazni račun"
               hx-post="/pos/cart" hx-vals='{"op":"clear"}' hx-include="closest form"
               hx-confirm="Isprazniti račun?"
@@ -120,8 +158,6 @@
   <h3 style="margin-top:0">Ostali načini naplate</h3>
   <div style="display:flex;flex-direction:column;gap:.5rem;min-width:min(260px, 80vw)">
     <button class="btn secondary" type="button"
-            onclick="this.closest('dialog').close();nimbusVoucherOpen('')">🎁 Poklon bon</button>
-    <button class="btn secondary" type="button"
             onclick="this.closest('dialog').close();nimbusConfirmPay('transfer')">🏦 Transakcijski račun</button>
     {% for p in partners %}
     <button class="btn secondary" type="button" title="Naplata preko partnera — izdaje se eRačun"
@@ -133,13 +169,17 @@
 </dialog>
 <dialog id="voucher-dialog" class="dlg-dismiss">
   <div style="width:min(360px,100%)">
-    <h3 style="margin-top:0">🎁 Plaćanje poklon bonom</h3>
-    <form id="voucher-lookup-form" hx-get="/vouchers/lookup" hx-target="#voucher-result" hx-trigger="submit" class="form-row" style="align-items:end">
+    <h3 style="margin-top:0;display:flex;align-items:center;gap:.5rem"><svg class="ic"><use href="#i-gift"/></svg> Plaćanje poklon bonom</h3>
+    <form id="voucher-lookup-form" hx-get="/vouchers/lookup" hx-target="#voucher-result" hx-trigger="submit, search from:#voucher-code-input">
       <input type="hidden" name="total" value="{{ total_raw }}">
       {% if let Some(cid) = customer_id %}<input type="hidden" name="customer_id" id="voucher-customer-id" value="{{ cid }}">{% endif %}
-      <label class="field" style="flex:1"><span>Kod bona ili loyalty kartica</span>
-        <input id="voucher-code-input" name="code" autocomplete="off" placeholder="SM-XXXX-XXXX-X / kartica" autofocus></label>
-      <button class="btn secondary" type="submit">Provjeri</button>
+      <span hidden id="voucher-card-uid" data-uid="{{ card_uid }}"></span>
+      <div class="cart-customer-search">
+        <svg class="ic"><use href="#i-scan"/></svg>
+        <input type="search" id="voucher-code-input" name="code" autocomplete="off" placeholder="Skeniraj bon ili loyalty karticu…" autofocus enterkeyhint="search">
+        <button class="btn ghost icon qr-btn" type="button" title="Skeniraj kamerom" aria-label="Skeniraj kamerom" onclick="nimbusQrScan('voucher-code-input')"><svg class="ic"><use href="#i-camera"/></svg></button>
+      </div>
+      <p class="muted" style="margin:.2rem 0 0;font-size:.8rem">Skener ili kamera · Enter za provjeru{% if customer_id.is_some() %} · bonovi odabranog kupca učitani su odmah{% endif %}</p>
     </form>
     <div id="voucher-result"></div>
     <div style="display:flex;justify-content:flex-end;margin-top:.6rem">
@@ -161,14 +201,15 @@
       {% for d in discount_desc %}
       <div class="confirm-line muted"><span>− {{ d }}</span><span></span></div>
       {% endfor %}
-      <div class="confirm-line" id="confirm-voucher" hidden><span>🎁 Poklon bon <span id="confirm-voucher-code"></span></span><span id="confirm-voucher-amt"></span></div>
-      <div class="confirm-line" id="confirm-due" hidden><span><strong>Za platiti</strong></span><span id="confirm-due-amt"></span></div>
+      <div class="confirm-line confirm-total"><span>Ukupno račun</span><span>{{ total }} €</span></div>
+      <div class="confirm-line" id="confirm-voucher" hidden><span><svg class="ic"><use href="#i-gift"/></svg> Poklon bon <span id="confirm-voucher-code"></span></span><span id="confirm-voucher-amt"></span></div>
+      <div class="confirm-line" id="confirm-due" hidden><span>Ostatak računa</span><span id="confirm-due-amt"></span></div>
       <div class="confirm-line" id="confirm-tip" hidden><span>Napojnica (nije u računu)</span><span id="confirm-tip-amt"></span></div>
-      <div class="confirm-line" id="confirm-charge" hidden><span><strong id="confirm-charge-label">Za naplatu</strong></span><span id="confirm-charge-amt"></span></div>
     </div>
-    <div class="pos-total" style="border-top:1px solid var(--border);margin-top:.4rem">
-      <span>Ukupno</span>
-      <span class="sum">{{ total }} €</span>
+    {#- The one number the cashier keys into the terminal / takes in cash: receipt − bon + tip. -#}
+    <div class="confirm-charge" id="confirm-charge">
+      <span id="confirm-charge-label">Za naplatu</span>
+      <span class="sum" id="confirm-charge-amt"></span>
     </div>
 
     <div id="confirm-cash" hidden>

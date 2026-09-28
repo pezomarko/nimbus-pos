@@ -71,9 +71,19 @@
         <thead><tr><th>Opis</th><th class="num">%</th><th>Status</th><th></th></tr></thead>
         <tbody>
           {% for d in discounts %}
-          <tr><td>{{ d.0 }}</td><td class="num">{{ d.1 }}</td><td>
-            {% if d.2 == "trajni" %}<span class="badge ok">trajni</span>{% else if d.2 == "dostupan" %}<span class="badge info">dostupan</span>{% else if d.2 == "iskorišten" %}<span class="badge">iskorišten</span>{% else %}<span class="badge warn">istekao</span>{% endif %}
-          </td><td class="muted">{{ d.3 }}</td></tr>
+          <tr><td>{{ d.1 }}</td>
+            {% if s.role.can_manage_catalog() && d.3 != "iskorišten" %}
+            <td class="num"><form method="post" action="/customers/{{ id }}/discounts/{{ d.0 }}" style="display:inline-flex;gap:.3rem;align-items:center;justify-content:flex-end">
+              <input name="percent" value="{{ d.2 }}" inputmode="decimal" required style="width:4.2em;text-align:right" aria-label="Postotak"> %
+              <button class="btn secondary sm" name="action" value="save" type="submit">Spremi</button>
+              <button class="btn danger sm" name="action" value="delete" type="submit" onclick="return confirm('Obrisati popust „{{ d.1 }}“?')">Obriši</button>
+            </form></td>
+            {% else %}
+            <td class="num">{{ d.2 }} %</td>
+            {% endif %}
+            <td>
+            {% if d.3 == "trajni" %}<span class="badge ok">trajni</span>{% else if d.3 == "dostupan" %}<span class="badge info">dostupan</span>{% else if d.3 == "iskorišten" %}<span class="badge">iskorišten</span>{% else %}<span class="badge warn">istekao</span>{% endif %}
+          </td><td class="muted">{{ d.4 }}</td></tr>
           {% endfor %}
           {% if discounts.is_empty() %}<tr><td colspan="4" class="muted">Nema popusta.{% if card.is_empty() %} Upišite loyalty karticu za trajnih 10 %.{% endif %}</td></tr>{% endif %}
         </tbody>
@@ -88,7 +98,7 @@
           <label class="check"><input type="checkbox" name="permanent" value="true"> trajni (svaki posjet)</label>
           <button class="btn sm" type="submit">Dodaj</button>
         </form>
-        <p class="muted" style="margin:.4rem 0 0">Jednokratni popust troši se pri prvoj kupnji; trajni vrijedi na svakom računu.</p>
+        <p class="muted" style="margin:.4rem 0 0">Jednokratni popust troši se pri prvoj kupnji; trajni vrijedi na svakom računu. Veći trajni popust (npr. 20 %) — promijenite postotak postojećeg reda „Loyalty“, ne dodajte drugi: popusti se zbrajaju.</p>
       </details>
       {% endif %}
     </div>

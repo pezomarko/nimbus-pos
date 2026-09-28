@@ -40,6 +40,12 @@ pub struct OrderView {
     pub transfer_needed: bool,
     pub lines: Vec<LineView>,
     pub picked_up: String,
+    /// Reservation-slip state ("listić ispisan …", "čeka ispis na tabletu", …).
+    pub slip: String,
+    /// Print controls for this register's printer (empty for browser mode).
+    pub buttons: String,
+    /// The row a scanned QR / `?ref=` points at.
+    pub hl: bool,
 }
 
 #[derive(Template)]
@@ -52,6 +58,9 @@ struct PageTmpl {
     show: String,
     open: Vec<OrderView>,
     done: Vec<OrderView>,
+    /// Order code looked up via `?ref=` (scanned slip QR or typed).
+    hl: String,
+    not_found: bool,
 }
 
 #[derive(Deserialize, Default)]
@@ -61,6 +70,17 @@ pub struct ListQuery {
     pub office: String,
     /// "" = open, "done" = handed over / cancelled (last 60 days).
     pub show: String,
+    /// Order code (or the slip's QR URL) to jump to — all offices, highlighted.
+    #[serde(rename = "ref")]
+    pub r#ref: String,
+}
+
+/// "SM260922-K7QX" out of whatever was scanned or typed (a slip QR carries
+/// the full https://…/web-narudzbe?ref=SM… URL).
+fn extract_ref(raw: &str) -> String {
+    let raw = raw.trim();
+    let tail = raw.rsplit(|c| c == '=' || c == '/').next().unwrap_or(raw);
+    tail.trim().to_uppercase().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(20).collect()
 }
 
 fn status_hr(s: &str) -> &'static str {
@@ -110,6 +130,9 @@ fn view(r: Row) -> OrderView {
         transfer_needed,
         lines,
         picked_up: picked.map(fmt_dt).unwrap_or_default(),
+        slip: String::new(),
+        buttons: String::new(),
+        hl: false,
     }
 }
 
@@ -120,7 +143,10 @@ const SELECT: &str = "SELECT w.id, w.order_ref, w.status, w.created_at, o.name, 
 
 pub async fn list(State(state): State<AppState>, s: Session, Query(q): Query<ListQuery>) -> AppResult<axum::response::Html<String>> {
     s.require(s.role.can_sell() || s.role.can_view_reports())?;
-    let office_filter: Option<i64> = match q.office.as_str() {
+    let hl = extract_ref(&q.r#ref);
+    // A scanned code: look everywhere, including handed-over orders.
+    let (office_q, show_q) = if hl.is_empty() { (q.office.clone(), q.show.clone()) } else { ("all".to_string(), "done".to_string()) };
+    let office_filter: Option<i64> = match office_q.as_str() {
         "all" => None,
         "" => Some(s.office_id),
         v => v.parse().ok(),
@@ -137,7 +163,7 @@ pub async fn list(State(state): State<AppState>, s: Session, Query(q): Query<Lis
         .bind(office_filter)
         .fetch_all(&state.pool)
         .await?;
-    let done: Vec<Row> = if q.show == "done" {
+    let done: Vec<Row> = if show_q == "done" {
         sqlx::query_as(&format!(
             "{SELECT} AND w.status <> 'paid' AND w.created_at > now() - interval '60 days' ORDER BY w.created_at DESC"
         ))
@@ -148,14 +174,37 @@ pub async fn list(State(state): State<AppState>, s: Session, Query(q): Query<Lis
     } else {
         vec![]
     };
+    let mut open: Vec<OrderView> = open.into_iter().map(view).collect();
+    let mut done: Vec<OrderView> = done.into_iter().map(view).collect();
+    // Slip state + print controls for the open rows.
+    let ids: Vec<i64> = open.iter().map(|w| w.id).collect();
+    let slips = super::print_queue::slip_status(&state.pool, &ids).await.unwrap_or_default();
+    let pcfg = if s.role.can_sell() { super::print::load_printer(&state.pool, s.register_id).await.ok() } else { None };
+    for w in open.iter_mut() {
+        w.slip = slips.get(&w.id).cloned().unwrap_or_default();
+        if let Some(cfg) = &pcfg {
+            if let Ok(row) = super::print_queue::load_slip(&state, s.brand_id, w.id, false).await {
+                w.buttons = super::print_queue::order_buttons(&state, &s, cfg, w.id, &row.slip).await.unwrap_or_default();
+            }
+        }
+    }
+    let mut found = false;
+    if !hl.is_empty() {
+        for w in open.iter_mut().chain(done.iter_mut()) {
+            w.hl = w.order_ref.eq_ignore_ascii_case(&hl);
+            found |= w.hl;
+        }
+    }
     super::html(PageTmpl {
         s,
         active: "web_orders",
-        office: q.office.clone(),
+        office: office_q,
         offices,
-        show: q.show.clone(),
-        open: open.into_iter().map(view).collect(),
-        done: done.into_iter().map(view).collect(),
+        show: show_q,
+        open,
+        done,
+        not_found: !hl.is_empty() && !found,
+        hl,
     })
 }
 
@@ -273,16 +322,17 @@ pub async fn pickup(State(state): State<AppState>, s: Session, Path(id): Path<i6
 pub async fn cancel(State(state): State<AppState>, s: Session, Path(id): Path<i64>, Form(f): Form<BackForm>) -> AppResult<Response> {
     s.require(s.role.can_admin_company())?;
     // brand check
-    let _ = lock_check(&state.pool, s.brand_id, id).await?;
+    let (office_id, order_ref) = lock_check(&state.pool, s.brand_id, id).await?;
     cancel_inner(&state.pool, id).await?;
+    super::print_queue::on_order_cancelled(&state.pool, office_id, id, &order_ref).await?;
     Ok(Redirect::to(&format!("/web-narudzbe?office={}&show=done", f.office)).into_response())
 }
 
-async fn lock_check(pool: &PgPool, brand_id: i64, id: i64) -> AppResult<()> {
-    let ok: Option<(i64,)> = sqlx::query_as("SELECT id FROM web_orders WHERE id = $1 AND brand_id = $2")
+async fn lock_check(pool: &PgPool, brand_id: i64, id: i64) -> AppResult<(i64, String)> {
+    let ok: Option<(i64, String)> = sqlx::query_as("SELECT office_id, order_ref FROM web_orders WHERE id = $1 AND brand_id = $2")
         .bind(id)
         .bind(brand_id)
         .fetch_optional(pool)
         .await?;
-    ok.map(|_| ()).ok_or(AppError::NotFound)
+    ok.ok_or(AppError::NotFound)
 }

@@ -22,12 +22,19 @@
         {% if let Some(e) = v.email_error %}<tr><td class="muted">E-mail greška</td><td class="mono">{{ e }}</td></tr>{% endif %}
         {% if !v.note.is_empty() %}<tr><td class="muted">Napomene</td><td>{{ v.note }}</td></tr>{% endif %}
       </table>
+      {% if v.status == "pending" %}
+      <div class="toolbar" style="margin-top:1rem">
+        <a class="btn" href="/bonovi/{{ v.id }}/ponuda.pdf" target="_blank">📄 Ponuda s uplatnicom (PDF)</a>
+      </div>
+      <p class="muted" style="margin:.6rem 0 0">Bon čeka uplatu na račun izdavatelja (poziv na broj HR00 {{ v.display_number }}). Kupac dobiva ponudu, ne bon — kod bona ne šaljite prije uplate. Kad uplata sjedne na izvod, kliknite „Uplata primljena“: bon postaje aktivan i PDF bona automatski odlazi na e-mail kupca.</p>
+      {% else %}
       <div class="toolbar" style="margin-top:1rem">
         {{ print_html|safe }}
         <a class="btn secondary" href="/bonovi/{{ v.id }}/pdf" target="_blank">📄 PDF bona</a>
         <a class="btn secondary" href="/bonovi/{{ v.id }}/potvrda.pdf" target="_blank">🧾 Potvrda o kupnji (PDF)</a>
         <a class="btn secondary" href="{{ verify_url }}" target="_blank">🔍 Javna provjera</a>
       </div>
+      {% endif %}
       {% if s.role.can_sell() || s.role.can_manage_catalog() %}
       <form method="post" action="/bonovi/{{ v.id }}/holder" style="margin-top:.8rem">
         <input type="hidden" name="customer_id" id="assign-holder-id" value="">
@@ -44,10 +51,17 @@
       </form>
       {% endif %}
       {% if mail_configured %}
+      {% if v.status == "pending" %}
+      <form class="form-row" style="margin-top:.6rem" hx-post="/bonovi/{{ v.id }}/ponuda/email" hx-target="#voucher-email-result">
+        <input name="to" type="email" placeholder="e-mail kupca" value="{{ v.buyer_email }}" style="max-width:260px">
+        <button class="btn secondary sm" type="submit">📧 Pošalji ponudu</button>
+      </form>
+      {% else %}
       <form class="form-row" style="margin-top:.6rem" hx-post="/bonovi/{{ v.id }}/email" hx-target="#voucher-email-result">
         <input name="to" type="email" placeholder="e-mail kupca" value="{{ v.buyer_email }}" style="max-width:260px">
         <button class="btn secondary sm" type="submit">📧 Pošalji PDF</button>
       </form>
+      {% endif %}
       <div id="voucher-email-result"></div>
       {% endif %}
     </div>
@@ -57,6 +71,14 @@
       <h2>Radnje</h2>
       {% if can_activate %}
       <form method="post" action="/bonovi/{{ v.id }}/activate" style="margin-bottom:.6rem">
+        <p class="muted" style="margin:0 0 .5rem">Uplata je sjela na izvod? Aktivacijom bon postaje važeći. Kako ga kupac dobiva:
+          {% if v.holder_customer_id.is_some() || v.card_uid.is_some() %}<strong>na kartici/kupcu vezanom gore</strong> (koristi se skeniranjem kartice ili odabirom kupca na kasi){% else %}<strong>nije vezan</strong> uz karticu ni kupca — ako ga primatelj treba na kartici, prije aktivacije ga veži u polju „Veži uz loyalty karticu / kupca“{% endif %}{% if mail_configured %} i/ili e-mailom (PDF s kodom):{% else %}.{% endif %}</p>
+        {% if mail_configured %}
+        <div class="form-row" style="align-items:center;margin-bottom:.5rem">
+          <label style="display:flex;gap:.4rem;align-items:center"><input style="width:auto" type="checkbox" name="send_email" value="true" {% if !v.buyer_email.is_empty() %}checked{% endif %}> Pošalji PDF bona na</label>
+          <input name="to" type="email" value="{{ v.buyer_email }}" placeholder="e-mail kupca ili primatelja" style="max-width:280px">
+        </div>
+        {% endif %}
         <button class="btn success" type="submit">✅ Uplata primljena — aktiviraj bon</button>
       </form>
       {% endif %}
@@ -84,7 +106,7 @@
       {% if can_void %}
       <form method="post" action="/bonovi/{{ v.id }}/void" class="form-row" hx-confirm="Poništiti bon (kriva prodaja)? Novac vratite iz ladice.">
         <input name="note" placeholder="razlog" style="max-width:280px">
-        <button class="btn danger" type="submit">✖ Poništi (danas prodan, nekorišten)</button>
+        <button class="btn danger" type="submit">{% if v.status == "pending" %}✖ Poništi ponudu (kupac nije uplatio){% else %}✖ Poništi (danas prodan, nekorišten){% endif %}</button>
       </form>
       {% endif %}
     </div>

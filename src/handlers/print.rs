@@ -126,13 +126,47 @@ pub fn buttons_with_link(
     bytes: Vec<u8>,
     service_href: String,
 ) -> AppResult<String> {
+    render_buttons(cfg, label, print_path, escpos_path, bytes, service_href, false, AGAIN_LABEL, AGAIN_CONFIRM)
+}
+
+/// Same as `buttons_for_bytes`, but the job goes to the printer as soon as
+/// the panel renders — the checkout-receipt behaviour — wherever the printer
+/// is reachable without a tap (LAN, CloudPRNT, or the browser-side ePOS
+/// path). The button then offers a reprint behind `again_confirm`. Other
+/// modes (Bluetooth apps, browser print) keep the plain button.
+pub fn buttons_for_bytes_auto(
+    cfg: &PrinterCfg,
+    label: &str,
+    print_path: &str,
+    escpos_path: &str,
+    bytes: Vec<u8>,
+    auto: bool,
+    again_label: &str,
+    again_confirm: &str,
+) -> AppResult<String> {
+    let auto = auto && matches!(cfg.mode.as_str(), "network" | "cloudprnt" | "epos") && cfg.addr.is_some();
+    render_buttons(cfg, label, print_path, escpos_path, bytes, String::new(), auto, again_label, again_confirm)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_buttons(
+    cfg: &PrinterCfg,
+    label: &str,
+    print_path: &str,
+    escpos_path: &str,
+    bytes: Vec<u8>,
+    service_href: String,
+    auto: bool,
+    again_label: &str,
+    again_confirm: &str,
+) -> AppResult<String> {
     let rawbt_href = if cfg.mode == "rawbt" {
         format!("rawbt:base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))
     } else {
         String::new()
     };
     let tpl = PrintButtons {
-        auto: false,
+        auto,
         label: label.into(),
         epos_addr: cfg.addr.clone().unwrap_or_default(),
         mode: cfg.mode.clone(),
@@ -141,8 +175,8 @@ pub fn buttons_with_link(
         rawbt_href,
         service_href,
         browser_fallback: false,
-        again_label: AGAIN_LABEL.into(),
-        again_confirm: AGAIN_CONFIRM.into(),
+        again_label: again_label.into(),
+        again_confirm: again_confirm.into(),
     };
     tpl.render().map_err(|e| AppError::Bad(e.to_string()))
 }

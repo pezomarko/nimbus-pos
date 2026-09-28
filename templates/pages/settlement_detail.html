@@ -31,6 +31,9 @@
           <button class="btn" type="submit">🔒 Zaključaj i izdaj eRačun naknade</button>
         </form>
         {% endif %}
+        {% if !lock_after_month.is_empty() %}
+        <span class="muted">🔒 Zaključavanje moguće od {{ lock_after_month }} — iskorištenja do kraja mjeseca još ulaze u ovaj obračun.</span>
+        {% endif %}
         {% if let Some(o) = can_offset %}
         <form method="post" action="/bonovi/namire/{{ h.id }}/offset" hx-confirm="Prebiti s obračunom {{ o.1 }} ({{ o.2 }} €)?">
           <button class="btn secondary" type="submit">⇄ Prijeboj s {{ o.1 }}</button>
