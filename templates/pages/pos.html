@@ -16,6 +16,9 @@
         <button class="btn secondary sm" type="button" title="Prodaja poklon bona (izdaje tvrtka ove blagajne)"
                 onclick="nimbusVoucherSellOpen()">
           <svg class="ic"><use href="#i-gift"/></svg> Poklon bon</button>
+        <button class="btn secondary sm" type="button" title="Predujam (avans) za buduću uslugu — račun za predujam na kupca"
+                onclick="nimbusDepositOpen()">
+          <svg class="ic"><use href="#i-banknote"/></svg> Predujam</button>
       </div>
     </div>
     <div class="pos-chips" id="pos-chips">
@@ -142,6 +145,52 @@
     <video id="qr-video" playsinline muted style="width:100%;border-radius:10px;background:#000;aspect-ratio:4/3"></video>
     <p id="qr-status" class="muted" style="margin:.6rem 0 0"></p>
   </div>
+</dialog>
+<dialog id="deposit-dialog" class="dlg-dismiss">
+  {#- Predujam (avans): money for a later service. Always on a customer — the
+      till then deducts it by itself on that customer's service receipt. The
+      cart's customer is used when one is selected; otherwise a new customer
+      (name + phone) is created here, or the cashier picks one in the cart. -#}
+  <form hx-post="/pos/cart" hx-vals='{"op":"add_deposit"}'
+        hx-include="#cart-form" hx-target="#cart-panel" style="width:min(420px,100%)"
+        hx-on::after-request="if(event.detail.successful){this.reset();document.getElementById('deposit-dialog').close()}">
+    <h3 style="margin-top:0;display:flex;align-items:center;gap:.5rem"><svg class="ic"><use href="#i-banknote"/></svg> Predujam</h3>
+    <p class="muted" style="margin:0 0 .5rem">Izdaje se <strong>račun za predujam</strong> (fiskalni, s PDV-om). Kad kupac dođe na uslugu, kasa ga sama odbije na računu usluge. Naplata: gotovina ili kartica u košarici.</p>
+    <div class="quick-cash" style="margin:.2rem 0 .4rem">
+      <button type="button" class="btn secondary" onclick="nimbusDepositAmount(50)">50</button>
+      <button type="button" class="btn secondary" onclick="nimbusDepositAmount(100)">100</button>
+      <button type="button" class="btn secondary" onclick="nimbusDepositAmount(150)">150</button>
+      <button type="button" class="btn secondary" onclick="nimbusDepositAmount(200)">200</button>
+    </div>
+    <div class="form-row">
+      <label class="field"><span>Iznos € *</span>
+        <input id="deposit-amount" name="dep_amount" inputmode="decimal" required placeholder="100,00" autocomplete="off">
+      </label>
+      <label class="field"><span>Za što</span>
+        <select name="dep_purpose">
+          <option value="Ekstenzije">Ekstenzije</option>
+          <option value="Svečana frizura">Svečana frizura</option>
+          <option value="Tretman">Tretman</option>
+          <option value="Ostalo">Ostalo</option>
+        </select>
+      </label>
+    </div>
+    <label class="field"><span>Napomena <span class="muted">(npr. „platinasto plava, 50 pramenova”)</span></span>
+      <input name="dep_note" maxlength="120" autocomplete="off">
+    </label>
+    <div id="deposit-cust-have" class="sell-holder-picked" hidden style="margin:.3rem 0"><svg class="ic"><use href="#i-check"/></svg><span></span></div>
+    <div id="deposit-cust-new">
+      <div class="sell-step"><span class="sell-step-n">!</span><span>Kupac je obavezan</span><span class="sell-step-hint">odaberi ga u košarici (pretraga / kartica) ili upiši novog</span></div>
+      <div class="form-row">
+        <label class="field"><span>Ime i prezime</span><input name="new_name" maxlength="80" autocomplete="off" placeholder="novi kupac"></label>
+        <label class="field"><span>Telefon</span><input name="new_phone" inputmode="tel" maxlength="30" autocomplete="off" placeholder="+385 9…"></label>
+      </div>
+    </div>
+    <div style="display:flex;gap:.5rem;justify-content:flex-end;margin-top:1rem">
+      <button class="btn secondary" type="button" onclick="document.getElementById('deposit-dialog').close()">Odustani</button>
+      <button class="btn" type="submit"><svg class="ic"><use href="#i-plus"/></svg> Dodaj predujam u račun</button>
+    </div>
+  </form>
 </dialog>
 <dialog id="new-item-dialog">
   <form hx-post="/pos/cart" hx-vals='{"op":"add_custom"}'

@@ -1,7 +1,7 @@
 {% extends "shell.html" %}
 {% block title %}Računi — Nimbus POS{% endblock %}
 {% block content %}
-<div class="page-head">
+<div class="page-head" id="inv-head">
   <div><h1>Računi</h1><div class="sub">{% if all_offices %}Sve poslovnice{% else %}{{ s.office_name }}{% endif %} · {{ from }} — {{ to }}</div></div>
   <div class="actions">
     {% if s.role.can_view_reports() %}
@@ -12,7 +12,7 @@
 </div>
 
 <form class="card filter-bar" method="get" action="/invoices" id="inv-filter"
-      hx-get="/invoices" hx-trigger="change, submit, input changed delay:400ms from:input[name='q']" hx-target="#inv-list" hx-select="#inv-list" hx-swap="outerHTML" hx-push-url="true">
+      hx-get="/invoices" hx-trigger="change, submit, input changed delay:400ms from:input[name='q']" hx-target="#inv-list" hx-select="#inv-list" hx-select-oob="#inv-head" hx-swap="outerHTML" hx-push-url="true">
   <div class="filter-row">
     <label class="search-field"><svg class="ic"><use href="#i-search"/></svg>
       <input type="search" name="q" value="{{ q }}" placeholder="Broj računa, kupac, iznos, JIR…" autocomplete="off"></label>
@@ -20,7 +20,7 @@
       {% for p in presets %}
       <a class="{% if from == p.1 && to == p.2 %}sel{% endif %}" href="/invoices?from={{ p.1 }}&to={{ p.2 }}&q={{ q }}&pay={{ pay }}&user={% if user > 0 %}{{ user }}{% endif %}&fiscal={{ fiscal }}&all_offices={{ all_offices }}"
          hx-get="/invoices?from={{ p.1 }}&to={{ p.2 }}&q={{ q }}&pay={{ pay }}&user={% if user > 0 %}{{ user }}{% endif %}&fiscal={{ fiscal }}&all_offices={{ all_offices }}"
-         hx-target="#inv-list" hx-select="#inv-list" hx-swap="outerHTML" hx-push-url="true">{{ p.0 }}</a>
+         hx-target="#inv-list" hx-select="#inv-list" hx-select-oob="#inv-head" hx-swap="outerHTML" hx-push-url="true">{{ p.0 }}</a>
       {% endfor %}
     </div>
     <button class="btn secondary sm filters-toggle" type="button" onclick="this.closest('.filter-bar').classList.toggle('open')"><svg class="ic"><use href="#i-filter"/></svg> Filteri</button>

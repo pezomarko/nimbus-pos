@@ -33,7 +33,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 thiserror = "2"
 rand = "0.8"
 time = "0.3"
-genpdf = "0.2"
+genpdf = { version = "0.2", features = ["images"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 csv = "1"
 

@@ -117,6 +117,8 @@ pub struct EDocument {
     /// Buyer's own order/booking number (UBL BuyerReference, BT-10) — the
     /// platform booking id on partner sales.
     pub buyer_ref: Option<String>,
+    /// Datum isporuke (BT-72) when it differs from the issue date.
+    pub delivery_date: Option<chrono::NaiveDate>,
     pub supplier: DocParty,
     pub supplier_vat_liable: bool,
     pub supplier_iban: Option<String>,
@@ -126,6 +128,9 @@ pub struct EDocument {
     pub payment: PaymentMethod,
     pub lines: Vec<DocLine>,
 }
+
+/// Payment term for transfer invoices (days from issue), shared with the PDF.
+pub const TRANSFER_TERM_DAYS: i64 = 30;
 
 /// UNCL4461 payment means codes.
 fn payment_code(p: PaymentMethod) -> &'static str {
@@ -242,11 +247,16 @@ pub fn build_ubl(doc: &EDocument) -> String {
     let zagreb = doc.issued_at.with_timezone(&Zagreb);
     let issue_date = zagreb.format("%Y-%m-%d");
     let issue_time = zagreb.format("%H:%M:%S");
-    // POS sales are settled immediately; transfer invoices get 15 days.
+    // POS sales are settled immediately; transfer invoices get the usual
+    // 30-day term (same as the PDF's „Datum dospijeća").
     let due_date = match doc.payment {
-        PaymentMethod::Transfer => (zagreb.date_naive() + chrono::Duration::days(15)).to_string(),
+        PaymentMethod::Transfer => (zagreb.date_naive() + chrono::Duration::days(TRANSFER_TERM_DAYS)).to_string(),
         _ => zagreb.date_naive().to_string(),
     };
+    let delivery = doc
+        .delivery_date
+        .map(|d| format!("<cac:Delivery><cbc:ActualDeliveryDate>{d}</cbc:ActualDeliveryDate></cac:Delivery>"))
+        .unwrap_or_default();
 
     let (root, type_el, line_el, qty_el, profile) = if doc.is_credit_note {
         ("CreditNote", "<cbc:CreditNoteTypeCode>381</cbc:CreditNoteTypeCode>",
@@ -405,6 +415,7 @@ xmlns:hrextac=\"urn:mfin.gov.hr:schema:xsd:HRExtensionAggregateComponents-1\">\
 {billing_reference}\
 <cac:AccountingSupplierParty>{supplier}{seller_contact}</cac:AccountingSupplierParty>\
 <cac:AccountingCustomerParty>{customer}</cac:AccountingCustomerParty>\
+{delivery}\
 <cac:PaymentMeans><cbc:PaymentMeansCode>{pay_code}</cbc:PaymentMeansCode>{payee_account}</cac:PaymentMeans>\
 <cac:TaxTotal><cbc:TaxAmount currencyID=\"EUR\">{tax}</cbc:TaxAmount>{tax_subtotals}</cac:TaxTotal>\
 <cac:LegalMonetaryTotal>\
@@ -670,6 +681,7 @@ pub(crate) mod tests {
                 .with_timezone(&Utc),
             reference: None,
             buyer_ref: None,
+            delivery_date: None,
             supplier: DocParty {
                 name: "Studio & Co d.o.o.".into(),
                 oib: Some("47523637355".into()),
@@ -753,7 +765,7 @@ pub(crate) mod tests {
         assert!(xml.contains("<cbc:CompanyID>HR11111111119</cbc:CompanyID>"));
         // transfer → IBAN + due date
         assert!(xml.contains("HR1210010051863000160"));
-        assert!(xml.contains("<cbc:DueDate>2026-08-01</cbc:DueDate>"));
+        assert!(xml.contains("<cbc:DueDate>2026-08-16</cbc:DueDate>"));
     }
 
     #[test]

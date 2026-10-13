@@ -41,7 +41,7 @@
                     data-id="{{ c.id }}" data-name="{{ c.name }}" data-oib="{{ c.oib }}"
                     data-address="{{ c.address }}" data-city="{{ c.city }}" data-iban="{{ c.iban }}"
                     data-vat="{{ c.vat }}" data-cashmax="{{ c.cash_max }}"
-                    data-einvoice="{{ c.einvoice_auto }}" data-slip="{{ c.pdf_payment_slip }}"><svg class="ic"><use href="#i-edit"/></svg> Uredi</button>
+                    data-einvoice="{{ c.einvoice_auto }}" data-slip="{{ c.pdf_payment_slip }}" data-phone="{{ c.phone }}"><svg class="ic"><use href="#i-edit"/></svg> Uredi</button>
           </td>
         </tr>
         {% endfor %}
@@ -61,6 +61,7 @@
       <div class="form-row">
         <label class="field"><span>Adresa</span><input name="address"></label>
         <label class="field"><span>Grad</span><input name="city"></label>
+        <label class="field" style="max-width:180px"><span>Telefon (na PDF računu)</span><input name="phone"></label>
         <label class="field" style="max-width:220px"><span>Blagajnički maksimum € (0 = bez upozorenja)</span><input name="cash_max" inputmode="decimal" placeholder="0,00"></label>
       </div>
       <div class="check-list">

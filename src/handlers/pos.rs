@@ -339,6 +339,20 @@ pub struct CartView {
     pub due_raw: String,
     pub due: String,
     pub fully_by_voucher: bool,
+    /// Predujam (deposit) of the customer, deducted automatically on this
+    /// company's receipt: the toggle, the deduction lines (name, −amount) and
+    /// the cart total before the deduction. `deposit_other` names deposits
+    /// paid at another company of the brand (not deductible here).
+    pub deposit_available: bool,
+    pub deposit_on: bool,
+    pub deposit_lines: Vec<(String, String)>,
+    pub deposit_cover: String,
+    pub pre_deposit: String,
+    pub deposit_other: String,
+    pub fully_by_deposit: bool,
+    /// The cart is taking a deposit (Predujam line present) — needs a customer.
+    pub has_deposit_sale: bool,
+    pub deposit_needs_customer: bool,
     /// Discount / tip panel starts open when any of its fields carries a value.
     pub adj_open: bool,
     pub adj_summary: String,
@@ -353,6 +367,8 @@ pub struct CartLineView {
     pub name: String,
     pub qty: String,
     pub amount: String,
+    /// Predujam line: no quantity controls, "predujam" badge.
+    pub deposit: bool,
 }
 
 pub struct LoyaltyOption {
@@ -378,6 +394,21 @@ pub struct CartForm {
     /// "0" = the cashier switched the automatic poklon bon deduction off.
     #[serde(default)]
     pub use_voucher: String,
+    /// "0" = the cashier switched the automatic predujam deduction off.
+    #[serde(default)]
+    pub use_deposit: String,
+    // "Predujam" dialog fields (op = add_deposit): amount, purpose (+ free
+    // note), and a new customer typed on the spot when none is in the cart.
+    #[serde(default)]
+    pub dep_amount: String,
+    #[serde(default)]
+    pub dep_purpose: String,
+    #[serde(default)]
+    pub dep_note: String,
+    #[serde(default)]
+    pub new_name: String,
+    #[serde(default)]
+    pub new_phone: String,
     #[serde(default)]
     pub disc_pct: String,
     #[serde(default)]
@@ -396,6 +427,9 @@ pub struct CartForm {
     pub item_price: String,
     #[serde(default)]
     pub item_qty: String,
+    /// Typed quantity for one line (op = set_qty) — 100 kom without 100 taps.
+    #[serde(default)]
+    pub qty: String,
     #[serde(default)]
     pub item_unit: String,
     #[serde(default)]
@@ -417,6 +451,9 @@ pub struct CartForm {
     /// Partner's booking/order number for the eRačun (BuyerReference).
     #[serde(default)]
     pub buyer_ref: String,
+    /// Datum isporuke (ISO) for transfer invoices; empty = issue date.
+    #[serde(default)]
+    pub delivery_date: String,
     /// One-time idempotency token minted with the cart render; a duplicate
     /// submit re-renders the already-created invoice instead of a new sale.
     #[serde(default)]
@@ -493,12 +530,89 @@ pub async fn grid(
 pub async fn cart(
     State(state): State<AppState>,
     s: Session,
-    Form(form): Form<CartForm>,
+    Form(mut form): Form<CartForm>,
 ) -> AppResult<Html<String>> {
     s.require(s.role.can_sell())?;
     let mut lines = decode_cart(&form.cart);
 
     match form.op.as_str() {
+        "add_deposit" => {
+            // Predujam: money taken now for a later service. One per receipt,
+            // always bound to a customer — that is what makes the deduction
+            // automatic on the day of the service.
+            if lines.iter().any(|l| l.deposit) {
+                return Err(AppError::Bad("Predujam je već u košarici.".into()));
+            }
+            let amount = form
+                .dep_amount
+                .trim()
+                .replace(',', ".")
+                .parse::<Decimal>()
+                .ok()
+                .map(round2)
+                .filter(|a| *a >= Decimal::ONE && *a <= Decimal::from(5000))
+                .ok_or(AppError::Bad("Iznos predujma: 1,00 – 5.000,00 €.".into()))?;
+            let purpose = {
+                let p = form.dep_purpose.trim();
+                let n = form.dep_note.trim();
+                match (p.is_empty() || p == "Ostalo", n.is_empty()) {
+                    (true, true) => String::new(),
+                    (true, false) => n.to_string(),
+                    (false, true) => p.to_string(),
+                    (false, false) => format!("{p} – {n}"),
+                }
+            };
+            if form.customer_id.is_none() {
+                // New customer typed in the dialog (name + phone); an existing
+                // phone number reuses that customer instead of duplicating.
+                let name = form.new_name.trim().to_string();
+                let phone = form.new_phone.trim().to_string();
+                if name.is_empty() {
+                    return Err(AppError::Bad(
+                        "Za predujam odaberi kupca u košarici ili upiši ime i telefon novog kupca.".into(),
+                    ));
+                }
+                let existing: Option<(i64,)> = if phone.len() >= 6 {
+                    sqlx::query_as(
+                        "SELECT id FROM customers WHERE brand_id = $1 AND active
+                           AND regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') = regexp_replace($2, '[^0-9]', '', 'g')
+                         ORDER BY id LIMIT 1",
+                    )
+                    .bind(s.brand_id)
+                    .bind(&phone)
+                    .fetch_optional(&state.pool)
+                    .await?
+                } else {
+                    None
+                };
+                let id = match existing {
+                    Some((id,)) => id,
+                    None => {
+                        let (id,): (i64,) = sqlx::query_as(
+                            "INSERT INTO customers (brand_id, name, phone, user_uuid)
+                             VALUES ($1, $2, NULLIF($3, ''), gen_random_uuid()::text) RETURNING id",
+                        )
+                        .bind(s.brand_id)
+                        .bind(&name)
+                        .bind(&phone)
+                        .fetch_one(&state.pool)
+                        .await?;
+                        id
+                    }
+                };
+                form.customer_id = Some(id);
+            }
+            let tmp_id = lines.iter().map(|l| l.product_id).min().unwrap_or(0).min(0) - 1;
+            lines.push(CartLine {
+                product_id: tmp_id,
+                name: super::deposits::sale_line_name(&purpose),
+                unit_price: amount,
+                vat_rate: Decimal::from(25),
+                qty: Decimal::ONE,
+                is_service: true,
+                deposit: true,
+            });
+        }
         "add" => {
             let pid = form.product_id.ok_or(AppError::Bad("nedostaje proizvod".into()))?;
             if let Some(line) = lines.iter_mut().find(|l| l.product_id == pid) {
@@ -526,6 +640,7 @@ pub async fn cart(
                     vat_rate,
                     qty: Decimal::ONE,
                     is_service,
+                    deposit: false,
                 });
             }
         }
@@ -612,6 +727,7 @@ pub async fn cart(
                     vat_rate,
                     qty,
                     is_service: form.item_service,
+                    deposit: false,
                 });
             } else {
                 // Temporary: negative id, lives only in the cart JSON; stored on
@@ -624,7 +740,21 @@ pub async fn cart(
                     vat_rate,
                     qty,
                     is_service: true,
+                    deposit: false,
                 });
+            }
+        }
+        "set_qty" => {
+            let pid = form.product_id.ok_or(AppError::Bad("nedostaje proizvod".into()))?;
+            let qty = form.qty.trim().replace(',', ".").parse::<Decimal>().ok();
+            if let Some(pos) = lines.iter().position(|l| l.product_id == pid) {
+                match qty {
+                    Some(q) if q > Decimal::ZERO => lines[pos].qty = q.round_dp(3),
+                    Some(_) => {
+                        lines.remove(pos);
+                    }
+                    None => {} // garbage typed — keep the line as it was
+                }
             }
         }
         "inc" | "dec" => {
@@ -864,10 +994,28 @@ async fn build_cart_view(
     } else {
         String::new()
     };
+    // Predujam of the customer: deducted first (it is part of the receipt —
+    // a negative line), the poklon bon then pays what is left.
+    let has_deposit_sale = lines.iter().any(|l| l.deposit);
+    let deposits = match customer_id {
+        Some(cid) if !has_deposit_sale => super::deposits::open_for_customer(&state.pool, s.brand_id, cid).await?,
+        _ => vec![],
+    };
+    let deposit_available = deposits.iter().any(|d| d.company_id == s.company_id);
+    let deposit_on = deposit_available && form.use_deposit.trim() != "0";
+    let deposit_plan = if deposit_on { super::deposits::plan(&deposits, s.company_id, pricing.total) } else { vec![] };
+    let deposit_cover: Decimal = deposit_plan.iter().map(|(_, a)| *a).sum();
+    let invoice_total = round2(pricing.total - deposit_cover);
+    let deposit_other = deposits
+        .iter()
+        .filter(|d| d.company_id != s.company_id)
+        .map(|d| format!("Predujam {} uplaćen je kod {} — odbija se samo na njihovoj blagajni.", d.label(), d.company_name))
+        .collect::<Vec<_>>()
+        .join(" ");
     let voucher_available = !holder.is_empty();
     let voucher_on = voucher_available && form.use_voucher.trim() != "0";
-    let voucher_cover = round2(voucher_balance.min(pricing.total));
-    let due = if voucher_on { round2(pricing.total - voucher_cover) } else { pricing.total };
+    let voucher_cover = round2(voucher_balance.min(invoice_total));
+    let due = if voucher_on { round2(invoice_total - voucher_cover) } else { invoice_total };
     let nonzero = |v: &str| v.trim().replace(',', ".").parse::<Decimal>().map(|d| !d.is_zero()).unwrap_or(false);
     let mut adj = vec![];
     if nonzero(&form.disc_pct) { adj.push(format!("−{} %", form.disc_pct.trim())); }
@@ -891,6 +1039,15 @@ async fn build_cart_view(
         due_raw: format!("{due:.2}"),
         due: eur(due),
         fully_by_voucher: voucher_on && !lines.is_empty() && due.is_zero() && voucher_cover > Decimal::ZERO,
+        deposit_available,
+        deposit_on,
+        deposit_lines: deposit_plan.iter().map(|(d, a)| (d.deduction_name(), eur(*a))).collect(),
+        deposit_cover: eur(deposit_cover),
+        pre_deposit: eur(pricing.total),
+        deposit_other,
+        fully_by_deposit: deposit_on && !lines.is_empty() && invoice_total.is_zero() && deposit_cover > Decimal::ZERO,
+        has_deposit_sale,
+        deposit_needs_customer: has_deposit_sale && customer_id.is_none(),
         cart_json: encode_cart(&lines),
         lines: lines
             .iter()
@@ -899,12 +1056,13 @@ async fn build_cart_view(
                 name: l.name.clone(),
                 qty: l.qty.normalize().to_string(),
                 amount: eur(l.line_total()),
+                deposit: l.deposit,
             })
             .collect(),
         subtotal: eur(pricing.subtotal),
         discount_desc: pricing.desc,
-        total: eur(pricing.total),
-        total_raw: format!("{:.2}", pricing.total),
+        total: eur(invoice_total),
+        total_raw: format!("{invoice_total:.2}"),
         customer_id,
         customer_name,
         loyalty,
@@ -1102,6 +1260,7 @@ pub async fn checkout(
                 vat_rate: *vat,
                 qty: l.qty,
                 is_service: *svc,
+                deposit: false,
             })
         })
         .collect();
@@ -1113,6 +1272,41 @@ pub async fn checkout(
     let (pricing, _) = price_cart(&state, &s, &form, &lines).await?;
     let discount_total = round2(pricing.subtotal - pricing.total);
 
+    // Predujam being taken: a plain fiscal receipt (VAT is due on receipt of
+    // an advance), bound to a customer so the deduction later is automatic.
+    // Nothing else may bend its amount: no discount, no bon, no partner.
+    let has_deposit_sale = lines.iter().any(|l| l.deposit);
+    if has_deposit_sale {
+        if partner.is_some() {
+            return Err(AppError::Bad("Predujam se ne može naplatiti preko partnera.".into()));
+        }
+        if form.customer_id.is_none() {
+            return Err(AppError::Bad("Za predujam odaberi kupca (pretraga ili kartica u košarici).".into()));
+        }
+        if !discount_total.is_zero() {
+            return Err(AppError::Bad("Predujam se ne može kombinirati s popustom.".into()));
+        }
+        if !form.voucher_ids.trim().is_empty() {
+            return Err(AppError::Bad("Predujam se ne može platiti poklon bonom.".into()));
+        }
+        if lines.iter().any(|l| l.deposit && (l.qty != Decimal::ONE || l.unit_price <= Decimal::ZERO)) {
+            return Err(AppError::Bad("Predujam: količina mora biti 1 i iznos veći od 0.".into()));
+        }
+    }
+    // Predujam of this customer, paid earlier to this company: deducted as a
+    // negative line referencing the advance receipt (the cart showed it the
+    // same way; "0" = cashier switched it off).
+    let deposit_plan = match form.customer_id {
+        Some(cid) if !has_deposit_sale && partner.is_none() && form.use_deposit.trim() != "0" => {
+            let open = super::deposits::open_for_customer(&state.pool, s.brand_id, cid).await?;
+            super::deposits::plan(&open, s.company_id, pricing.total)
+        }
+        _ => vec![],
+    };
+    let deposit_cover: Decimal = deposit_plan.iter().map(|(_, a)| *a).sum();
+    // The receipt total: lines − discount − deposit deduction.
+    let invoice_total = round2(pricing.total - deposit_cover);
+
     // Poklon bon as (part of the) payment: validated here, drawn inside the
     // transaction below. Fully covered → the fiscal method is "O"; a
     // remainder keeps the cashier's method for the drawer.
@@ -1122,7 +1316,7 @@ pub async fn checkout(
         if partner.is_some() {
             return Err(AppError::Bad("Poklon bon se ne može kombinirati s partnerskom naplatom.".into()));
         }
-        super::vouchers::resolve_for_checkout(&state.pool, &s, &form.voucher_ids, &form.voucher_amount, pricing.total).await?
+        super::vouchers::resolve_for_checkout(&state.pool, &s, &form.voucher_ids, &form.voucher_amount, invoice_total).await?
     };
     if let Some(v) = &voucher {
         if v.remainder.is_zero() {
@@ -1130,6 +1324,11 @@ pub async fn checkout(
         } else if payment == PaymentMethod::Other {
             return Err(AppError::Bad("Odaberite način plaćanja ostatka (gotovina/kartica).".into()));
         }
+    } else if invoice_total.is_zero() && !deposit_cover.is_zero() {
+        // Fully covered by the advance: nothing changes hands today.
+        payment = PaymentMethod::Other;
+    } else if payment == PaymentMethod::Other {
+        return Err(AppError::Bad("Odaberite način plaćanja (gotovina/kartica).".into()));
     }
     let voucher_amount = voucher.as_ref().map(|v| v.amount).unwrap_or_default();
     // A tip is never paid by voucher: it follows the remainder's method, cash by default.
@@ -1172,12 +1371,19 @@ pub async fn checkout(
     .await?;
     let display_number = format!("{number}/{premises}/{device}");
 
+    let delivery_date = match (payment, form.delivery_date.trim()) {
+        (PaymentMethod::Transfer, v) if !v.is_empty() => Some(
+            chrono::NaiveDate::parse_from_str(v, "%Y-%m-%d")
+                .map_err(|_| AppError::Bad("Neispravan datum isporuke.".into()))?,
+        ),
+        _ => None,
+    };
     let (invoice_id,): (i64,) = sqlx::query_as(
         "INSERT INTO invoices (company_id, office_id, register_id, user_id, customer_id,
                                number, year, display_number, payment_method, total, discount_total,
                                tip_amount, tip_method, tendered, checkout_token, is_b2b, buyer_ref,
-                               voucher_amount)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id",
+                               voucher_amount, delivery_date)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING id",
     )
     .bind(s.company_id)
     .bind(s.office_id)
@@ -1188,7 +1394,7 @@ pub async fn checkout(
     .bind(year)
     .bind(&display_number)
     .bind(payment)
-    .bind(pricing.total)
+    .bind(invoice_total)
     .bind(discount_total)
     .bind(tip)
     .bind((!tip.is_zero()).then_some(tip_method))
@@ -1197,6 +1403,7 @@ pub async fn checkout(
     .bind(partner.is_some())
     .bind((!buyer_ref.is_empty()).then_some(buyer_ref.as_str()))
     .bind(voucher_amount)
+    .bind(delivery_date)
     .fetch_one(&mut *tx)
     .await?;
 
@@ -1206,9 +1413,27 @@ pub async fn checkout(
     }
 
     for l in &lines {
+        // A Predujam line gets its deposits row first so the line can point at it.
+        let deposit_id = if l.deposit {
+            let purpose = l.name.strip_prefix("Predujam – ").unwrap_or("").to_string();
+            Some(
+                super::deposits::create_in_tx(
+                    &mut tx,
+                    &s,
+                    form.customer_id.expect("checked above"),
+                    invoice_id,
+                    l.line_total(),
+                    l.vat_rate,
+                    &purpose,
+                )
+                .await?,
+            )
+        } else {
+            None
+        };
         sqlx::query(
-            "INSERT INTO invoice_items (invoice_id, product_id, name, quantity, unit_price, discount_pct, vat_rate, line_total)
-             VALUES ($1,$2,$3,$4,$5,0,$6,$7)",
+            "INSERT INTO invoice_items (invoice_id, product_id, name, quantity, unit_price, discount_pct, vat_rate, line_total, deposit_id)
+             VALUES ($1,$2,$3,$4,$5,0,$6,$7,$8)",
         )
         .bind(invoice_id)
         .bind(if l.product_id > 0 { Some(l.product_id) } else { None })
@@ -1217,6 +1442,7 @@ pub async fn checkout(
         .bind(l.unit_price)
         .bind(l.vat_rate)
         .bind(l.line_total())
+        .bind(deposit_id)
         .execute(&mut *tx)
         .await?;
         // Every catalog line (services included — they burn down from a huge
@@ -1245,6 +1471,12 @@ pub async fn checkout(
             .execute(&mut *tx)
             .await?;
         }
+    }
+
+    // Deduct the customer's earlier predujam: negative line(s) + the deposit
+    // rows flip to "used" (row lock inside — no double spend across tills).
+    for (d, use_amt) in &deposit_plan {
+        super::deposits::apply_in_tx(&mut tx, &s, d, *use_amt, invoice_id).await?;
     }
 
     // Consume loyalty discounts (atomically with the sale). Partner sales
@@ -1292,7 +1524,7 @@ pub async fn checkout(
             number,
             premises_code: premises.clone(),
             device_code: device,
-            total: pricing.total,
+            total: invoice_total,
             vat_lines: vec![],
             payment,
             operator_oib: operator_oib.clone(),

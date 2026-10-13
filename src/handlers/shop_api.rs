@@ -491,7 +491,7 @@ pub struct HolderQuery {
 }
 
 /// A scanned card's UID from the raw QR content (URL or bare UID).
-fn scanned_card_uid(raw: &str) -> String {
+pub(crate) fn scanned_card_uid(raw: &str) -> String {
     let raw = raw.trim();
     let uid = match raw.rfind("/loyalty/") {
         Some(i) => raw[i + 9..].trim_matches('/'),
@@ -509,15 +509,21 @@ pub async fn list_vouchers(State(state): State<AppState>, _k: ApiKey, Query(q): 
     let card = ne(&q.card_uid).map(scanned_card_uid).filter(|u| !u.is_empty());
     let mut card_json = Value::Null;
     if let Some(uid) = &card {
-        let known: Option<(bool,)> = sqlx::query_as(
-            "SELECT EXISTS(SELECT 1 FROM customers c WHERE c.active AND upper(trim(c.loyalty_card_uid)) = lc.uid)
+        let known: Option<(bool, bool)> = sqlx::query_as(
+            "SELECT EXISTS(SELECT 1 FROM customers c WHERE c.active AND upper(trim(c.loyalty_card_uid)) = lc.uid),
+                    lc.retired_at IS NOT NULL
              FROM loyalty_cards lc WHERE lc.uid = $1 AND lc.brand_id = $2",
         )
         .bind(uid)
         .bind(state.config.loyalty_brand_id)
         .fetch_optional(pool)
         .await?;
-        card_json = json!({ "uid": uid, "known": known.is_some(), "registered": known.map(|k| k.0).unwrap_or(false) });
+        card_json = json!({
+            "uid": uid,
+            "known": known.is_some(),
+            "registered": known.map(|k| k.0).unwrap_or(false),
+            "retired": known.map(|k| k.1).unwrap_or(false),
+        });
     }
     let mut ids: Vec<i64> = vec![];
     if let Some(u) = ne(&q.user_uuid) {

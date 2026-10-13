@@ -257,6 +257,9 @@ struct DetailPage {
     /// Poklon bonovi on this person's card: id, number, issuer, balance, status, valid until.
     vouchers: Vec<(i64, String, String, String, &'static str, String)>,
     voucher_balance: String,
+    /// Predujmovi of this customer (open first) + open sum for the stat tile.
+    deposits: Vec<super::deposits::DepositRow>,
+    deposit_open: String,
 }
 
 pub async fn detail(
@@ -316,6 +319,12 @@ pub async fn detail(
     .fetch_all(&state.pool)
     .await?;
     let voucher_balance: Decimal = vouchers.iter().filter(|v| v.4 == "active").map(|v| v.3).sum();
+    let deposits = super::deposits::customer_rows(&state.pool, s.brand_id, id).await?;
+    let (deposit_open,): (Option<Decimal>,) =
+        sqlx::query_as("SELECT SUM(amount) FROM deposits WHERE customer_id = $1 AND status = 'open'")
+            .bind(id)
+            .fetch_one(&state.pool)
+            .await?;
     let birthday_label = birthday.map(|b| b.format("%d.%m.%Y.").to_string()).unwrap_or_default();
     super::html(DetailPage {
         vouchers: vouchers
@@ -325,6 +334,8 @@ pub async fn detail(
             })
             .collect(),
         voucher_balance: eur(voucher_balance),
+        deposits,
+        deposit_open: eur(deposit_open.unwrap_or_default()),
         s,
         active: "customers",
         id,

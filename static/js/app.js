@@ -182,7 +182,8 @@ function nimbusConfirmPay(method, partnerId, partnerName, voucher) {
   }
   const labels = { cash: 'Gotovina', card: 'Kartica', transfer: 'Transakcijski račun', other: 'Poklon bon' };
   document.getElementById('confirm-method').textContent =
-    isPartner ? partnerName : (voucher && method !== 'other' ? 'Bon + ' + labels[method] : (labels[method] || method));
+    isPartner ? partnerName : (voucher && method !== 'other' ? 'Bon + ' + labels[method]
+      : (method === 'other' && !voucher ? 'Predujam · bez naplate' : (labels[method] || method)));
   const vRow = document.getElementById('confirm-voucher');
   const dueRow = document.getElementById('confirm-due');
   if (vRow && dueRow) {
@@ -196,6 +197,8 @@ function nimbusConfirmPay(method, partnerId, partnerName, voucher) {
     }
   }
   document.getElementById('confirm-cash').hidden = method !== 'cash';
+  const tr = document.getElementById('confirm-transfer');
+  if (tr) tr.hidden = method !== 'transfer';
   document.getElementById('confirm-partner').hidden = !isPartner;
   const cust = document.getElementById('confirm-customer');
   if (cust) cust.hidden = isPartner;
@@ -298,6 +301,25 @@ function nimbusVoucherAmount(v) {
   if (q) q.focus();
 }
 // Poklon bon sale dialog (tile / toolbar button): amount first.
+// Predujam dialog: shows the cart's customer when one is selected, otherwise
+// the new-customer fields (name + phone) — a deposit is never anonymous.
+function nimbusDepositOpen() {
+  const d = document.getElementById('deposit-dialog');
+  if (!d) return;
+  const cust = document.querySelector('#cart-form .cart-customer-name');
+  const have = document.getElementById('deposit-cust-have');
+  const fresh = document.getElementById('deposit-cust-new');
+  const name = cust ? cust.textContent.trim() : '';
+  if (have) { have.hidden = !name; const slot = have.querySelector('span'); if (slot) slot.textContent = name ? 'Kupac: ' + name : ''; }
+  if (fresh) fresh.hidden = !!name;
+  if (!d.open) d.showModal();
+  const a = document.getElementById('deposit-amount');
+  if (a) a.focus();
+}
+function nimbusDepositAmount(v) {
+  const a = document.getElementById('deposit-amount');
+  if (a) { a.value = String(v); a.focus(); }
+}
 function nimbusVoucherSellOpen() {
   const d = document.getElementById('voucher-sell-dialog');
   if (!d) return;
@@ -550,6 +572,7 @@ function nimbusEditCompany(btn) {
   el['name'].value = d.name;
   el['oib'].value = d.oib;
   el['iban'].value = d.iban;
+  if (el['phone']) el['phone'].value = d.phone || '';
   el['address'].value = d.address;
   el['city'].value = d.city;
   el['cash_max'].value = d.cashmax;

@@ -1,0 +1,43 @@
+{% extends "shell.html" %}
+{% block title %}Reklamacija {{ t.display_number }} — Nimbus POS{% endblock %}
+{% block content %}
+<a class="back" href="/reklamacije"><svg class="ic"><use href="#i-arrow-left"/></svg> Reklamacije</a>
+<h1>Reklamacija {{ t.display_number }}
+  {% if t.open %}<span class="badge info">otvorena</span>{% else %}<span class="badge ok">zatvorena</span>{% endif %}</h1>
+<p class="muted">{{ t.company }} · {{ t.office }} · {{ t.created }}{% if !t.created_by.is_empty() %} · zaprimio: {{ t.created_by }}{% endif %}</p>
+<div class="toolbar">
+  {{ print_buttons|safe }}
+  <a class="btn secondary" href="/reklamacije/{{ t.id }}/pdf" target="_blank"><svg class="ic"><use href="#i-file"/></svg> PDF A4</a>
+</div>
+<div class="card table-wrap">
+  <table class="data">
+    <tbody>
+      <tr><th>Kupac</th><td><strong>{{ t.customer_name }}</strong>{% if !t.customer_phone.is_empty() %} · <a href="tel:{{ t.customer_phone }}" hx-boost="false">{{ t.customer_phone }}</a>{% endif %}{% if !t.customer_email.is_empty() %} · {{ t.customer_email }}{% endif %}</td></tr>
+      <tr><th>Uređaj</th><td>{{ t.product_name }}</td></tr>
+      {% if !t.serial_no.is_empty() %}<tr><th>Serijski broj</th><td class="mono">{{ t.serial_no }}</td></tr>{% endif %}
+      {% if !t.receipt_ref.is_empty() %}<tr><th>Račun</th><td>{{ t.receipt_ref }}</td></tr>{% endif %}
+      {% if !t.purchased_on.is_empty() %}<tr><th>Datum kupnje</th><td>{{ t.purchased_on }}</td></tr>{% endif %}
+      <tr><th>Opis kvara</th><td>{{ t.fault }}</td></tr>
+      {% if !t.condition.is_empty() %}<tr><th>Stanje i pribor</th><td>{{ t.condition }}</td></tr>{% endif %}
+      {% if !t.open %}<tr><th>Ishod</th><td>{{ t.outcome }} <span class="muted">· {{ t.closed }}{% if !t.closed_by.is_empty() %} · {{ t.closed_by }}{% endif %}</span></td></tr>{% endif %}
+    </tbody>
+  </table>
+</div>
+{% if t.open && s.role.can_sell() %}
+<form class="card" method="post" action="/reklamacije/{{ t.id }}/close" hx-boost="false">
+  <h3>Zatvori reklamaciju</h3>
+  <div class="form-row">
+    <label class="field"><span>Ishod *</span>
+      <select name="outcome" required>
+        <option value="">— odaberite —</option>
+        <option>Zamijenjeno novim uređajem</option>
+        <option>Popravljeno i vraćeno kupcu</option>
+        <option>Vraćen novac</option>
+        <option>Reklamacija odbijena</option>
+      </select></label>
+    <label class="field"><span>Napomena</span><input name="note" autocomplete="off"></label>
+  </div>
+  <div style="display:flex;justify-content:flex-end"><button class="btn" type="submit">Zatvori reklamaciju</button></div>
+</form>
+{% endif %}
+{% endblock %}

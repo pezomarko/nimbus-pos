@@ -1,0 +1,53 @@
+{% extends "shell.html" %}
+{% block title %}Predujmovi — Nimbus POS{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Predujmovi</h1><div class="sub">Novac primljen unaprijed za uslugu (npr. 100 € na konzultaciji za ekstenzije). Predujam se naplaćuje na kasi gumbom „Predujam” (fiskalni račun za predujam, uvijek na kupca). Kad taj kupac dođe na uslugu, kasa ga sama odbija na računu usluge kao negativnu stavku s pozivom na račun za predujam — račun usluge pokazuje punu cijenu, predujam i ostatak za platiti. Ne „koristi” se stornom: storno računa za predujam znači povrat novca.</div></div>
+</div>
+
+<div class="grid cols-4" style="margin-bottom:1rem">
+  <div class="card stat" style="margin:0"><div class="label">Otvoreni predujmovi</div><div class="value">{{ open_total }} €</div><div class="sub">{{ open_n }} kupaca čeka uslugu</div></div>
+</div>
+
+<div class="card">
+  <form class="toolbar" method="get" action="/predujmovi" style="margin-bottom:.75rem;flex-wrap:wrap;gap:.5rem">
+    <select name="show" style="width:auto" onchange="this.form.submit()">
+      <option value="" {% if !show_closed %}selected{% endif %}>Samo otvoreni</option>
+      <option value="all" {% if show_closed %}selected{% endif %}>+ iskorišteni / zadržani / vraćeni (180 dana)</option>
+    </select>
+  </form>
+  <table class="data">
+    <thead><tr><th>Kupac</th><th>Svrha</th><th class="num">Iznos</th><th>Račun za predujam</th><th>Tvrtka</th><th>Status</th><th></th></tr></thead>
+    <tbody>
+      {% for r in rows %}
+      <tr>
+        <td><a href="/customers/{{ r.customer_id }}">{{ r.customer }}</a></td>
+        <td>{{ r.purpose }}</td>
+        <td class="num"><strong>{{ r.amount }} €</strong></td>
+        <td><a href="/invoices/{{ r.invoice_id }}">{{ r.receipt }}</a> <span class="muted">{{ r.date }}</span></td>
+        <td class="muted">{{ r.company }}</td>
+        <td>
+          {% if r.status_code == "open" %}<span class="badge {% if r.stale %}warn{% else %}info{% endif %}">otvoren{% if r.stale %} · istekao rok{% endif %}</span>
+          {% else if r.status_code == "used" %}<span class="badge ok">iskorišten</span>
+          {% else %}<span class="badge">{{ r.status }}</span>{% endif %}
+          {% if !r.detail.is_empty() %}<br><span class="muted">{{ r.detail }}{% if let Some(uid) = r.used_invoice_id %} <a href="/invoices/{{ uid }}">otvori</a>{% endif %}</span>{% endif %}
+        </td>
+        <td class="num" style="white-space:nowrap">
+          {% if r.status_code == "open" %}
+          <form method="post" action="/predujmovi/{{ r.id }}/forfeit" style="display:inline" onsubmit="var n=prompt('Zadržati predujam {{ r.amount }} € ({{ r.customer }})? Kupac nije došao — iznos ostaje prihod, račun za predujam ostaje. Napomena:','nije došla');if(n===null)return false;this.note.value=n;">
+            <input type="hidden" name="note" value=""><input type="hidden" name="back" value="/predujmovi">
+            <button class="btn secondary sm" type="submit" title="Kupac nije došao — predujam ostaje naš prihod">Zadrži</button>
+          </form>
+          <a class="btn ghost sm" href="/invoices/{{ r.invoice_id }}" title="Povrat novca = storno računa za predujam (na stranici računa)">Vrati…</a>
+          {% else if r.status_code == "forfeited" && s.role.can_view_reports() %}
+          <form method="post" action="/predujmovi/{{ r.id }}/reopen" style="display:inline"><input type="hidden" name="back" value="/predujmovi?show=all">
+            <button class="btn ghost sm" type="submit">Ponovno otvori</button></form>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+      {% if rows.is_empty() %}<tr><td colspan="7"><div class="empty"><svg class="ic"><use href="#i-banknote"/></svg><strong>Nema otvorenih predujmova</strong>Predujam se naplaćuje na kasi gumbom „Predujam”.</div></td></tr>{% endif %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

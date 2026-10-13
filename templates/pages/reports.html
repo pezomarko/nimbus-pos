@@ -1,7 +1,7 @@
 {% extends "shell.html" %}
 {% block title %}Izvještaji — Nimbus POS{% endblock %}
 {% block content %}
-<div class="page-head">
+<div class="page-head" id="rep-head">
   <div><h1>Izvještaji</h1><div class="sub">{{ s.brand_name }} · {% if office == 0 %}sve poslovnice{% else %}{% for o in offices %}{% if o.0 == office %}{{ o.1 }}{% endif %}{% endfor %}{% endif %} · {{ from }} — {{ to }}</div></div>
   <div class="actions">
     <a class="btn secondary sm" hx-boost="false" href="/reports/ira.csv?from={{ from }}&to={{ to }}" title="Knjiga izlaznih računa s razradom PDV-a po stopama"><svg class="ic"><use href="#i-download"/></svg> I-RA (CSV)</a>
@@ -10,12 +10,12 @@
 </div>
 
 <form class="card filter-bar" method="get" action="/reports"
-      hx-get="/reports" hx-trigger="change" hx-target="#rep" hx-select="#rep" hx-swap="outerHTML" hx-push-url="true">
+      hx-get="/reports" hx-trigger="change" hx-target="#rep" hx-select="#rep" hx-select-oob="#rep-head" hx-swap="outerHTML" hx-push-url="true">
   <div class="filter-row">
     <div class="seg" role="group" aria-label="Razdoblje">
       {% for p in presets %}
       <a class="{% if from == p.1 && to == p.2 %}sel{% endif %}" href="/reports?from={{ p.1 }}&to={{ p.2 }}&office={{ office }}"
-         hx-get="/reports?from={{ p.1 }}&to={{ p.2 }}&office={{ office }}" hx-target="#rep" hx-select="#rep" hx-swap="outerHTML" hx-push-url="true">{{ p.0 }}</a>
+         hx-get="/reports?from={{ p.1 }}&to={{ p.2 }}&office={{ office }}" hx-target="#rep" hx-select="#rep" hx-select-oob="#rep-head" hx-swap="outerHTML" hx-push-url="true">{{ p.0 }}</a>
       {% endfor %}
     </div>
     <label class="field compact"><span>Od</span><input type="date" name="from" value="{{ from }}"></label>
@@ -43,7 +43,7 @@
   <div class="card stat" style="margin:0">
     <div class="label">Usluge</div>
     <div class="value">{{ services_total }} €</div>
-    <div class="sub">prosječan račun {{ avg }} €</div>
+    <div class="sub">prosječan račun {{ avg }} €{% if !deposits_note.is_empty() %} · {{ deposits_note }}{% endif %}</div>
   </div>
   <div class="card stat" style="margin:0">
     <div class="label">Proizvodi</div>

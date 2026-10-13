@@ -83,6 +83,27 @@ sized to serve thousands of clients from a single small server.
   80 mm thermal** (including CloudPRNT). Inventura (stock count) books
   differences and archives the count; **knjiga popisa robe** (retail goods
   ledger per Zakon o trgovini) is generated from documents + sales.
+- **Invoice PDF A4** (`/invoices/{id}/pdf`, also the e-mail attachment) follows the
+  wshp faktura: company logo top-left (`static/logos/<OIB>.png`, optional —
+  no file = text header), „Račun broj …" + issuer block right, ZTD čl. 21 small
+  print between rules, meta (izdavanje / plaćanje / izdao / isporuka /
+  dospijeće +30 d for transfers) left and Kupac right, items table with
+  `Cijena / Vrijednost / Popust / Iznos` (suffixed „bez PDV" for VAT-liable
+  companies: POS gross lines are shown net), totals „Ukupno bez PDV-a / PDV /
+  Ukupno" (or the čl. 90 note for non-VAT firms). Transfer invoices always get
+  the **HUB3 PDF417 code pinned to the page bottom** with the „Molimo da ukupni
+  iznos uplatite na IBAN … Model HR00 · Poziv na broj" line; the full HUB3A
+  slip replaces it when `companies.pdf_payment_slip` is on. Long item lists
+  paginate (running header „— nastavak, stranica n", totals kept on one page).
+  „Datum isporuke" = `invoices.delivery_date` (set in the checkout dialog for
+  transfer payments, editable later on the invoice page; NULL = issue date; also
+  `cac:Delivery/ActualDeliveryDate` in the eRačun), „Datum dospijeća" = issue +
+  `einvoice::TRANSFER_TERM_DAYS` (30, same as the eRačun DueDate).
+  Cart lines take a typed quantity (tap the number, op `set_qty`) besides ±.
+  Legacy wshp fakture whose lines are net (total ≈ Σ × 1,25) are detected by
+  a > 10 % gap and labelled accordingly. Visual samples:
+  `cargo test --bin nimbus-pos invoice_layout_tests` → `target/invoice-sample-*.pdf`
+  (`ROWS=n` probes pagination).
 - **Brands** — several legal entities operate as one business: products,
   pricelists, employees and customers are shared at brand level, while
   invoices are always issued by the office's own company (OIB, fiscal cert).
@@ -123,6 +144,31 @@ sized to serve thousands of clients from a single small server.
   cross-company redemption with card/customer and the per-pair open /
   locked / paid balances. Plan, bookkeeping and contract:
   `docs/poklon-bon-plan.md`, `../knowledge-base/poklon-bon/`.
+- **Predujmovi (deposits / avansi, 13.10.2026, migration 0046)** — money
+  taken before a service (100 € at an extensions consultation). An advance
+  is VAT-able when received (Zakon o PDV-u čl. 30), so it is the opposite
+  of a poklon bon: the till issues a normal fiscal **račun za predujam**
+  (kasa button/tile „Predujam": amount, purpose, note; customer REQUIRED —
+  the cart's customer, or a new one typed as name + phone, phone-matched
+  against existing customers) and stores a `deposits` row (open). On the
+  day of the service, selecting/scanning that customer shows the open
+  deposit as a checked toggle (like the bon) and checkout writes the
+  service lines in full plus a negative line „Predujam po rač. N od D"
+  (`invoice_items.deposit_id`) — the receipt shows full price, deduction
+  and remainder; ZKI/CIS total is the remainder; a remainder of 0 is
+  issued with NacinPlac O. Only the issuing company's registers deduct it
+  (other companies' tills show a note). A deposit larger than the service
+  splits: the used part closes, the rest becomes a new open row
+  (`parent_id`). Storno rules (`deposits::on_storno_in_tx`): storno of the
+  service receipt reopens the deposit; storno of the deposit receipt =
+  refund, refused while the deposit is used. Never „use" a deposit by
+  storno or by shrinking the quantity. `/predujmovi` lists open deposits
+  (stale ones flagged after 180 days) with **Zadrži** (no-show: the deposit
+  receipt stands as revenue, row → forfeited; reopen for managers) and a
+  link to the receipt for **Vrati** (= storno). Customer page: Predujam
+  stat tile + Predujmovi table. Reports keep both deposit legs out of
+  usluge/proizvodi and show „predujmovi: primljeno · odbijeno" under
+  Usluge. Deposit receipts carry no discount, bon or partner.
 - **Operator switching** — the device stays logged in; cashiers switch with
   a single tap on their name, so each receipt carries the right operator
   and OIB. Any active user of the brand is available.
@@ -202,9 +248,17 @@ sized to serve thousands of clients from a single small server.
   cjeniku* (`products.web_visible`).
 - **Loyalty API** (`/rest/api/loyalty/…`, `src/handlers/api.rs`) — the
   contract the legacy wshp app exposed, on Nimbus: discounts by card /
-  customer id, customer by `userUuid`, `lookup-sync` (uuid → e-mail → phone,
+  customer id, customer by `userUuid`, `lookup-sync` (uuid → e-mail → phone —
+  since 13.10.2026 a uuid that matches no row falls through to e-mail/phone;
   writes back non-empty fields, mints a `user_uuid`), card registration.
-  Auth `X-API-Key` (or `?apiKey=`) against `API_KEYS`; no session. Consumers:
+  **Cards (13.10.2026):** `GET /cards/{uid}` (registry facts: known / registered /
+  source / retired, no owner data) and `POST /cards/link` (a signed-in website
+  customer scanned a printed card: attach it to her — found by uuid → e-mail →
+  phone, or created; `replace: true` retires her current *printed* card as lost
+  and moves its vouchers onto the new one; a `generated` online card is
+  superseded without confirmation). Error bodies start with a code:
+  `card_unknown`, `card_retired` (410), `card_taken` (409), `has_card` (409),
+  `name_required`. Auth `X-API-Key` (or `?apiKey=`) against `API_KEYS`; no session. Consumers:
   studiomarcela.hr `/loyalty` (`LOYALTY_API_URL`) and Nimbus Booking
   (`erp.loyalty.base.url`) — they switch by changing the base URL.
 
@@ -384,6 +438,16 @@ resolve at the till, in Zalihe and in price-list search (`product_codes.kind = '
 in the count. Verified with the CDP driver `scan-test.mjs` (session scratchpad): 28 checks incl. reload + undo.
 **Static assets are versioned**: `templates/base.html` links `app.css?v=N` etc. and `static/sw.js` lists the
 same URLs — bump `N` and `CACHE` together whenever CSS/JS changes, then rebuild (base.html is compiled in).
+
+### Reklamacije / servis (1.10.2026)
+
+`/reklamacije` (nav „Reklamacije”, migration 0042 `service_tickets`, `src/handlers/service.rs`):
+a salon takes in a device a customer bought in ANY salon of the brand (Valera dryer /
+straightener), numbered per receiving company (`REK-n/yyyy`, `document_counters` kind
+`reklamacija`). Saving prints „Potvrda o primitku reklamacije” — one thermal job with two
+slips (kupac + salon, signature lines) — and offers a PDF A4. „Kupcu je odmah izdan novi
+uređaj” closes the ticket at once; otherwise it stays open until an outcome is entered
+(list flags tickets open ≥ 15 days = ZZP answer deadline). No stock movement is booked.
 
 ## Deployment
 
@@ -623,6 +687,20 @@ transition (different devices, no number collisions — the sync warns if the
 same device code is used on both sides); the hourly sync keeps Nimbus'
 customers, discounts and reports complete while both write.
 
+### Gift voucher PDF + links via the brand site (28.9.2026)
+
+The customer's poklon bon is a **branded gift card PDF** (`pdf::render_gift_card`,
+fonts `static/fonts/Brand*`): dark card with a double gold frame, amount, optional
+"Za <ime>" + message, QR on a white panel with the formatted code, then "Kako
+iskoristiti bon" and the small print. The e-mail (`vouchers::voucher_email_html`)
+shows the same card inline (HTML) with the PDF attached; sender display name is
+the brand. **`VOUCHER_PUBLIC_URL`** (env, default = `PUBLIC_URL`) is the base of every
+customer-facing check link — QR on the PDF and the thermal slip, e-mail, shop API
+`verifyUrl` — so it points at `https://studiomarcela.hr` (its `/bon/{kod}` page reads
+this POS) instead of the POS host; the till scanner only needs the `/bon/` segment.
+Visual check without a server: `cargo test --bin nimbus-pos gift_card` writes
+`target/gift-card-sample.pdf`.
+
 ### Loyalty card registry and vouchers (15.9.2026)
 
 `loyalty_cards.source`: `pool` = printed batch (imported in Postavke, registered
@@ -633,3 +711,9 @@ editor / unknown card sent by the loyalty API, `manual`. A poklon bon can be
 sold onto, assigned to or transferred to a `pool` or `generated` card only
 (`vouchers::brand_card`, `holder_voucher_card`); any other UID is refused with a
 422 the till shows as a toast. Discounts still work on every registry card.
+`retired_at` / `retired_reason` (migration 0045, 13.10.2026): a card the holder
+replaced from *Moj profil* (reported lost/stolen, or a `generated` card superseded
+by a printed one). A retired card cannot be registered (`POST /loyalty/customers`
+→ 410), linked, or carry a voucher (`brand_card` refuses it); `discounts/card/{uid}`
+answers 410 `card_retired` so the website shows "kartica je poništena" instead of
+the registration form. Its vouchers were moved to the replacement card.

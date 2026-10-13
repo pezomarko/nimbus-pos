@@ -5,6 +5,10 @@
     <span class="pt-name"><svg class="ic pt-inline"><use href="#i-gift"/></svg> Poklon bon</span>
     <span class="pt-meta"><span class="pt-price">iznos po izboru</span><span class="pt-var">vrijedi u svim salonima</span></span>
   </button>
+  <button class="pos-product no-thumb pos-voucher" type="button" onclick="nimbusDepositOpen()" title="Predujam (avans) za buduću uslugu">
+    <span class="pt-name"><svg class="ic pt-inline"><use href="#i-banknote"/></svg> Predujam</span>
+    <span class="pt-meta"><span class="pt-price">avans za uslugu</span><span class="pt-var">odbija se na računu usluge</span></span>
+  </button>
   {% endif %}
   {% for p in items %}
   {% if !p.header.is_empty() %}<div class="pos-group-head">{{ p.header }}</div>{% endif %}

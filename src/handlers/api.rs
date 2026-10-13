@@ -277,9 +277,205 @@ pub async fn discounts_by_card(
         return Err(ApiError::bad("Card number is required"));
     }
     let Some(c) = by_card(&state.pool, &uid).await? else {
+        if card_registry(&state.pool, state.config.loyalty_brand_id, &uid).await?.map(|r| r.retired).unwrap_or(false) {
+            return Err(ApiError::new(StatusCode::GONE, format!("card_retired: loyalty card {uid} was reported lost or replaced")));
+        }
         return Err(ApiError::not_found(format!("Customer not found with loyalty card number: {}", card.trim())));
     };
     Ok(Json(customer_json(&state.pool, &c).await?))
+}
+
+// ---------------------------------------------------------------- cards
+
+struct CardRow {
+    source: String,
+    retired: bool,
+}
+
+/// Registry facts about a card of the loyalty brand (None = not a printed/known card).
+async fn card_registry(pool: &PgPool, brand_id: i64, uid: &str) -> ApiResult<Option<CardRow>> {
+    let row: Option<(String, bool)> =
+        sqlx::query_as("SELECT source, retired_at IS NOT NULL FROM loyalty_cards WHERE uid = $1 AND brand_id = $2")
+            .bind(uid)
+            .bind(brand_id)
+            .fetch_optional(pool)
+            .await?;
+    Ok(row.map(|(source, retired)| CardRow { source, retired }))
+}
+
+/// GET /rest/api/loyalty/cards/{uid} — what the registry knows about one card
+/// (bare UID or the QR URL); never any owner data.
+pub async fn card_info(State(state): State<AppState>, _k: ApiKey, Path(raw): Path<String>) -> ApiResult<Json<Value>> {
+    let uid = super::shop_api::scanned_card_uid(&raw);
+    if uid.is_empty() {
+        return Err(ApiError::bad("Card UID is required"));
+    }
+    let reg = card_registry(&state.pool, state.config.loyalty_brand_id, &uid).await?;
+    let registered = by_card(&state.pool, &uid).await?.is_some();
+    Ok(Json(json!({
+        "uid": uid,
+        "known": reg.is_some(),
+        "registered": registered,
+        "source": reg.as_ref().map(|r| r.source.as_str()),
+        "retired": reg.as_ref().map(|r| r.retired).unwrap_or(false),
+    })))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct LinkCard {
+    card_uid: Option<String>,
+    user_uuid: Option<String>,
+    name: Option<String>,
+    last_name: Option<String>,
+    email: Option<String>,
+    phone: Option<String>,
+    /// The person already has a printed card and confirmed it is lost/stolen: retire it
+    /// and move its vouchers onto the new card. Not needed when the old card is a
+    /// 'generated' (online-only) one — a printed card simply supersedes it.
+    replace: bool,
+}
+
+/// POST /rest/api/loyalty/cards/link — a signed-in website customer scanned a
+/// printed card: attach it to her (found by userUuid, e-mail, phone — or created).
+/// Errors carry a machine code first: `card_unknown`, `card_retired`,
+/// `card_taken` (registered to someone else), `has_card` (needs `replace`),
+/// `name_required` (new customer without a name).
+pub async fn link_card(
+    State(state): State<AppState>,
+    _k: ApiKey,
+    body: Result<Json<LinkCard>, JsonRejection>,
+) -> ApiResult<Json<Value>> {
+    let Json(req) = body?;
+    let brand_id = state.config.loyalty_brand_id;
+    let uid = ne(&req.card_uid).map(super::shop_api::scanned_card_uid).unwrap_or_default();
+    if uid.is_empty() {
+        return Err(ApiError::bad("Card UID is required"));
+    }
+    let Some(card) = card_registry(&state.pool, brand_id, &uid).await? else {
+        return Err(ApiError::not_found(format!("card_unknown: {uid} is not in the card registry")));
+    };
+    if card.retired {
+        return Err(ApiError::new(StatusCode::GONE, format!("card_retired: {uid} was reported lost or replaced")));
+    }
+
+    // The person, the same way lookup-sync finds her.
+    let mut person = None;
+    if let Some(u) = ne(&req.user_uuid) {
+        person = by_uuid(&state.pool, u).await?;
+    }
+    if person.is_none() {
+        if let Some(e) = ne(&req.email) {
+            person = by_email(&state.pool, e).await?;
+        }
+    }
+    if person.is_none() {
+        if let Some(p) = ne(&req.phone) {
+            person = by_phone(&state.pool, p).await?;
+        }
+    }
+
+    if let Some(holder) = by_card(&state.pool, &uid).await? {
+        if person.as_ref().map(|p| p.id) == Some(holder.id) {
+            let mut out = customer_json(&state.pool, &holder).await?;
+            out["result"] = json!("already");
+            return Ok(Json(out));
+        }
+        return Err(ApiError::new(StatusCode::CONFLICT, format!("card_taken: {uid} is registered to another customer")));
+    }
+
+    let (customer_id, result) = match person {
+        None => {
+            let Some(first) = ne(&req.name) else { return Err(ApiError::bad("name_required: new customer needs a name")) };
+            let last = ne(&req.last_name).unwrap_or("");
+            let mut tx = state.pool.begin().await?;
+            let (id,): (i64,) = sqlx::query_as(
+                "INSERT INTO customers (brand_id, name, email, phone, address, loyalty_card_uid, loyalty_member,
+                                        user_uuid, gdpr_consent_at)
+                 VALUES ($1, $2, $3, $4, '', $5, true, COALESCE($6, gen_random_uuid()::text), now())
+                 RETURNING id",
+            )
+            .bind(brand_id)
+            .bind(if last.is_empty() { first.to_string() } else { join_name(first, last) })
+            .bind(ne(&req.email))
+            .bind(ne(&req.phone))
+            .bind(&uid)
+            .bind(ne(&req.user_uuid))
+            .fetch_one(&mut *tx)
+            .await?;
+            base_discount(&mut tx, id).await?;
+            tx.commit().await?;
+            (id, "created")
+        }
+        Some(p) => {
+            let old = p.loyalty_card_uid.as_deref().map(norm_card).filter(|u| !u.is_empty());
+            let mut tx = state.pool.begin().await?;
+            let result = match old {
+                None => "linked",
+                Some(old) => {
+                    let old_reg = card_registry(&state.pool, brand_id, &old).await?;
+                    // A printed card is replaced only on the holder's say-so; an online-only
+                    // 'generated' card (or a UID outside the registry) is simply superseded.
+                    let printed = old_reg.as_ref().map(|r| r.source == "pool").unwrap_or(false);
+                    if printed && !req.replace {
+                        return Err(ApiError::new(
+                            StatusCode::CONFLICT,
+                            format!("has_card: customer already holds card {old}; send replace=true after she confirms it is lost"),
+                        ));
+                    }
+                    let reason = if printed { format!("lost, replaced by {uid}") } else { format!("superseded by {uid}") };
+                    sqlx::query("UPDATE loyalty_cards SET retired_at = now(), retired_reason = $2 WHERE uid = $1 AND brand_id = $3")
+                        .bind(&old)
+                        .bind(&reason)
+                        .bind(brand_id)
+                        .execute(&mut *tx)
+                        .await?;
+                    let moved = sqlx::query("UPDATE vouchers SET card_uid = $2 WHERE card_uid = $1")
+                        .bind(&old)
+                        .bind(&uid)
+                        .execute(&mut *tx)
+                        .await?
+                        .rows_affected();
+                    tracing::info!(customer = p.id, old = %old, new = %uid, moved, "loyalty api: card replaced");
+                    "replaced"
+                }
+            };
+            sqlx::query(
+                "UPDATE customers SET loyalty_card_uid = $2, loyalty_member = true,
+                        email = COALESCE(NULLIF(trim(email), ''), $3),
+                        phone = COALESCE(NULLIF(trim(phone), ''), $4),
+                        user_uuid = COALESCE(user_uuid, gen_random_uuid()::text)
+                 WHERE id = $1",
+            )
+            .bind(p.id)
+            .bind(&uid)
+            .bind(ne(&req.email))
+            .bind(ne(&req.phone))
+            .execute(&mut *tx)
+            .await?;
+            base_discount(&mut tx, p.id).await?;
+            tx.commit().await?;
+            (p.id, result)
+        }
+    };
+    tracing::info!(customer = customer_id, card = %uid, result, "loyalty api: card linked from the website");
+    let c = by_id(&state.pool, customer_id).await?.ok_or_else(|| ApiError::not_found("Customer vanished"))?;
+    let mut out = customer_json(&state.pool, &c).await?;
+    out["result"] = json!(result);
+    Ok(Json(out))
+}
+
+/// The permanent 10 % member discount, once (what registration at the till / website grants).
+async fn base_discount(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>, customer_id: i64) -> ApiResult<()> {
+    sqlx::query(
+        "INSERT INTO customer_discounts (customer_id, description, percent, status)
+         SELECT $1, 'Loyalty', 10, 'permanent'
+         WHERE NOT EXISTS (SELECT 1 FROM customer_discounts WHERE customer_id = $1 AND status = 'permanent' AND description = 'Loyalty')",
+    )
+    .bind(customer_id)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 /// GET /rest/api/loyalty/discounts/customer/{customerId}
@@ -327,23 +523,30 @@ pub struct LookupSync {
     phone: Option<String>,
 }
 
-/// POST /rest/api/loyalty/customers/lookup-sync — by userUuid (unconditional),
-/// else by e-mail, then phone. Non-empty request fields are written back
-/// (Booking's customer edit form); a customer without a uuid gets one here.
+/// POST /rest/api/loyalty/customers/lookup-sync — by userUuid first, else (or when
+/// Booking's stored uuid no longer matches a row — merged/deleted customer) by e-mail,
+/// then phone. Non-empty request fields are written back (Booking's customer edit
+/// form); a customer without a uuid gets one here.
 pub async fn lookup_sync(
     State(state): State<AppState>,
     _k: ApiKey,
     body: Result<Json<LookupSync>, JsonRejection>,
 ) -> ApiResult<Json<Value>> {
     let Json(req) = body?;
-    let c = if let Some(uuid) = ne(&req.user_uuid) {
-        by_uuid(&state.pool, uuid)
-            .await?
-            .ok_or_else(|| ApiError::not_found("No customer found with the given user UUID"))?
+    let by_uuid_hit = match ne(&req.user_uuid) {
+        Some(uuid) => by_uuid(&state.pool, uuid).await?,
+        None => None,
+    };
+    let c = if let Some(c) = by_uuid_hit {
+        c
     } else {
         let (email, phone) = (ne(&req.email), ne(&req.phone));
         if email.is_none() && phone.is_none() {
-            return Err(ApiError::bad("At least one of userUuid, email or phone is required for lookup"));
+            return Err(if ne(&req.user_uuid).is_some() {
+                ApiError::not_found("No customer found with the given user UUID")
+            } else {
+                ApiError::bad("At least one of userUuid, email or phone is required for lookup")
+            });
         }
         let mut found = None;
         if let Some(e) = email {
@@ -423,6 +626,9 @@ pub async fn create_customer(
             StatusCode::CONFLICT,
             format!("Customer with loyalty card number '{card}' already exists"),
         ));
+    }
+    if card_registry(&state.pool, state.config.loyalty_brand_id, &uid).await?.map(|r| r.retired).unwrap_or(false) {
+        return Err(ApiError::new(StatusCode::GONE, format!("card_retired: loyalty card '{card}' was reported lost or replaced")));
     }
     // A printed (registry) card knows its brand; anything else lands in the configured brand.
     let brand: Option<(i64,)> = sqlx::query_as("SELECT brand_id FROM loyalty_cards WHERE uid = $1")

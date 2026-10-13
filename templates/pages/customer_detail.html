@@ -21,6 +21,7 @@
   <div class="card stat" style="margin:0"><div class="label">Posjeta</div><div class="value">{{ visits }}</div><div class="sub">{% if !last_visit.is_empty() %}zadnji {{ last_visit }}{% else %}još nije kupovao{% endif %}</div></div>
   <div class="card stat" style="margin:0"><div class="label">Potrošeno</div><div class="value">{{ total_spent }} €</div><div class="sub">prosjek {{ avg_ticket }} € po posjetu</div></div>
   <div class="card stat" style="margin:0"><div class="label">Poklon bonovi</div><div class="value">{{ voucher_balance }} €</div><div class="sub">raspoloživo na kartici</div></div>
+  {% if deposit_open != "0,00" %}<div class="card stat" style="margin:0"><div class="label">Predujam</div><div class="value">{{ deposit_open }} €</div><div class="sub">odbija se na računu usluge</div></div>{% endif %}
   {% if !birthday_label.is_empty() %}<div class="card stat" style="margin:0"><div class="label">Rođendan</div><div class="value" style="font-size:1.15rem">{{ birthday_label }}</div><div class="sub">10 % popusta ±7 dana</div></div>{% endif %}
 </div>
 
@@ -113,6 +114,32 @@
           <tr><td><a href="/bonovi/{{ v.0 }}">{{ v.1 }}</a></td><td>{{ v.2 }}</td><td class="num">{{ v.3 }} €</td><td>{{ v.4 }}</td><td>{{ v.5 }}</td></tr>
           {% endfor %}
           {% if vouchers.is_empty() %}<tr><td colspan="5" class="muted">Kupac nema aktivnih poklon bonova.</td></tr>{% endif %}
+        </tbody>
+      </table>
+    </div>
+    <div class="card">
+      <h2>Predujmovi</h2>
+      <table class="data">
+        <thead><tr><th>Račun za predujam</th><th>Svrha</th><th class="num">Iznos</th><th>Status</th><th></th></tr></thead>
+        <tbody>
+          {% for d in deposits %}
+          <tr>
+            <td><a href="/invoices/{{ d.invoice_id }}">{{ d.receipt }}</a> <span class="muted">{{ d.date }} · {{ d.company }}</span></td>
+            <td>{{ d.purpose }}</td>
+            <td class="num"><strong>{{ d.amount }} €</strong></td>
+            <td>{% if d.status_code == "open" %}<span class="badge {% if d.stale %}warn{% else %}info{% endif %}">otvoren</span>{% else if d.status_code == "used" %}<span class="badge ok">iskorišten</span>{% else %}<span class="badge">{{ d.status }}</span>{% endif %}
+              {% if !d.detail.is_empty() %}<br><span class="muted">{{ d.detail }}{% if let Some(uid) = d.used_invoice_id %} <a href="/invoices/{{ uid }}">otvori</a>{% endif %}</span>{% endif %}</td>
+            <td class="num" style="white-space:nowrap">
+              {% if d.status_code == "open" && (s.role.can_sell() || s.role.can_view_reports()) %}
+              <form method="post" action="/predujmovi/{{ d.id }}/forfeit" style="display:inline" onsubmit="var n=prompt('Zadržati predujam {{ d.amount }} €? Kupac nije došao — iznos ostaje prihod. Napomena:','nije došla');if(n===null)return false;this.note.value=n;">
+                <input type="hidden" name="note" value=""><input type="hidden" name="back" value="/customers/{{ id }}">
+                <button class="btn secondary sm" type="submit">Zadrži</button>
+              </form>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+          {% if deposits.is_empty() %}<tr><td colspan="5" class="muted">Nema predujmova. Predujam se naplaćuje na kasi gumbom „Predujam” i odbija se sam na računu usluge.</td></tr>{% endif %}
         </tbody>
       </table>
     </div>

@@ -337,6 +337,9 @@ pub fn receipt_bytes(r: &crate::handlers::invoices::Receipt, cfg: &PrinterCfg) -
         }
     }
     d.rule();
+    if !r.deposit_note.is_empty() {
+        d.bold(true).line(&r.deposit_note).bold(false).rule();
+    }
     for (name, qty, price, total) in &r.items {
         d.line(name);
         d.kv(&format!("  {qty} x {price}"), total);

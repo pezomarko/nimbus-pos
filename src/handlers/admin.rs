@@ -68,6 +68,7 @@ pub struct CompanyRow {
     pub cash_max: String,
     pub einvoice_auto: bool,
     pub pdf_payment_slip: bool,
+    pub phone: String,
 }
 
 pub struct UserRow {
@@ -149,14 +150,14 @@ pub async fn overview(State(state): State<AppState>, s: Session) -> AppResult<Ht
 type CompanyTuple = (
     i64, String, String, String, bool, String, bool,
     Option<chrono::DateTime<chrono::Utc>>,
-    String, String, String, rust_decimal::Decimal, bool, bool,
+    String, String, String, rust_decimal::Decimal, bool, bool, String,
 );
 
 async fn fetch_company_rows(state: &AppState, global: bool, brand_id: i64) -> AppResult<Vec<CompanyRow>> {
     let rows: Vec<CompanyTuple> = sqlx::query_as(
         "SELECT c.id, c.name, c.oib, b.name, c.vat_liable, c.fiscal_env, (c.fiscal_cert_p12 IS NOT NULL),
                 c.fiscal_cert_not_after, c.address, c.city, COALESCE(c.iban, ''), c.cash_max, c.einvoice_auto,
-                c.pdf_payment_slip
+                c.pdf_payment_slip, c.phone
          FROM companies c JOIN brands b ON b.id = c.brand_id
          WHERE $1 OR c.brand_id = $2 ORDER BY c.id",
     )
@@ -166,7 +167,7 @@ async fn fetch_company_rows(state: &AppState, global: bool, brand_id: i64) -> Ap
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(id, name, oib, brand, vat, env, cert, not_after, address, city, iban, cash_max, einvoice_auto, pdf_payment_slip)| CompanyRow {
+        .map(|(id, name, oib, brand, vat, env, cert, not_after, address, city, iban, cash_max, einvoice_auto, pdf_payment_slip, phone)| CompanyRow {
             id,
             name,
             oib: oib.trim().to_string(),
@@ -190,6 +191,7 @@ async fn fetch_company_rows(state: &AppState, global: bool, brand_id: i64) -> Ap
             },
             einvoice_auto,
             pdf_payment_slip,
+            phone,
         })
         .collect())
 }
@@ -469,6 +471,8 @@ pub struct CompanyForm {
     /// Uplatnica (HUB3A) na dnu PDF računa za transakcijske račune.
     #[serde(default)]
     pub pdf_payment_slip: bool,
+    #[serde(default)]
+    pub phone: String,
 }
 
 pub async fn save_company(
@@ -494,7 +498,7 @@ pub async fn save_company(
             // per-row toggle (set_company_fiscal_env) with its cert guard.
             let updated = sqlx::query(
                 "UPDATE companies SET name=$3, oib=$4, address=$5, city=$6, iban=$7, vat_liable=$8,
-                        cash_max=$9, einvoice_auto=$10, pdf_payment_slip=$11
+                        cash_max=$9, einvoice_auto=$10, pdf_payment_slip=$11, phone=$12
                  WHERE id=$1 AND ($2 OR brand_id = $12)",
             )
             .bind(id)
@@ -508,6 +512,7 @@ pub async fn save_company(
             .bind(cash_max)
             .bind(f.einvoice_auto)
             .bind(f.pdf_payment_slip)
+            .bind(f.phone.trim())
             .bind(s.brand_id)
             .execute(&state.pool)
             .await?;
@@ -530,8 +535,8 @@ pub async fn save_company(
             // New companies start with fiscalization off (the DB default is
             // 'test' for legacy reasons); it's enabled per-row after the cert.
             sqlx::query(
-                "INSERT INTO companies (brand_id, name, oib, address, city, iban, vat_liable, fiscal_env, cash_max, einvoice_auto, pdf_payment_slip)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,'disabled',$8,$9,$10)",
+                "INSERT INTO companies (brand_id, name, oib, address, city, iban, vat_liable, fiscal_env, cash_max, einvoice_auto, pdf_payment_slip, phone)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,'disabled',$8,$9,$10,$11)",
             )
             .bind(brand_id)
             .bind(f.name.trim())
@@ -543,6 +548,7 @@ pub async fn save_company(
             .bind(cash_max)
             .bind(f.einvoice_auto)
             .bind(f.pdf_payment_slip)
+            .bind(f.phone.trim())
             .execute(&state.pool)
             .await?;
         }

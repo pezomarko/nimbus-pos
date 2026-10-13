@@ -25,6 +25,8 @@ struct ReportsPage {
     avg: String,
     services_total: String,
     products_total: String,
+    /// "predujmovi: primljeno X · odbijeno Y" or "" — shown under Usluge.
+    deposits_note: String,
     tips_total: String,
     /// Change vs. the previous period of the same length ("" when no data).
     delta_total: String,
@@ -165,13 +167,31 @@ pub async fn overview(
          JOIN companies cx ON cx.id = i.company_id
          JOIN (SELECT invoice_id, SUM(line_total) AS total_lines FROM invoice_items GROUP BY invoice_id) sub ON sub.invoice_id = i.id
          LEFT JOIN products p ON p.id = ii.product_id
-         WHERE {W} GROUP BY 1"
+         WHERE {W} AND ii.deposit_id IS NULL GROUP BY 1"
     ))
     .bind(s.brand_id).bind(&from).bind(&to).bind(office)
     .fetch_all(&state.pool)
     .await?;
     let services_total = split.iter().filter(|r| r.0).filter_map(|r| r.1).sum::<Decimal>();
     let products_total = split.iter().filter(|r| !r.0).filter_map(|r| r.1).sum::<Decimal>();
+    // Predujmovi: received on deposit receipts (their storno nets out) and
+    // deducted on service receipts — both kept out of usluge/proizvodi above.
+    let (dep_received, dep_applied): (Option<Decimal>, Option<Decimal>) = sqlx::query_as(&format!(
+        "SELECT SUM(CASE WHEN i.id = d.invoice_id OR i.reversal_of = d.invoice_id THEN ii.line_total ELSE 0 END),
+                SUM(CASE WHEN i.id = d.invoice_id OR i.reversal_of = d.invoice_id THEN 0 ELSE -ii.line_total END)
+         FROM invoice_items ii
+         JOIN deposits d ON d.id = ii.deposit_id
+         JOIN invoices i ON i.id = ii.invoice_id
+         JOIN companies cx ON cx.id = i.company_id
+         WHERE {W}"
+    ))
+    .bind(s.brand_id).bind(&from).bind(&to).bind(office)
+    .fetch_one(&state.pool)
+    .await?;
+    let deposits_note = match (dep_received.unwrap_or_default(), dep_applied.unwrap_or_default()) {
+        (r, a) if r.is_zero() && a.is_zero() => String::new(),
+        (r, a) => format!("predujmovi: primljeno {} € · odbijeno {} €", eur(r), eur(a)),
+    };
 
     let by_day: Vec<(chrono::NaiveDate, Option<Decimal>, i64)> = sqlx::query_as(&format!(
         "SELECT (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date, SUM(i.total), COUNT(*)
@@ -210,8 +230,8 @@ pub async fn overview(
     // Per employee: invoices, services, products (discount-scaled), total.
     let by_user_rows: Vec<(String, i64, Option<Decimal>, Option<Decimal>, Option<Decimal>)> = sqlx::query_as(&format!(
         "SELECT u.display_name, COUNT(DISTINCT i.id),
-                SUM(CASE WHEN COALESCE(p.is_service, true) THEN ii.line_total * i.total / NULLIF(sub.total_lines, 0) END),
-                SUM(CASE WHEN NOT COALESCE(p.is_service, true) THEN ii.line_total * i.total / NULLIF(sub.total_lines, 0) END),
+                SUM(CASE WHEN ii.deposit_id IS NULL AND COALESCE(p.is_service, true) THEN ii.line_total * i.total / NULLIF(sub.total_lines, 0) END),
+                SUM(CASE WHEN ii.deposit_id IS NULL AND NOT COALESCE(p.is_service, true) THEN ii.line_total * i.total / NULLIF(sub.total_lines, 0) END),
                 SUM(ii.line_total * i.total / NULLIF(sub.total_lines, 0))
          FROM invoice_items ii
          JOIN invoices i ON i.id = ii.invoice_id
@@ -258,7 +278,7 @@ pub async fn overview(
          JOIN companies cx ON cx.id = i.company_id
          JOIN (SELECT invoice_id, SUM(line_total) AS total_lines FROM invoice_items GROUP BY invoice_id) sub ON sub.invoice_id = i.id
          LEFT JOIN products p ON p.id = ii.product_id
-         WHERE {W} AND COALESCE(p.is_service, true) = $5 AND i.reversal_of IS NULL
+         WHERE {W} AND COALESCE(p.is_service, true) = $5 AND i.reversal_of IS NULL AND ii.deposit_id IS NULL
          GROUP BY ii.name ORDER BY 3 DESC NULLS LAST LIMIT 12"
     );
     let fmt_top = |rows: Vec<(String, Option<Decimal>, Option<Decimal>)>| {
@@ -318,6 +338,7 @@ pub async fn overview(
         avg: eur(avg),
         services_total: eur(services_total),
         products_total: eur(products_total),
+        deposits_note,
         tips_total: eur(tips_total.unwrap_or_default()),
         delta_up: grand_total >= prev_total,
         delta_total,

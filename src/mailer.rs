@@ -62,6 +62,8 @@ pub struct DocumentEmail {
     pub note: String,
     pub pdf_name: String,
     pub pdf: Vec<u8>,
+    /// Complete HTML part to use instead of the generic template (None = generic).
+    pub html: Option<String>,
 }
 
 /// Awaited send. Ok carries the relay's acceptance line; Err its rejection,
@@ -84,6 +86,7 @@ pub async fn send_invoice(
             footer: mail.footer,
             pdf_name: mail.pdf_name,
             pdf: mail.pdf,
+            html: None,
         },
     )
     .await
@@ -113,7 +116,7 @@ pub async fn send_document(
         footer = mail.footer,
     );
     let e = escape_html;
-    let html = format!(
+    let html = mail.html.clone().unwrap_or_else(|| format!(
         concat!(
             "<!DOCTYPE html><html><head><meta charset=\"UTF-8\"></head>",
             "<body style=\"margin:0;padding:24px 16px;font-family:'Segoe UI',Arial,sans-serif;font-size:15px;line-height:1.5;color:#333;\">",
@@ -128,7 +131,7 @@ pub async fn send_document(
         note = e(&mail.note),
         company = e(&mail.company),
         footer = e(&mail.footer),
-    );
+    ));
 
     let message = Message::builder()
         .from(from)
@@ -182,6 +185,6 @@ fn friendly_hint(raw: &str) -> Option<&'static str> {
     }
 }
 
-fn escape_html(s: &str) -> String {
+pub fn escape_html(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }

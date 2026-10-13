@@ -12,6 +12,7 @@
   {% endif %}
   {% if !card_uid.is_empty() %}<input type="hidden" name="card_uid" value="{{ card_uid }}">{% endif %}
   <input type="hidden" name="use_voucher" value="{% if voucher_on %}1{% else if voucher_available %}0{% endif %}">
+  <input type="hidden" name="use_deposit" value="{% if deposit_on %}1{% else if deposit_available %}0{% endif %}">
 
   {#- Phone: collapsed cart bar (tap to open the sheet). Hidden on wider screens. -#}
   <div class="cart-bar" data-lines="{{ line_count }}">
@@ -62,6 +63,20 @@
       <div id="customer-results"></div>
     </div>
     {% endif %}
+    {% if deposit_needs_customer %}
+    <div class="badge warn" style="margin:.2rem 0 .4rem;display:block">Predujam zahtijeva kupca — pretraži ga ili skeniraj karticu gore.</div>
+    {% endif %}
+    {% if deposit_available %}
+    {#- Predujam the customer paid earlier (this company): deducted on this receipt, one tap to opt out. -#}
+    <label class="loyalty-opt voucher-opt">
+      <input class="cart-recalc" style="width:auto" type="checkbox" {% if deposit_on %}checked{% endif %}
+             onchange="this.form.elements['use_deposit'].value=this.checked?'1':'0'">
+      <svg class="ic"><use href="#i-banknote"/></svg>
+      <span>Predujam <span class="muted">· odbija se na ovom računu</span></span>
+      {% if deposit_on && !empty %}<strong class="voucher-opt-amt">−{{ deposit_cover }} €</strong>{% endif %}
+    </label>
+    {% endif %}
+    {% if !deposit_other.is_empty() %}<div class="muted" style="font-size:.8rem;margin:0 0 .4rem">{{ deposit_other }}</div>{% endif %}
     {% if voucher_available %}
     {#- Poklon bon on the customer/card: deducted automatically, one tap to opt out. -#}
     <label class="loyalty-opt voucher-opt">
@@ -76,12 +91,19 @@
     <div class="lines">
       {% for l in lines %}
       <div class="cart-line">
-        <span class="n">{{ l.name }}</span>
+        <span class="n">{{ l.name }}{% if l.deposit %} <span class="badge info">predujam</span>{% endif %}</span>
+        {% if l.deposit %}
+        <span class="qty"><button type="button" aria-label="Ukloni" hx-post="/pos/cart" hx-vals='{"op":"remove","product_id":{{ l.product_id }}}' hx-include="closest form" hx-target="#cart-panel" hx-sync="#cart-panel:queue all" hx-indicator="#cart-busy"><svg class="ic"><use href="#i-x"/></svg></button></span>
+        {% else %}
         <span class="qty">
           <button type="button" aria-label="Smanji" hx-post="/pos/cart" hx-vals='{"op":"dec","product_id":{{ l.product_id }}}' hx-include="closest form" hx-target="#cart-panel" hx-sync="#cart-panel:queue all" hx-indicator="#cart-busy"><svg class="ic"><use href="#i-minus"/></svg></button>
-          <span class="qv">{{ l.qty }}</span>
+          {#- unique name per line: a shared "qty" would reach the server as a duplicate field and fail every cart request -#}
+          <input class="qv" name="qty_{{ l.product_id }}" value="{{ l.qty }}" inputmode="decimal" aria-label="Količina" title="Upiši količinu"
+                 hx-post="/pos/cart" hx-vals='js:{"op":"set_qty","product_id":{{ l.product_id }},"qty":event.target.value}' hx-trigger="change" hx-include="closest form" hx-target="#cart-panel" hx-sync="#cart-panel:queue all" hx-indicator="#cart-busy"
+                 onfocus="this.select()" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}">
           <button type="button" aria-label="Povećaj" hx-post="/pos/cart" hx-vals='{"op":"inc","product_id":{{ l.product_id }}}' hx-include="closest form" hx-target="#cart-panel" hx-sync="#cart-panel:queue all" hx-indicator="#cart-busy"><svg class="ic"><use href="#i-plus"/></svg></button>
         </span>
+        {% endif %}
         <span class="amt">{{ l.amount }}</span>
       </div>
       {% endfor %}
@@ -110,6 +132,12 @@
     {% for d in discount_desc %}
     <div class="muted cart-disc">− {{ d }}</div>
     {% endfor %}
+    {% if deposit_on && !empty && !deposit_lines.is_empty() %}
+    <div class="muted cart-disc">Usluge i proizvodi {{ pre_deposit }} €</div>
+    {% for d in deposit_lines %}
+    <div class="cart-disc" style="color:var(--primary);font-weight:600">− {{ d.0 }} <span style="float:right">−{{ d.1 }} €</span></div>
+    {% endfor %}
+    {% endif %}
   </div>
 
   <div class="cart-foot">
@@ -117,7 +145,7 @@
     <div class="pos-total{% if voucher_on && !empty %} has-voucher{% endif %}" id="pos-total" data-total="{{ total_raw }}"
          data-voucher-ids="{% if voucher_on %}{{ voucher_ids }}{% endif %}" data-voucher-amount="{% if voucher_on %}{{ voucher_cover_raw }}{% endif %}"
          data-voucher-label="{{ voucher_labels }}" data-due="{{ due_raw }}">
-      <span>Ukupno</span>
+      <span>Ukupno{% if deposit_on && !empty %} račun{% endif %}</span>
       <span class="sum">{{ total }} €</span>
     </div>
     {% if voucher_on && !empty %}
@@ -128,11 +156,15 @@
     <div class="pay-buttons one" id="pay-buttons">
       <button class="btn success lg" type="button" onclick="nimbusConfirmPay('other')"><svg class="ic"><use href="#i-gift"/></svg> Izdaj račun · plaćeno bonom</button>
     </div>
+    {% else if fully_by_deposit %}
+    <div class="pay-buttons one" id="pay-buttons">
+      <button class="btn success lg" type="button" onclick="nimbusConfirmPay('other')"><svg class="ic"><use href="#i-banknote"/></svg> Izdaj račun · pokriveno predujmom</button>
+    </div>
     {% else %}
     <div class="pay-buttons" id="pay-buttons">
-      <button class="btn success lg" type="button" {% if empty %}disabled{% endif %}
+      <button class="btn success lg" type="button" {% if empty || deposit_needs_customer %}disabled{% endif %}
               onclick="nimbusConfirmPay('cash')"><svg class="ic"><use href="#i-banknote"/></svg> Gotovina</button>
-      <button class="btn lg" type="button" {% if empty %}disabled{% endif %}
+      <button class="btn lg" type="button" {% if empty || deposit_needs_customer %}disabled{% endif %}
               onclick="nimbusConfirmPay('card')"><svg class="ic"><use href="#i-card"/></svg> Kartica</button>
     </div>
     {% endif %}
@@ -201,6 +233,14 @@
       {% for d in discount_desc %}
       <div class="confirm-line muted"><span>− {{ d }}</span><span></span></div>
       {% endfor %}
+      {% if deposit_on && !deposit_lines.is_empty() %}
+      {% for d in deposit_lines %}
+      <div class="confirm-line"><span><svg class="ic"><use href="#i-banknote"/></svg> {{ d.0 }}</span><span>−{{ d.1 }} €</span></div>
+      {% endfor %}
+      {% endif %}
+      {% if has_deposit_sale %}
+      <div class="confirm-line muted"><span>Račun za predujam — odbija se na računu usluge</span><span></span></div>
+      {% endif %}
       <div class="confirm-line confirm-total"><span>Ukupno račun</span><span>{{ total }} €</span></div>
       <div class="confirm-line" id="confirm-voucher" hidden><span><svg class="ic"><use href="#i-gift"/></svg> Poklon bon <span id="confirm-voucher-code"></span></span><span id="confirm-voucher-amt"></span></div>
       <div class="confirm-line" id="confirm-due" hidden><span>Ostatak računa</span><span id="confirm-due-amt"></span></div>
@@ -220,6 +260,12 @@
       </label>
       <div class="quick-cash" id="quick-cash"></div>
       <p id="cash-change" style="font-size:1.3rem;font-weight:700;min-height:1.6rem"></p>
+    </div>
+
+    <div id="confirm-transfer" hidden>
+      <label class="field"><span>Datum isporuke <span class="muted">(prazno = danas)</span></span>
+        <input type="date" name="delivery_date" form="cart-form">
+      </label>
     </div>
 
     <div id="confirm-partner" hidden>

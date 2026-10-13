@@ -7,6 +7,7 @@
   <div>Kupac: <strong>{{ customer_name }}</strong>{% if !customer_addr.is_empty() %}<br>{{ customer_addr }}{% endif %}{% if !customer_oib.is_empty() %}<br>OIB: {{ customer_oib }}{% endif %}{% if !customer_card.is_empty() %}<br>Kartica: {{ customer_card }}{% endif %}</div>
   {% endif %}
   <hr>
+  {% if !deposit_note.is_empty() %}<div class="c"><strong>{{ deposit_note }}</strong></div><hr>{% endif %}
   <table>
     {% for i in items %}
     <tr><td colspan="2">{{ i.0 }}</td></tr>

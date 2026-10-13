@@ -28,8 +28,12 @@ pub struct Config {
     /// From address — its domain's SPF/DKIM must authorize the relay, so the
     /// POS host name is irrelevant for deliverability.
     pub smtp_from: String,
-    /// Public base URL of this instance (QR verification links on vouchers).
+    /// Public base URL of this instance (print deep links, web-order links).
     pub public_url: String,
+    /// Base URL printed on gift vouchers (QR + "provjera valjanosti" link):
+    /// the customer-facing brand site, e.g. https://studiomarcela.hr, whose
+    /// `/bon/{code}` page reads this POS. Empty = PUBLIC_URL (28.9.2026).
+    pub voucher_public_url: String,
     /// Directory with the printer certificate bundle served from the Pisač
     /// page (`ca.crt` for the tablets, `printers.pfx` + `password.txt` for the
     /// Epson printers); see deploy/printer-cert/make_printer_cert.sh.
@@ -76,6 +80,10 @@ impl Config {
                 .unwrap_or_else(|| {
                     format!("http://{}", env::var("BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:8080".into()))
                 }),
+            voucher_public_url: env::var("VOUCHER_PUBLIC_URL")
+                .ok()
+                .map(|v| v.trim().trim_end_matches('/').to_string())
+                .unwrap_or_default(),
             api_keys: env::var("API_KEYS")
                 .unwrap_or_default()
                 .split([',', ' ', ';'])

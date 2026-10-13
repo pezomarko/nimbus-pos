@@ -44,6 +44,17 @@
           {% endif %}
         </span></div>
         {% if !buyer_ref.is_empty() %}<div class="kv"><span class="k">Narudžba kupca</span><span class="v mono">{{ buyer_ref }}</span></div>{% endif %}
+        {% if can_edit_delivery || !delivery_display.is_empty() %}
+        <div class="kv"><span class="k">Datum isporuke</span><span class="v">
+          {% if can_edit_delivery %}
+          <form hx-post="/invoices/{{ id }}/delivery" hx-swap="none" style="display:inline-flex;gap:.4rem;align-items:center;flex-wrap:wrap">
+            <input type="date" name="delivery_date" value="{{ delivery_iso }}" style="padding:.2rem .4rem">
+            <button class="btn ghost sm" type="submit" title="Spremi"><svg class="ic"><use href="#i-check"/></svg></button>
+            {% if delivery_display.is_empty() %}<span class="muted">= datum izdavanja</span>{% endif %}
+          </form>
+          {% else %}{{ delivery_display }}{% endif %}
+        </span></div>
+        {% endif %}
         <div class="kv"><span class="k">Fiskalizacija</span><span class="v">
           {% if fiscal == "ok" %}<span class="badge ok">✓ fiskalizirano</span> <span class="muted">{{ fiscalized_at }}</span>
           {% else if fiscal == "pending" %}<span class="badge warn">čeka JIR</span> <span class="muted">šalje se automatski</span>
@@ -85,6 +96,7 @@
           {% for i in items %}
           <tr><td>{{ i.0 }}</td><td class="num">{{ i.1 }}</td><td class="num">{{ i.2 }}</td><td class="num">{{ i.3 }}</td></tr>
           {% endfor %}
+          {% if !vat_row.0.is_empty() %}<tr><td colspan="3" class="muted">{{ vat_row.0 }}</td><td class="num muted">{{ vat_row.1 }}</td></tr>{% endif %}
           <tr class="total"><td colspan="3">Ukupno</td><td class="num">{{ total }} €</td></tr>
         </tbody>
       </table>

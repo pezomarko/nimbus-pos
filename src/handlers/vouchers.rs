@@ -279,8 +279,26 @@ pub fn tx_kind_hr(k: &str) -> &'static str {
     }
 }
 
+/// Customer-facing check link (QR on the PDF / slip, e-mail): the brand site's
+/// `/bon/{code}` page when VOUCHER_PUBLIC_URL is set, else this POS.
 pub(crate) fn verify_url(state: &AppState, code: &str) -> String {
-    format!("{}/bon/{}", state.config.public_url.trim_end_matches('/'), format_code(code))
+    let base = if state.config.voucher_public_url.is_empty() { &state.config.public_url } else { &state.config.voucher_public_url };
+    format!("{}/bon/{}", base.trim_end_matches('/'), format_code(code))
+}
+
+/// "100 €" for whole euros, "12,50 €" otherwise — the amount on the card.
+fn card_amount(v: Decimal) -> String {
+    if v.fract().is_zero() { format!("{} €", v.trunc().normalize()) } else { format!("{} €", eur(v)) }
+}
+
+/// The "how to use" bullets shared by the PDF and the e-mail.
+fn how_to_lines(cfg: &BrandCfg, verify: &str) -> Vec<String> {
+    let short = verify.trim_start_matches("https://").trim_start_matches("http://");
+    vec![
+        format!("Na blagajni bilo kojeg salona {} pokažite kod ili QR s ovog bona — s mobitela je dovoljno.", cfg.brand_name),
+        "Bon vrijedi za sve usluge i proizvode i može se iskoristiti u više navrata; ostatak ostaje na bonu.".into(),
+        format!("Stanje i valjanost bona provjerite na {short}."),
+    ]
 }
 
 // ---------- sale ----------
@@ -332,8 +350,8 @@ const VOUCHER_CARD_SOURCES: [&str; 2] = ["pool", "generated"];
 /// A card a voucher may be bound to → its UID, or an error the cashier can act on.
 async fn brand_card(pool: &PgPool, brand_id: i64, uid: &str) -> AppResult<String> {
     let uid = norm_card(uid);
-    let row: Option<(String, String)> =
-        sqlx::query_as("SELECT uid, source FROM loyalty_cards WHERE uid = $1 AND brand_id = $2")
+    let row: Option<(String, String, bool)> =
+        sqlx::query_as("SELECT uid, source, retired_at IS NOT NULL FROM loyalty_cards WHERE uid = $1 AND brand_id = $2")
             .bind(&uid)
             .bind(brand_id)
             .fetch_optional(pool)
@@ -342,10 +360,13 @@ async fn brand_card(pool: &PgPool, brand_id: i64, uid: &str) -> AppResult<String
         None => Err(AppError::Bad(format!(
             "Kartica {uid} nije u registru tiskanih kartica — bon se može vezati samo na karticu iz naše serije."
         ))),
-        Some((_, src)) if !VOUCHER_CARD_SOURCES.contains(&src.as_str()) => Err(AppError::Bad(format!(
+        Some((_, _, true)) => Err(AppError::Bad(format!(
+            "Kartica {uid} je poništena (prijavljena kao izgubljena ili zamijenjena) — bon se ne može vezati na nju."
+        ))),
+        Some((_, src, _)) if !VOUCHER_CARD_SOURCES.contains(&src.as_str()) => Err(AppError::Bad(format!(
             "Kartica {uid} nije iz serije tiskanih kartica (ručno upisana) — bon se ne može vezati na nju."
         ))),
-        Some((u, _)) => Ok(u),
+        Some((u, _, _)) => Ok(u),
     }
 }
 
@@ -1343,37 +1364,82 @@ pub async fn print(State(state): State<AppState>, s: Session, Path(id): Path<i64
     Ok((super::toast("Bon poslan na pisač."), Html(String::new())))
 }
 
+/// The customer's PDF: branded gift card (28.9.2026 redesign — the earlier
+/// generic business-document layout with "Za uslugu: Web narudžba …" is gone).
 fn voucher_pdf(state: &AppState, cfg: &BrandCfg, v: &VoucherRow) -> AppResult<(String, Vec<u8>)> {
-    use crate::pdf::{PdfDoc, QrBlock};
-    let mut meta = vec![("Vrijedi do".to_string(), fmt_date(v.valid_until))];
-    if !v.label.is_empty() {
-        meta.push(("Za uslugu".into(), v.label.clone()));
-    }
-    if !v.recipient_name.is_empty() {
-        meta.push(("Za".into(), v.recipient_name.clone()));
-    }
-    if !v.message.is_empty() {
-        meta.push(("Poruka".into(), v.message.clone()));
-    }
-    meta.push(("Broj bona".into(), v.display_number.clone()));
-    let mut note = cfg.valid_in();
-    note.push_str(". ");
-    note.push_str(&cfg.terms_lines().join(" "));
-    let bytes = crate::pdf::render(&PdfDoc {
-        title: "POKLON BON".to_string(),
-        issuer: vec![v.issuer_name.clone(), v.issuer_addr.clone(), format!("OIB: {}", v.issuer_oib)],
-        meta,
-        totals: vec![("Vrijednost bona".to_string(), format!("{} €", eur(v.face_value)))],
-        note,
-        qr: Some(QrBlock {
-            caption: "Kod bona — pokažite na blagajni ili skenirajte".into(),
-            data: verify_url(state, &v.code),
-            lines: vec![format_code(&v.code), format!("Provjera valjanosti: {}", verify_url(state, &v.code))],
-            module: 0.9,
-        }),
-        ..Default::default()
+    let verify = verify_url(state, &v.code);
+    let mut terms = vec![format!("{}.", cfg.valid_in())];
+    terms.extend(cfg.terms_lines());
+    let bytes = crate::pdf::render_gift_card(crate::pdf::GiftCard {
+        brand: cfg.brand_name.clone(),
+        amount: card_amount(v.face_value),
+        code_fmt: format_code(&v.code),
+        number: v.display_number.clone(),
+        valid_until: fmt_date(v.valid_until),
+        recipient: v.recipient_name.clone(),
+        message: v.message.clone(),
+        how_to: how_to_lines(cfg, &verify),
+        verify_url: verify,
+        terms,
+        issuer: vec![format!("Izdavatelj: {}, {}, OIB {}", v.issuer_name, v.issuer_addr, v.issuer_oib)],
+        not_invoice: NOT_AN_INVOICE.to_string(),
     })?;
     Ok((format!("poklon-bon-{}.pdf", v.display_number.replace('/', "-")), bytes))
+}
+
+/// Branded HTML for the voucher e-mail (dark gold card + plain instructions).
+fn voucher_email_html(cfg: &BrandCfg, v: &VoucherRow, verify: &str, footer: &str) -> String {
+    let e = crate::mailer::escape_html;
+    let mut personal = String::new();
+    if !v.recipient_name.trim().is_empty() {
+        personal.push_str(&format!(
+            "<div style=\"font-family:Georgia,'Times New Roman',serif;font-style:italic;font-size:20px;color:#c9a84c;margin-top:18px\">Za {}</div>",
+            e(v.recipient_name.trim())
+        ));
+    }
+    if !v.message.trim().is_empty() {
+        personal.push_str(&format!(
+            "<div style=\"font-family:Georgia,'Times New Roman',serif;font-style:italic;font-size:16px;color:#f4f1ea;margin-top:8px;line-height:1.5\">„{}“</div>",
+            e(v.message.trim())
+        ));
+    }
+    let how: String = how_to_lines(cfg, verify).iter().map(|l| format!("<li style=\"margin:0 0 8px\">{}</li>", e(l))).collect();
+    format!(
+        concat!(
+            "<!DOCTYPE html><html><head><meta charset=\"UTF-8\"><meta name=\"viewport\" content=\"width=device-width\"></head>",
+            "<body style=\"margin:0;padding:0;background:#f3f1ec;\">",
+            "<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"background:#f3f1ec;\"><tr><td align=\"center\" style=\"padding:28px 12px;\">",
+            "<table role=\"presentation\" width=\"560\" cellpadding=\"0\" cellspacing=\"0\" style=\"max-width:560px;width:100%;\">",
+            "<tr><td style=\"background:#0b0b0b;border:1px solid #c9a84c;padding:36px 30px 32px;text-align:center;\">",
+            "<div style=\"font-family:Arial,Helvetica,sans-serif;font-size:11px;letter-spacing:5px;color:#c9a84c;\">{brand_sp}</div>",
+            "<div style=\"font-family:Georgia,'Times New Roman',serif;font-style:italic;font-size:34px;color:#ffffff;margin:20px 0 6px;\">Poklon bon</div>",
+            "<div style=\"font-family:Georgia,'Times New Roman',serif;font-size:56px;line-height:1.05;color:#ffffff;\">{amount}</div>",
+            "{personal}",
+            "<div style=\"display:inline-block;margin-top:28px;border:1px solid #6e5e2e;padding:12px 22px;font-family:Arial,Helvetica,sans-serif;font-size:19px;letter-spacing:3px;color:#c9a84c;\">{code}</div>",
+            "<div style=\"font-family:Arial,Helvetica,sans-serif;font-size:10px;letter-spacing:2px;color:#c9a84c;margin-top:24px;\">VRIJEDI DO {valid} &nbsp;·&nbsp; SVI SALONI &nbsp;·&nbsp; SVE USLUGE I PROIZVODI</div>",
+            "</td></tr>",
+            "<tr><td style=\"background:#ffffff;border:1px solid #e4dfd4;border-top:0;padding:26px 30px 22px;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.6;color:#333333;\">",
+            "<p style=\"margin:0 0 12px;\">Poštovani,</p>",
+            "<p style=\"margin:0 0 16px;\">u privitku je Vaš poklon bon <strong>{number}</strong> u vrijednosti <strong>{amount}</strong>, koji vrijedi do <strong>{valid}</strong> u svim salonima {brand}. Isti kod možete pokazati i izravno iz ovog e-maila.</p>",
+            "<p style=\"margin:0 0 6px;font-weight:bold;\">Kako iskoristiti bon</p>",
+            "<ol style=\"margin:0 0 16px;padding-left:20px;\">{how}</ol>",
+            "<p style=\"margin:0 0 16px;\"><a href=\"{url}\" style=\"color:#8a6d22;\">Provjera stanja i valjanosti bona</a></p>",
+            "<p style=\"margin:0 0 16px;color:#777777;font-size:12px;\">Bon glasi na donositelja — čuvajte ga kao novac. Ovo nije račun: PDV se obračunava i račun izdaje pri korištenju bona.</p>",
+            "<p style=\"margin:0;\">S poštovanjem,<br><strong>{brand}</strong></p>",
+            "<p style=\"margin:22px 0 0;padding-top:10px;border-top:1px solid #eeeeee;font-size:11px;color:#999999;\">{footer}</p>",
+            "</td></tr></table></td></tr></table></body></html>"
+        ),
+        brand_sp = e(&cfg.brand_name.to_uppercase()),
+        brand = e(&cfg.brand_name),
+        amount = e(&card_amount(v.face_value)),
+        personal = personal,
+        code = e(&format_code(&v.code)),
+        valid = e(&fmt_date(v.valid_until)),
+        number = e(&v.display_number),
+        how = how,
+        url = e(verify),
+        footer = e(footer),
+    )
 }
 
 fn potvrda_pdf(v: &VoucherRow) -> AppResult<(String, Vec<u8>)> {
@@ -1530,6 +1596,7 @@ pub(crate) async fn email_offer(state: &AppState, brand_id: i64, id: i64, to: &s
             footer,
             pdf_name,
             pdf,
+            html: None,
         },
     )
     .await;
@@ -1585,25 +1652,31 @@ pub(crate) async fn email_voucher(state: &AppState, brand_id: i64, id: i64, to: 
     let v = load_voucher(&state.pool, brand_id, id).await.map_err(|e| e.to_string())?;
     let cfg = brand_cfg(&state.pool, brand_id).await.map_err(|e| e.to_string())?;
     let (pdf_name, pdf) = voucher_pdf(state, &cfg, &v).map_err(|e| e.to_string())?;
+    let verify = verify_url(state, &v.code);
     let footer = format!("{} · {} · OIB: {}", v.issuer_name, v.issuer_addr, v.issuer_oib);
+    let html = voucher_email_html(&cfg, &v, &verify, &footer);
     let result = crate::mailer::send_document(
         mailer,
         &state.config.smtp_from,
         crate::mailer::DocumentEmail {
             to: to.to_string(),
-            subject: format!("Poklon bon {} — {}", v.display_number, cfg.brand_name),
+            subject: format!("Vaš poklon bon {} — {}", card_amount(v.face_value), cfg.brand_name),
             intro: format!(
-                "u privitku je Vaš poklon bon {} u vrijednosti {} €, koji vrijedi do {} u svim salonima {}.",
+                "u privitku je Vaš poklon bon {} u vrijednosti {}, koji vrijedi do {} u svim salonima {}. Kod bona: {}. {}",
                 v.display_number,
-                eur(v.face_value),
+                card_amount(v.face_value),
                 fmt_date(v.valid_until),
-                cfg.brand_name
+                cfg.brand_name,
+                format_code(&v.code),
+                how_to_lines(&cfg, &verify).join(" ")
             ),
             note: "Bon glasi na donositelja — čuvajte ga kao novac. Ovo nije račun; račun se izdaje pri korištenju bona.".into(),
-            company: v.issuer_name.clone(),
+            // Sender display name = the brand the customer knows; the issuer stays in the footer.
+            company: cfg.brand_name.clone(),
             footer,
             pdf_name,
             pdf,
+            html: Some(html),
         },
     )
     .await;

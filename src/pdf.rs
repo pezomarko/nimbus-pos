@@ -69,6 +69,24 @@ pub struct PdfDoc {
     /// Generic QR block (poklon bon verification): caption + text lines next
     /// to the code, rendered before the fiscal block.
     pub qr: Option<QrBlock>,
+    /// Logo image (PNG/JPEG path) top-left; the issuer block then moves
+    /// under the title on the right, like the classic wshp invoice.
+    pub logo: Option<String>,
+    /// Compact payment block pinned to the page bottom: PDF417 HUB3 code +
+    /// "Molimo da ukupni iznos uplatite na IBAN …" line (transfer invoices).
+    /// Ignored when `payment` (the full slip) is set.
+    pub payment_barcode: Option<PaymentSlip>,
+}
+
+/// Pixel width of an image file (header only), for dpi-based sizing.
+fn image_width_px(path: &str) -> Option<u32> {
+    image::image_dimensions(path).ok().map(|(w, _)| w)
+}
+
+/// Logo file for a company, if one is shipped in static/logos/<oib>.png.
+pub fn company_logo(oib: &str) -> Option<String> {
+    let path = format!("static/logos/{}.png", oib.trim());
+    std::path::Path::new(&path).is_file().then_some(path)
 }
 
 /// A QR code with a caption and explanatory lines (e.g. the voucher code).
@@ -423,34 +441,7 @@ impl Element for SlipElement {
         let bc_y = g.y(246.0);
         let bc_w = g.x(240.0);
         let bc_h = g.y(350.0) - bc_y;
-        let module = (bc_w / self.barcode.width as f64).min(0.27);
-        let row_h = (module * 3.0).min(bc_h / self.barcode.matrix.len().max(1) as f64);
-        let scans = (row_h / 0.25).ceil().max(2.0) as usize;
-        let black = Style::new().with_color(Color::Rgb(0, 0, 0));
-        for (r, row) in self.barcode.matrix.iter().enumerate() {
-            let y0 = bc_y + r as f64 * row_h;
-            for sc in 0..scans {
-                let y = y0 + (sc as f64 + 0.5) * row_h / scans as f64;
-                let mut x = 0;
-                while x < row.len() {
-                    if row[x] {
-                        let start = x;
-                        while x < row.len() && row[x] {
-                            x += 1;
-                        }
-                        area.draw_line(
-                            vec![
-                                Position::new(bc_x + start as f64 * module, y),
-                                Position::new(bc_x + x as f64 * module, y),
-                            ],
-                            black,
-                        );
-                    } else {
-                        x += 1;
-                    }
-                }
-            }
-        }
+        draw_pdf417(&area, &self.barcode, bc_x, bc_y, bc_w, bc_h);
 
         // Potvrda (receipt stub).
         g.text(649.0, 30.0, lab_b, "Valuta i iznos:");
@@ -477,6 +468,101 @@ impl Element for SlipElement {
             size: Size::new(area.size().width, Mm::from(self.h)),
             has_more: false,
         })
+    }
+}
+
+/// PDF417 symbol as vector strokes inside the box (x, y, w, h in mm of the
+/// area): module width capped at 0.27 mm, rows 3 modules tall, each row
+/// covered by overlapping scanlines so there are no hairline gaps.
+fn draw_pdf417(
+    area: &genpdf::render::Area<'_>,
+    barcode: &crate::pdf417::Pdf417,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+) {
+    let module = (w / barcode.width as f64).min(0.27);
+    let row_h = (module * 3.0).min(h / barcode.matrix.len().max(1) as f64);
+    let scans = (row_h / 0.3).ceil().max(2.0) as usize;
+    let black = Style::new().with_color(Color::Rgb(0, 0, 0));
+    for (r, row) in barcode.matrix.iter().enumerate() {
+        let y0 = y + r as f64 * row_h;
+        for sc in 0..scans {
+            let yy = y0 + (sc as f64 + 0.5) * row_h / scans as f64;
+            let mut i = 0;
+            while i < row.len() {
+                if row[i] {
+                    let start = i;
+                    while i < row.len() && row[i] {
+                        i += 1;
+                    }
+                    area.draw_line(
+                        vec![
+                            Position::new(x + start as f64 * module, yy),
+                            Position::new(x + i as f64 * module, yy),
+                        ],
+                        black,
+                    );
+                } else {
+                    i += 1;
+                }
+            }
+        }
+    }
+}
+
+/// Compact payment block pinned to the bottom of the page (the wshp
+/// layout): PDF417 HUB3 code bottom-left and one instruction line under it.
+/// Consumes the rest of the page; moves to a fresh page when it does not fit.
+struct BottomBarcode {
+    barcode: crate::pdf417::Pdf417,
+    line: String,
+}
+
+/// Height of the bottom barcode block in mm (code + caption).
+const BARCODE_BLOCK_H: f64 = 30.0;
+
+impl Element for BottomBarcode {
+    fn render(
+        &mut self,
+        context: &Context,
+        area: genpdf::render::Area<'_>,
+        _style: Style,
+    ) -> Result<RenderResult, genpdf::error::Error> {
+        let avail: f64 = area.size().height.into();
+        if avail < BARCODE_BLOCK_H {
+            return Ok(RenderResult { size: Size::new(0, 0), has_more: true });
+        }
+        let top = avail - BARCODE_BLOCK_H;
+        // Code: 58 mm wide, 22 mm tall box (3:1 module aspect keeps it scannable).
+        draw_pdf417(&area, &self.barcode, 0.0, top, 58.0, 22.0);
+        let style = Style::new().with_font_size(8);
+        let _ = area.print_str(&context.font_cache, Position::new(0, top + 24.5), style, &self.line);
+        Ok(RenderResult { size: Size::new(area.size().width, Mm::from(avail)), has_more: false })
+    }
+}
+
+/// Keeps a short block (the totals) on one page: when less than `min_h` mm
+/// is left it defers to the next page instead of splitting across two.
+struct KeepTogether {
+    inner: LinearLayout,
+    min_h: f64,
+    started: bool,
+}
+
+impl Element for KeepTogether {
+    fn render(
+        &mut self,
+        context: &Context,
+        area: genpdf::render::Area<'_>,
+        style: Style,
+    ) -> Result<RenderResult, genpdf::error::Error> {
+        if !self.started && area.size().height < Mm::from(self.min_h) {
+            return Ok(RenderResult { size: Size::new(0, 0), has_more: true });
+        }
+        self.started = true;
+        self.inner.render(context, area, style)
     }
 }
 
@@ -514,30 +600,75 @@ pub fn render(doc: &PdfDoc) -> AppResult<Vec<u8>> {
     pdf.set_title(doc.title.clone());
     let mut decorator = genpdf::SimplePageDecorator::new();
     decorator.set_margins(Margins::trbl(14, 14, 16, 14));
+    // Continuation pages (long item lists) get a one-line running header so
+    // a loose second sheet still says which document it belongs to.
+    let running = doc.title.clone();
+    decorator.set_header(move |page| {
+        let mut h = LinearLayout::vertical();
+        if page > 1 {
+            h.push(
+                Paragraph::new(format!("{running} — nastavak, stranica {page}"))
+                    .aligned(Alignment::Right)
+                    .styled(Style::new().with_font_size(8).with_color(MUTED)),
+            );
+            h.push(Break::new(0.8));
+        }
+        h
+    });
     pdf.set_page_decorator(decorator);
 
-    // Header: issuer block left, big document title right.
-    let mut header = TableLayout::new(vec![11, 9]);
+    // Header. With a logo: logo left, big title + issuer block right-aligned
+    // under it (the classic wshp invoice). Without: issuer left, title right.
+    let logo = doc
+        .logo
+        .as_deref()
+        .and_then(|p| genpdf::elements::Image::from_path(p).ok())
+        .map(|img| {
+            // ~42 mm wide regardless of pixel size; dpi = px / (42 mm / 25.4).
+            let w_px = image_width_px(doc.logo.as_deref().unwrap_or("")).unwrap_or(600) as f64;
+            img.with_dpi(w_px / 42.0 * 25.4).with_alignment(Alignment::Left)
+        });
+    let mut header = TableLayout::new(if logo.is_some() { vec![7, 13] } else { vec![11, 9] });
     let mut issuer = LinearLayout::vertical();
+    let right = logo.is_some();
+    let align = if right { Alignment::Right } else { Alignment::Left };
+    if right {
+        issuer.push(
+            Paragraph::new(&doc.title)
+                .aligned(Alignment::Right)
+                .styled(Style::new().bold().with_font_size(20)),
+        );
+        issuer.push(Break::new(0.5));
+    }
     for (i, line) in doc.issuer.iter().enumerate() {
         if i == 0 {
-            issuer.push(Paragraph::new(line).styled(Style::new().bold().with_font_size(14)));
-            issuer.push(Break::new(0.2));
+            let size = if right { 11 } else { 14 };
+            issuer.push(Paragraph::new(line).aligned(align).styled(Style::new().bold().with_font_size(size)));
+            if !right {
+                issuer.push(Break::new(0.2));
+            }
         } else {
-            issuer.push(
-                Paragraph::new(line).styled(Style::new().with_font_size(9).with_color(MUTED)),
-            );
+            let style = if right {
+                Style::new().with_font_size(9)
+            } else {
+                Style::new().with_font_size(9).with_color(MUTED)
+            };
+            issuer.push(Paragraph::new(line).aligned(align).styled(style));
         }
     }
-    let title = Paragraph::new(&doc.title)
-        .aligned(Alignment::Right)
-        .styled(Style::new().bold().with_font_size(17));
-    header
-        .row()
-        .element(issuer)
-        .element(title)
-        .push()
-        .map_err(|e| AppError::Bad(e.to_string()))?;
+    let mut row = header.row();
+    match logo {
+        Some(img) => {
+            row = row.element(img).element(issuer);
+        }
+        None => {
+            let title = Paragraph::new(&doc.title)
+                .aligned(Alignment::Right)
+                .styled(Style::new().bold().with_font_size(17));
+            row = row.element(issuer).element(title);
+        }
+    }
+    row.push().map_err(|e| AppError::Bad(e.to_string()))?;
     pdf.push(header);
     pdf.push(Break::new(0.7));
 
@@ -617,11 +748,12 @@ pub fn render(doc: &PdfDoc) -> AppResult<Vec<u8>> {
     }
 
     if !doc.totals.is_empty() {
-        pdf.push(Break::new(0.8));
+        let mut block = LinearLayout::vertical();
+        block.push(Break::new(0.8));
         for (i, (k, v)) in doc.totals.iter().enumerate() {
             let grand = i + 1 == doc.totals.len();
             if grand && doc.totals.len() > 1 {
-                pdf.push(Break::new(0.4));
+                block.push(Break::new(0.4));
             }
             let (label, value) = if grand {
                 (
@@ -634,13 +766,16 @@ pub fn render(doc: &PdfDoc) -> AppResult<Vec<u8>> {
                     Style::new().bold().with_font_size(9),
                 )
             };
-            pdf.push(
+            block.push(
                 Paragraph::default()
                     .styled_string(format!("{k}:  "), label)
                     .styled_string(v, value)
                     .aligned(Alignment::Right),
             );
         }
+        // ≈4.5 mm per 9 pt row + the larger grand total and breaks.
+        let min_h = 4.5 * doc.totals.len() as f64 + 10.0;
+        pdf.push(KeepTogether { inner: block, min_h, started: false });
     }
 
     if !doc.note.is_empty() {
@@ -724,6 +859,19 @@ pub fn render(doc: &PdfDoc) -> AppResult<Vec<u8>> {
                 barcode,
                 top: 5.0,
                 h: SLIP_H,
+            });
+        }
+    } else if let Some(slip) = &doc.payment_barcode {
+        if let Ok(barcode) = slip.hub3.barcode() {
+            pdf.push(Break::new(1.0));
+            pdf.push(BottomBarcode {
+                barcode,
+                line: format!(
+                    "Molimo da ukupni iznos uplatite na IBAN: {}  ·  Model: HR{}  ·  Poziv na broj: {}",
+                    slip.hub3.iban.trim(),
+                    slip.hub3.model,
+                    slip.hub3.reference()
+                ),
             });
         }
     }
@@ -908,4 +1056,436 @@ pub fn response(filename: &str, bytes: Vec<u8>) -> axum::response::Response {
         bytes,
     )
         .into_response()
+}
+
+
+// ---------- gift voucher (poklon bon) as a branded card ----------
+//
+// Mirrors the site's `.gv` card (studiomarcela.hr/shop): near-black card with a
+// double gold frame, letter-spaced brand kicker, italic "Poklon bon", the amount in
+// large Cormorant, a white QR panel with the code under it. Fonts: BrandSerif /
+// BrandSans = subsets of Cormorant Garamond / Montserrat (static/fonts/README).
+
+const CARD_H: f64 = 104.0;
+const CARD_BG: Color = Color::Rgb(11, 11, 11);
+const GOLD: Color = Color::Rgb(201, 168, 76);
+const GOLD_DIM: Color = Color::Rgb(104, 88, 44);
+const CARD_WHITE: Color = Color::Rgb(250, 248, 242);
+const CARD_MUTED: Color = Color::Rgb(168, 168, 168);
+
+/// Everything printed on a gift voucher PDF.
+pub struct GiftCard {
+    /// Brand shown on the card ("Studio Marcela").
+    pub brand: String,
+    /// "100 €" / "12,50 €".
+    pub amount: String,
+    /// "SM-EKM8-DSGY-7".
+    pub code_fmt: String,
+    /// "PB-3/2026".
+    pub number: String,
+    /// "28.09.2027."
+    pub valid_until: String,
+    pub recipient: String,
+    pub message: String,
+    /// Encoded in the QR and printed as the check link.
+    pub verify_url: String,
+    /// "Kako iskoristiti" bullets (already worded).
+    pub how_to: Vec<String>,
+    /// Small print under the card.
+    pub terms: Vec<String>,
+    /// Issuer line(s): company, address, OIB.
+    pub issuer: Vec<String>,
+    /// "Ovo nije račun…" paragraph.
+    pub not_invoice: String,
+}
+
+struct CardElement {
+    card: GiftCard,
+    serif: genpdf::fonts::FontFamily<genpdf::fonts::Font>,
+    sans: genpdf::fonts::FontFamily<genpdf::fonts::Font>,
+    qr: Option<QrCode>,
+}
+
+impl CardElement {
+    /// Greedy word wrap by measured width, at most `max_lines` (last one gets an ellipsis).
+    fn wrap(fc: &genpdf::fonts::FontCache, style: Style, text: &str, max_w: f64, max_lines: usize) -> Vec<String> {
+        let words: Vec<&str> = text.split_whitespace().collect();
+        let mut lines: Vec<String> = Vec::new();
+        let mut cur = String::new();
+        let mut used = 0;
+        for (i, word) in words.iter().enumerate() {
+            let probe = if cur.is_empty() { word.to_string() } else { format!("{cur} {word}") };
+            let w: f64 = style.str_width(fc, &probe).into();
+            if w <= max_w || cur.is_empty() {
+                cur = probe;
+                used = i + 1;
+            } else {
+                lines.push(std::mem::take(&mut cur));
+                if lines.len() == max_lines {
+                    break;
+                }
+                cur = word.to_string();
+                used = i + 1;
+            }
+        }
+        if !cur.is_empty() && lines.len() < max_lines {
+            lines.push(cur);
+        }
+        if used < words.len() {
+            if let Some(last) = lines.last_mut() {
+                last.push('…');
+            }
+        }
+        lines
+    }
+
+    /// Letter-spaced uppercase kicker (genpdf has no tracking).
+    fn spaced(s: &str) -> String {
+        let mut out = String::new();
+        for (i, ch) in s.to_uppercase().chars().enumerate() {
+            if i > 0 {
+                out.push(' ');
+            }
+            if ch == ' ' {
+                out.push(' ');
+            }
+            out.push(ch);
+        }
+        out
+    }
+}
+
+impl Element for CardElement {
+    fn render(
+        &mut self,
+        context: &Context,
+        area: genpdf::render::Area<'_>,
+        _style: Style,
+    ) -> Result<RenderResult, genpdf::error::Error> {
+        let w: f64 = area.size().width.into();
+        if area.size().height < Mm::from(CARD_H) {
+            return Ok(RenderResult { size: Size::new(0, 0), has_more: true });
+        }
+        let fc = &context.font_cache;
+        let line = |x0: f64, y0: f64, x1: f64, y1: f64, c: Color| {
+            area.draw_line(vec![Position::new(x0, y0), Position::new(x1, y1)], Style::new().with_color(c));
+        };
+        let rect = |x0: f64, y0: f64, x1: f64, y1: f64, c: Color| {
+            area.draw_line(
+                vec![
+                    Position::new(x0, y0),
+                    Position::new(x1, y0),
+                    Position::new(x1, y1),
+                    Position::new(x0, y1),
+                    Position::new(x0, y0),
+                ],
+                Style::new().with_color(c),
+            );
+        };
+        // Solid fill from dense 1 pt strokes (genpdf exposes no filled shapes).
+        let fill = |x0: f64, y0: f64, x1: f64, y1: f64, c: Color| {
+            let mut y = y0 + 0.15;
+            while y <= y1 - 0.1 {
+                line(x0, y, x1, y, c);
+                y += 0.28;
+            }
+        };
+        let text = |x: f64, y: f64, st: Style, s: &str| {
+            let _ = area.print_str(fc, Position::new(x, y), st, s);
+        };
+        let width = |st: Style, s: &str| -> f64 { st.str_width(fc, s).into() };
+
+        // Card body + double frame.
+        fill(0.0, 0.0, w, CARD_H, CARD_BG);
+        rect(0.0, 0.0, w, CARD_H, GOLD);
+        rect(3.0, 3.0, w - 3.0, CARD_H - 3.0, GOLD_DIM);
+
+        // QR panel (right): white square, code under it.
+        let panel = 44.0;
+        let (px, py) = (w - 13.0 - panel, 12.0);
+        fill(px, py, px + panel, py + panel, CARD_WHITE);
+        if let Some(code) = &self.qr {
+            let n = code.width();
+            let module = (panel - 6.0) / n as f64;
+            let (ox, oy) = (px + 3.0, py + 3.0);
+            let black = Style::new().with_color(Color::Rgb(0, 0, 0));
+            let colors = code.to_colors();
+            for row in 0..n {
+                let y0 = oy + row as f64 * module;
+                let mut x = 0;
+                while x < n {
+                    if colors[row * n + x] == QrColor::Dark {
+                        let start = x;
+                        while x < n && colors[row * n + x] == QrColor::Dark {
+                            x += 1;
+                        }
+                        let (x1, x2) = (ox + start as f64 * module, ox + x as f64 * module);
+                        // Solid fill: 1 pt scanlines every 0.25 mm until the row
+                        // is covered (modules here are ~1.3 mm, so three strokes
+                        // would leave white gaps between rows).
+                        let mut y = y0 + 0.17;
+                        while y < y0 + module {
+                            area.draw_line(vec![Position::new(x1, y), Position::new(x2, y)], black);
+                            y += 0.25;
+                        }
+                    } else {
+                        x += 1;
+                    }
+                }
+            }
+        }
+        let code_st = Style::new().with_font_family(self.sans).bold().with_font_size(12).with_color(GOLD);
+        let cw = width(code_st, &self.card.code_fmt);
+        text(px + (panel - cw) / 2.0, py + panel + 4.5, code_st, &self.card.code_fmt);
+        let num_st = Style::new().with_font_family(self.sans).with_font_size(7).with_color(CARD_MUTED);
+        let nw = width(num_st, &self.card.number);
+        text(px + (panel - nw) / 2.0, py + panel + 11.5, num_st, &self.card.number);
+
+        // Left column.
+        let x0 = 12.0;
+        let col_w = px - 10.0 - x0;
+        let kicker = Style::new().with_font_family(self.sans).bold().with_font_size(8).with_color(GOLD);
+        text(x0, 13.0, kicker, &Self::spaced(&self.card.brand));
+        let title = Style::new().with_font_family(self.serif).italic().with_font_size(30).with_color(CARD_WHITE);
+        text(x0 - 0.5, 22.0, title, "Poklon bon");
+        let amount = Style::new().with_font_family(self.serif).bold().with_font_size(50).with_color(CARD_WHITE);
+        text(x0 - 1.0, 37.0, amount, &self.card.amount);
+
+        let mut y = 63.0;
+        if !self.card.recipient.trim().is_empty() {
+            let st = Style::new().with_font_family(self.serif).italic().with_font_size(15).with_color(GOLD);
+            text(x0, y, st, &format!("Za {}", self.card.recipient.trim()));
+            y += 8.0;
+        }
+        if !self.card.message.trim().is_empty() {
+            let st = Style::new().with_font_family(self.serif).italic().with_font_size(12).with_color(CARD_WHITE);
+            let max_lines = if self.card.recipient.trim().is_empty() { 3 } else { 2 };
+            for l in Self::wrap(fc, st, &format!("„{}“", self.card.message.trim()), col_w, max_lines) {
+                text(x0, y, st, &l);
+                y += 5.6;
+            }
+        }
+
+        // Bottom line: validity · everywhere · everything.
+        let foot = Style::new().with_font_family(self.sans).with_font_size(7).with_color(GOLD);
+        let foot_s = format!(
+            "{}   ·   {}   ·   {}",
+            Self::spaced(&format!("Vrijedi do {}", self.card.valid_until)),
+            Self::spaced(&format!("Svi saloni {}", self.card.brand)),
+            Self::spaced("Sve usluge i proizvodi")
+        );
+        line(x0, CARD_H - 14.5, px - 10.0, CARD_H - 14.5, GOLD_DIM);
+        text(x0, CARD_H - 11.0, foot, &foot_s);
+
+        Ok(RenderResult { size: Size::new(Mm::from(w), Mm::from(CARD_H)), has_more: false })
+    }
+}
+
+/// Render a gift voucher: the card on top, "how to use" + small print below.
+pub fn render_gift_card(card: GiftCard) -> AppResult<Vec<u8>> {
+    let load = |name: &str| {
+        genpdf::fonts::from_files("static/fonts", name, None)
+            .map_err(|e| AppError::Bad(format!("PDF fontovi nisu dostupni (static/fonts/{name}): {e}")))
+    };
+    let mut pdf = genpdf::Document::new(load("DocSans")?);
+    let serif = pdf.add_font_family(load("BrandSerif")?);
+    let sans = pdf.add_font_family(load("BrandSans")?);
+    pdf.set_minimal_conformance();
+    pdf.set_paper_size(genpdf::PaperSize::A4);
+    pdf.set_title(format!("Poklon bon {} — {}", card.number, card.brand));
+    let mut decorator = genpdf::SimplePageDecorator::new();
+    decorator.set_margins(Margins::trbl(16, 14, 16, 14));
+    pdf.set_page_decorator(decorator);
+
+    let qr = QrCode::with_error_correction_level(card.verify_url.as_bytes(), EcLevel::M).ok();
+    let (how_to, terms, issuer, not_invoice, verify_url) = (
+        card.how_to.clone(),
+        card.terms.clone(),
+        card.issuer.clone(),
+        card.not_invoice.clone(),
+        card.verify_url.clone(),
+    );
+    pdf.push(CardElement { card, serif, sans, qr });
+
+    let h2 = Style::new().with_font_family(serif).with_font_size(17).with_color(Color::Rgb(20, 20, 20));
+    let body = Style::new().with_font_family(sans).with_font_size(9).with_color(Color::Rgb(40, 40, 40));
+    let small = Style::new().with_font_family(sans).with_font_size(8).with_color(MUTED);
+    pdf.push(Spacer { h: 9.0 });
+    pdf.push(Paragraph::new("Kako iskoristiti bon").styled(h2));
+    pdf.push(Spacer { h: 2.5 });
+    for (i, l) in how_to.iter().enumerate() {
+        pdf.push(Paragraph::new(format!("{}.  {}", i + 1, l)).styled(body));
+        pdf.push(Spacer { h: 1.2 });
+    }
+    pdf.push(Spacer { h: 2.0 });
+    pdf.push(
+        Paragraph::default()
+            .styled_string("Provjera stanja i valjanosti:  ", small)
+            .styled_string(&verify_url, Style::new().with_font_family(sans).with_font_size(8).with_color(Color::Rgb(120, 96, 34))),
+    );
+    pdf.push(Spacer { h: 7.0 });
+    pdf.push(Rule { color: RULE_LIGHT });
+    pdf.push(Spacer { h: 3.0 });
+    pdf.push(Paragraph::new(terms.join(" ")).styled(small));
+    pdf.push(Spacer { h: 2.5 });
+    pdf.push(Paragraph::new(not_invoice).styled(small));
+    pdf.push(Spacer { h: 2.5 });
+    for l in issuer {
+        pdf.push(Paragraph::new(l).styled(small));
+    }
+
+    let mut out = Vec::new();
+    pdf.render(&mut out).map_err(|e| AppError::Bad(format!("PDF: {e}")))?;
+    Ok(out)
+}
+
+#[cfg(test)]
+mod gift_card_tests {
+    use super::*;
+
+    /// Writes target/gift-card-sample.pdf for a visual check (pdftoppm).
+    #[test]
+    fn renders_sample_card() {
+        let bytes = render_gift_card(GiftCard {
+            brand: "Studio Marcela".into(),
+            amount: "100 €".into(),
+            code_fmt: "SM-EKM8-DSGY-7".into(),
+            number: "PB-3/2026".into(),
+            valid_until: "28.09.2027.".into(),
+            recipient: "Anu".into(),
+            message: "Sretan rođendan! Uživaj u svom danu ljepote u salonu koji najviše voliš.".into(),
+            verify_url: "https://studiomarcela.hr/bon/SM-EKM8-DSGY-7".into(),
+            how_to: vec![
+                "Na blagajni bilo kojeg salona Studio Marcela pokažite kod ili QR s ovog bona — s mobitela je dovoljno.".into(),
+                "Bon vrijedi za sve usluge i proizvode i može se iskoristiti u više navrata; ostatak ostaje na bonu.".into(),
+                "Stanje i valjanost bona provjerite na studiomarcela.hr/bon/SM-EKM8-DSGY-7.".into(),
+            ],
+            terms: vec!["Vrijedi u svim salonima Studio Marcela.".into(), "Vrijedi 12 mj. od kupnje za sve usluge i proizvode.".into(), "Nije zamjenjiv za gotovinu. Glasi na donositelja — čuvajte ga kao novac.".into()],
+            issuer: vec!["Izdavatelj: Studio Marcela d.o.o., Ilica 49, 10000 Zagreb, OIB 47523637355".into()],
+            not_invoice: "Ovo nije račun u smislu Zakona o PDV-u: PDV se obračunava i račun izdaje pri korištenju bona.".into(),
+        })
+        .expect("render");
+        assert!(bytes.len() > 10_000);
+        let _ = std::fs::write("target/gift-card-sample.pdf", &bytes);
+    }
+}
+
+#[cfg(test)]
+mod invoice_layout_tests {
+    use super::*;
+
+    fn slip(total: &str, num: &str) -> PaymentSlip {
+        PaymentSlip {
+            hub3: crate::hub3::Hub3 {
+                amount_cents: 350000,
+                payer: ["Sweet&Simple d.o.o.".into(), "Ulica 1".into(), "10000 Zagreb".into()],
+                receiver: ["Nimbus Development".into(), "Put Grbića Ograda 5".into(), "23233 Privlaka".into()],
+                iban: "HR2623600001103089625".into(),
+                model: "00".into(),
+                reference: num.into(),
+                purpose: String::new(),
+                description: format!("Račun {num}"),
+            },
+            amount: format!("={total}"),
+        }
+    }
+
+    fn cols(net: bool) -> Vec<Col> {
+        vec![
+            Col { header: "R.br.", weight: 2, right: false },
+            Col { header: "Naziv", weight: 11, right: false },
+            Col { header: "Kol.", weight: 3, right: true },
+            Col { header: if net { "Cijena bez PDV" } else { "Cijena" }, weight: 4, right: true },
+            Col { header: if net { "Vrijednost bez PDV" } else { "Vrijednost" }, weight: 4, right: true },
+            Col { header: "Popust", weight: 3, right: true },
+            Col { header: if net { "Iznos bez PDV" } else { "Iznos" }, weight: 4, right: true },
+        ]
+    }
+
+    /// Writes target/invoice-sample-*.pdf for a visual check (pdftoppm).
+    #[test]
+    fn renders_sample_invoices() {
+        let legal = vec![
+            "Trgovački sud u Zagrebu · MBS: 080718302 · Uprava: Jadranka Pezo, direktor".to_string(),
+            "Temeljni kapital: 20.000,00 kn (2.654,46 €) · IBAN: HR5223600001102119448 (Zagrebačka banka d.d., Zagreb)".to_string(),
+        ];
+        // 1. wshp-style B2B faktura, VAT company, net lines.
+        let rows: Vec<Vec<String>> = (1..=6)
+            .map(|i| vec![format!("{i}."), format!("Silky Color {i} 100ml"), "126 kom".into(), "6,32".into(), "796,32".into(), "60%".into(), "318,53".into()])
+            .collect();
+        let doc = PdfDoc {
+            title: "Račun broj 3-2026-1".into(),
+            logo: company_logo("47523637355"),
+            issuer: vec!["Studio Marcela d.o.o.".into(), "Ilica 49, 10000 Zagreb".into(), "OIB: 47523637355   Tel: 092 1826 736".into()],
+            legal: legal.clone(),
+            meta: vec![
+                ("Datum izdavanja".into(), "05.08.2026. 18:50".into()),
+                ("Način plaćanja".into(), "Transakcijski račun".into()),
+                ("Račun izdao".into(), "Jadranka Pezo".into()),
+                ("Datum isporuke".into(), "05.08.2026.".into()),
+                ("Datum dospijeća".into(), "04.09.2026.".into()),
+            ],
+            party_label: "Kupac".into(),
+            party: vec!["Professional Studio Marcela d.o.o.".into(), "Hvarska 10, 10000 Zagreb".into(), "OIB: 69629133809".into()],
+            columns: cols(true),
+            rows,
+            totals: vec![("Ukupno bez PDV-a".into(), "426,46 €".into()), ("PDV 25%".into(), "106,62 €".into()), ("Ukupno".into(), "533,08 €".into())],
+            payment_barcode: Some(slip("533,08", "3-2026-1")),
+            ..Default::default()
+        };
+        let bytes = render(&doc).expect("render");
+        std::fs::write("target/invoice-sample-b2b.pdf", &bytes).unwrap();
+
+        // 2. Long POS invoice (gross lines → net columns), fiscal block; 70 rows,
+        //    or ROWS=n to probe pagination (totals must never split).
+        let rows: Vec<Vec<String>> = (1..=std::env::var("ROWS").ok().and_then(|v| v.parse().ok()).unwrap_or(70))
+            .map(|i| vec![format!("{i}."), format!("Šišanje žensko s pranjem i fenom — dulja kosa varijanta {i}"), "1 kom".into(), "28,00".into(), "28,00".into(), "0%".into(), "28,00".into()])
+            .collect();
+        let doc = PdfDoc {
+            title: "Račun broj 1234/ILI/4".into(),
+            logo: company_logo("47523637355"),
+            issuer: vec!["Studio Marcela d.o.o.".into(), "Ilica 49, 10000 Zagreb".into(), "OIB: 47523637355   Tel: 092 1826 736".into()],
+            legal,
+            meta: vec![
+                ("Datum izdavanja".into(), "06.10.2026. 10:12".into()),
+                ("Način plaćanja".into(), "Kartica".into()),
+                ("Račun izdao".into(), "Ana Anić".into()),
+                ("Datum isporuke".into(), "06.10.2026.".into()),
+            ],
+            party_label: "Kupac".into(),
+            party: vec!["Iva Ivić".into()],
+            columns: cols(true),
+            rows,
+            totals: vec![("Ukupno bez PDV-a".into(), "1.960,00 €".into()), ("PDV 25%".into(), "490,00 €".into()), ("Ukupno".into(), "2.450,00 €".into())],
+            fiscal: Some(FiscalBlock { jir: "1b2c3d4e-5f60-7182-93a4-b5c6d7e8f901".into(), zki: "a1b2c3d4e5f60718293a4b5c6d7e8f90".into(), qr_url: "https://porezna.gov.hr/rn?jir=1b2c3d4e-5f60-7182-93a4-b5c6d7e8f901&datv=20261006_1012&izn=245000".into() }),
+            ..Default::default()
+        };
+        let bytes = render(&doc).expect("render");
+        std::fs::write("target/invoice-sample-long.pdf", &bytes).unwrap();
+
+        // 3. Non-VAT obrt (Nimbus): plain columns, note, barcode.
+        let doc = PdfDoc {
+            title: "Račun broj 6-2026-1".into(),
+            logo: company_logo("69870660591"),
+            issuer: vec!["Nimbus Development, vl. Marko Pezo".into(), "Put Grbića Ograda 5, 23233 Privlaka".into(), "OIB: 69870660591   Tel: 092 1826 736".into()],
+            legal: vec!["Upravni odjel za gospodarstvo i turizam, Zadar · MBS: 98661418".into(), "IBAN: HR2623600001103089625 (Zagrebačka banka d.d., Zagreb)".into()],
+            meta: vec![
+                ("Datum izdavanja".into(), "07.09.2026. 08:10".into()),
+                ("Način plaćanja".into(), "Transakcijski račun".into()),
+                ("Račun izdao".into(), "Marko Pezo".into()),
+                ("Datum isporuke".into(), "07.09.2026.".into()),
+                ("Datum dospijeća".into(), "07.10.2026.".into()),
+            ],
+            party_label: "Kupac".into(),
+            party: vec!["Sweet&Simple d.o.o.".into(), "Ulica 1, 10000 Zagreb".into(), "OIB: 12345678901".into()],
+            columns: cols(false),
+            rows: vec![vec!["1.".into(), "Rad na projektu Kybermart (1h)".into(), "100 kom".into(), "35,00".into(), "3.500,00".into(), "0%".into(), "3.500,00".into()]],
+            totals: vec![("Ukupno".into(), "3.500,00 €".into())],
+            note: "Obveznik nije u sustavu PDV-a, PDV nije obračunat temeljem čl. 90. st. 2. Zakona o PDV-u. ".into(),
+            payment_barcode: Some(slip("3.500,00", "6-2026-1")),
+            ..Default::default()
+        };
+        let bytes = render(&doc).expect("render");
+        std::fs::write("target/invoice-sample-nimbus.pdf", &bytes).unwrap();
+    }
 }

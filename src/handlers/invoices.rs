@@ -75,6 +75,9 @@ pub struct ListQuery {
     pub page: i64,
     #[serde(default, deserialize_with = "super::empty_as_none")]
     pub customer: Option<i64>,
+    /// Explicit office (reports page export); needs report rights.
+    #[serde(default, deserialize_with = "super::empty_as_none")]
+    pub office: Option<i64>,
 }
 
 fn fiscal_badge(zki: &Option<String>, jir: &Option<String>, reversal: &Option<i64>) -> &'static str {
@@ -98,6 +101,8 @@ struct ListFilters {
     fiscal: String,
     all: bool,
     customer: i64,
+    /// Office the list is scoped to when `all` is false.
+    office: i64,
 }
 
 const LIST_WHERE: &str = "
@@ -129,6 +134,7 @@ fn filters(s: &Session, q: ListQuery) -> ListFilters {
         "pending" | "storno" | "ok" | "tip" => q.fiscal,
         _ => String::new(),
     };
+    let office = q.office.filter(|o| *o > 0 && s.role.can_view_reports());
     ListFilters {
         from,
         to,
@@ -136,8 +142,9 @@ fn filters(s: &Session, q: ListQuery) -> ListFilters {
         pay,
         user: q.user.unwrap_or(0),
         fiscal,
-        all: (q.all_offices || q.customer.is_some()) && s.role.can_view_reports(),
+        all: (q.all_offices || q.customer.is_some()) && s.role.can_view_reports() && office.is_none(),
         customer: q.customer.unwrap_or(0),
+        office: office.unwrap_or(s.office_id),
     }
 }
 
@@ -150,7 +157,7 @@ async fn fetch_rows(state: &AppState, s: &Session, f: &ListFilters, limit: i64, 
                 EXISTS (SELECT 1 FROM invoices r WHERE r.reversal_of = i.id) AS reversed
          {LIST_WHERE} ORDER BY i.id DESC LIMIT $10 OFFSET $11"
     ))
-    .bind(s.brand_id).bind(f.all).bind(s.office_id).bind(&f.from).bind(&f.to)
+    .bind(s.brand_id).bind(f.all).bind(f.office).bind(&f.from).bind(&f.to)
     .bind(&f.q).bind(&f.pay).bind(f.user).bind(&f.fiscal).bind(limit).bind(offset).bind(f.customer)
     .fetch_all(&state.pool)
     .await?;
@@ -193,7 +200,7 @@ pub async fn list(
                     SUM(i.total) FILTER (WHERE i.reversal_of IS NOT NULL)
              {LIST_WHERE}"
         ))
-        .bind(s.brand_id).bind(f.all).bind(s.office_id).bind(&f.from).bind(&f.to)
+        .bind(s.brand_id).bind(f.all).bind(f.office).bind(&f.from).bind(&f.to)
         .bind(&f.q).bind(&f.pay).bind(f.user).bind(&f.fiscal).bind(0i64).bind(0i64).bind(f.customer)
         .fetch_one(&state.pool)
         .await?;
@@ -352,6 +359,12 @@ struct DetailPage {
     can_storno: bool,
     can_attach: bool,
     items: Vec<(String, String, String, String)>, // name, qty, price, total
+    /// "PDV 25%" row for legacy wshp fakture whose lines are net ("" = none).
+    vat_row: (String, String),
+    /// Datum isporuke as ISO (input value) and display; "" = same as issue date.
+    delivery_iso: String,
+    delivery_display: String,
+    can_edit_delivery: bool,
     receipt_html: String,
     print_html: String,
 }
@@ -391,6 +404,7 @@ pub async fn detail(
         tendered: Option<Decimal>,
         fiscalized_at: Option<DateTime<Utc>>,
         is_b2b: bool,
+        delivery_date: Option<chrono::NaiveDate>,
     }
     let row: Option<Row> = sqlx::query_as(
         "SELECT i.display_number AS num, i.issued_at AS at, i.payment_method AS pay, i.total, c.name AS cust,
@@ -398,7 +412,7 @@ pub async fn detail(
                 u.display_name AS oper, o.name AS office, i.zki, i.jir, i.fiscal_error AS ferr,
                 i.reversal_of AS rev, orig.display_number AS rev_num, by.id AS by_id, by.display_number AS by_num,
                 i.buyer_ref, i.voucher_amount, i.tip_amount AS tip, i.tip_method, i.tip_fiscalized_at, i.tip_error,
-                i.tip_added_at, cx.fiscal_env, i.tendered, i.fiscalized_at, i.is_b2b
+                i.tip_added_at, cx.fiscal_env, i.tendered, i.fiscalized_at, i.is_b2b, i.delivery_date
          FROM invoices i
          LEFT JOIN customers c ON c.id = i.customer_id
          JOIN users u ON u.id = i.user_id
@@ -421,11 +435,21 @@ pub async fn detail(
     .fetch_all(&state.pool)
     .await?;
 
+    // Legacy wshp fakture store net lines and a gross total (POS sales are
+    // gross, total ≤ Σ lines) — show the PDV that bridges the two.
+    let items_sum: Decimal = items.iter().map(|i| i.3).sum();
+    let vat_row = if r.total > items_sum * Decimal::new(11, 1) && !items_sum.is_zero() {
+        ("Ukupno bez PDV-a / PDV".to_string(), format!("{} € / {} €", eur(items_sum), eur(r.total - items_sum)))
+    } else {
+        (String::new(), String::new())
+    };
+
     let receipt_html = render_receipt(&state, id).await?;
     let print_html = super::print::buttons_for_invoice(&state, &s, id, false).await?;
     let fiscal = fiscal_badge(&r.zki, &r.jir, &r.rev);
     let due = r.total - r.voucher_amount + r.tip;
     let is_storno = r.rev.is_some();
+    let can_edit_delivery = r.pay == PaymentMethod::Transfer && !is_storno && s.role.can_sell();
     let reversed = r.by_id.is_some();
     let tip_print_html = if r.tip.is_zero() {
         String::new()
@@ -471,6 +495,10 @@ pub async fn detail(
         is_transfer: r.pay == PaymentMethod::Transfer,
         storno_of: r.rev.zip(r.rev_num),
         storno_by: r.by_id.zip(r.by_num),
+        vat_row,
+        delivery_iso: r.delivery_date.map(|d| d.to_string()).unwrap_or_default(),
+        delivery_display: r.delivery_date.map(|d| d.format("%d.%m.%Y.").to_string()).unwrap_or_default(),
+        can_edit_delivery,
         items: items
             .into_iter()
             .map(|(n, q, p, t)| (n, q.normalize().to_string(), eur(p), eur(t)))
@@ -525,6 +553,44 @@ pub async fn set_customer(
         .bind(f.customer_id)
         .execute(&state.pool)
         .await?;
+    Ok(super::hx_redirect(&format!("/invoices/{id}")))
+}
+
+#[derive(Deserialize)]
+pub struct DeliveryForm {
+    #[serde(default)]
+    pub delivery_date: String,
+}
+
+/// Set / clear datum isporuke after issue (transfer invoices). Not part of
+/// the fiscal message; the PDF and a not-yet-sent eRačun pick it up.
+pub async fn set_delivery_date(
+    State(state): State<AppState>,
+    s: Session,
+    Path(id): Path<i64>,
+    axum::Form(f): axum::Form<DeliveryForm>,
+) -> AppResult<axum::response::Response> {
+    s.require(s.role.can_sell())?;
+    let date = match f.delivery_date.trim() {
+        "" => None,
+        v => Some(
+            chrono::NaiveDate::parse_from_str(v, "%Y-%m-%d")
+                .map_err(|_| AppError::Bad("Neispravan datum isporuke.".into()))?,
+        ),
+    };
+    let n = sqlx::query(
+        "UPDATE invoices i SET delivery_date = $2 FROM companies cx
+         WHERE i.id = $1 AND cx.id = i.company_id AND cx.brand_id = $3 AND i.reversal_of IS NULL",
+    )
+    .bind(id)
+    .bind(date)
+    .bind(s.brand_id)
+    .execute(&state.pool)
+    .await?
+    .rows_affected();
+    if n == 0 {
+        return Err(AppError::NotFound);
+    }
     Ok(super::hx_redirect(&format!("/invoices/{id}")))
 }
 
@@ -622,6 +688,9 @@ pub struct Receipt {
     pub customer_addr: String,
     pub customer_oib: String,
     pub customer_card: String,
+    /// Predujam: "RAČUN ZA PREDUJAM" header line when a deposit was sold on
+    /// this receipt; "" otherwise (a deduction is visible from its line name).
+    pub deposit_note: String,
 }
 
 /// Load receipt data for an invoice (shared by the HTML and ESC/POS renderers).
@@ -678,6 +747,14 @@ pub async fn load_receipt(state: &AppState, invoice_id: i64) -> AppResult<Receip
         super::vouchers::receipt_vouchers(&state.pool, invoice_id).await?
     };
     let has_voucher = !vouchers.is_empty();
+    let deposit_note = match super::deposits::sold_on_invoice(&state.pool, invoice_id).await? {
+        Some(sum) if !sum.is_zero() => format!(
+            "RAČUN ZA PREDUJAM {} € — odbija se na računu za uslugu (vrijedi {} dana).",
+            eur(sum),
+            super::deposits::DEFAULT_VALID_DAYS
+        ),
+        _ => String::new(),
+    };
     // Cash due after the voucher — Uplaćeno/Povrat relate to this, not to the
     // total — plus the tip, which follows the remainder's payment method.
     let due = total - voucher_amount + tip;
@@ -760,6 +837,7 @@ pub async fn load_receipt(state: &AppState, invoice_id: i64) -> AppResult<Receip
         voucher_lines: vouchers.into_iter().map(|v| (v.label, v.amount, v.rest)).collect(),
         rest_label: if has_voucher && !due.is_zero() { pay.label().to_string() } else { String::new() },
         rest_amount: if has_voucher && !due.is_zero() { eur(due) } else { String::new() },
+        deposit_note,
         customer_name: cust_name.unwrap_or_default(),
         customer_addr: cust_addr.unwrap_or_default(),
         customer_oib: cust_oib.map(|v| v.trim().to_string()).unwrap_or_default(),
@@ -1018,6 +1096,9 @@ pub async fn storno(
     }
 
     let mut tx = state.pool.begin().await?;
+    // Predujam: a deposit receipt's storno refunds the deposit (refused once
+    // used); a service receipt's storno reopens the deposit it deducted.
+    super::deposits::on_storno_in_tx(&mut tx, &s, id).await?;
     let year = Utc::now().with_timezone(&Zagreb).format("%Y").to_string().parse::<i32>().unwrap();
     let (number,): (i32,) = sqlx::query_as(
         "INSERT INTO invoice_counters (register_id, year, last_number) VALUES ($1, $2, 1)
@@ -1209,11 +1290,13 @@ pub async fn invoice_pdf(state: &AppState, brand_id: i64, id: i64) -> AppResult<
         bank: String,
         slip_flag: bool,
         voucher_amount: Decimal,
+        phone: String,
+        delivery_date: Option<chrono::NaiveDate>,
     }
     let head: Option<Head> = sqlx::query_as(
         "SELECT co.name AS co_name, co.address AS co_street, co.city AS co_city, co.oib AS co_oib,
-                co.iban AS co_iban, co.court, co.mbs, co.capital, co.board, co.bank,
-                co.pdf_payment_slip AS slip_flag, i.voucher_amount,
+                co.iban AS co_iban, co.court, co.mbs, co.capital, co.board, co.bank, co.phone,
+                co.pdf_payment_slip AS slip_flag, i.voucher_amount, i.delivery_date,
                 i.display_number AS num,
                 i.issued_at AS at, i.payment_method AS pay, i.total, i.discount_total AS disc,
                 i.zki, i.jir, u.display_name AS oper, co.vat_liable, i.is_b2b,
@@ -1228,15 +1311,15 @@ pub async fn invoice_pdf(state: &AppState, brand_id: i64, id: i64) -> AppResult<
     .bind(brand_id)
     .fetch_optional(&state.pool)
     .await?;
-    let Some(Head { co_name, co_street, co_city, co_oib, co_iban, num, at, pay, total, disc, zki, jir, oper, vat_liable, is_b2b, cust, cust_oib, cust_addr, buyer_ref, court, mbs, capital, board, bank, slip_flag, voucher_amount }) = head
+    let Some(Head { co_name, co_street, co_city, co_oib, co_iban, num, at, pay, total, disc, zki, jir, oper, vat_liable, is_b2b, cust, cust_oib, cust_addr, buyer_ref, court, mbs, capital, board, bank, slip_flag, voucher_amount, phone, delivery_date }) = head
     else {
         return Err(AppError::NotFound);
     };
     let co_addr = format!("{co_street}, {co_city}");
     let vouchers = if voucher_amount.is_zero() { vec![] } else { super::vouchers::receipt_vouchers(&state.pool, id).await? };
 
-    let items: Vec<(String, String, Decimal, Decimal, Decimal, Decimal)> = sqlx::query_as(
-        "SELECT ii.name, COALESCE(p.unit, 'kom'), ii.quantity, ii.unit_price, ii.vat_rate, ii.line_total
+    let items: Vec<(String, String, Decimal, Decimal, Decimal, Decimal, Decimal)> = sqlx::query_as(
+        "SELECT ii.name, COALESCE(p.unit, 'kom'), ii.quantity, ii.unit_price, ii.vat_rate, ii.line_total, ii.discount_pct
          FROM invoice_items ii LEFT JOIN products p ON p.id = ii.product_id
          WHERE ii.invoice_id = $1 ORDER BY ii.id",
     )
@@ -1244,11 +1327,17 @@ pub async fn invoice_pdf(state: &AppState, brand_id: i64, id: i64) -> AppResult<
     .fetch_all(&state.pool)
     .await?;
 
+    let issued = at.with_timezone(&Zagreb);
     let mut meta = vec![
-        ("Datum izdavanja".to_string(), at.with_timezone(&Zagreb).format("%d.%m.%Y %H:%M:%S").to_string()),
-        ("Operater".to_string(), oper),
+        ("Datum izdavanja".to_string(), issued.format("%d.%m.%Y. %H:%M").to_string()),
         ("Način plaćanja".to_string(), if vouchers.is_empty() { pay.label().to_string() } else { "Ostalo (poklon bon)".to_string() }),
+        ("Račun izdao".to_string(), oper),
+        ("Datum isporuke".to_string(), delivery_date.unwrap_or(issued.date_naive()).format("%d.%m.%Y.").to_string()),
     ];
+    if pay == PaymentMethod::Transfer {
+        // Rok plaćanja as on the wshp faktura — same term as the eRačun DueDate.
+        meta.push(("Datum dospijeća".to_string(), (issued + chrono::Duration::days(crate::einvoice::TRANSFER_TERM_DAYS)).format("%d.%m.%Y.").to_string()));
+    }
     for v in &vouchers {
         meta.push((v.label.clone(), format!("{} € (preostalo {} €)", v.amount, v.rest)));
     }
@@ -1258,12 +1347,6 @@ pub async fn invoice_pdf(state: &AppState, brand_id: i64, id: i64) -> AppResult<
     if let Some(r) = buyer_ref.as_deref().map(str::trim).filter(|r| !r.is_empty()) {
         meta.push(("Narudžba kupca".to_string(), r.to_string()));
     }
-    if pay == PaymentMethod::Transfer {
-        if let Some(iban) = co_iban.as_deref().filter(|i| !i.trim().is_empty()) {
-            meta.push(("IBAN za uplatu".to_string(), iban.trim().to_string()));
-        }
-    }
-
     // Bill-to block, top right (name, address, OIB).
     let mut party = vec![];
     if let Some(c) = &cust {
@@ -1302,49 +1385,75 @@ pub async fn invoice_pdf(state: &AppState, brand_id: i64, id: i64) -> AppResult<
     let legal: Vec<String> =
         [l1, l2].into_iter().filter(|l| !l.is_empty()).map(|l| l.join(" · ")).collect();
 
+    // Two line conventions share the table: POS sales carry gross unit
+    // prices (total = Σ lines − popust), some legacy wshp fakture carry net
+    // ones (total = Σ lines × 1,25). Legacy gross-line fakture also drift
+    // from the item sum by a few cents of rounding, so only a gap of VAT
+    // size (> 10 %) marks the lines as already "bez PDV".
+    let items_sum: Decimal = items.iter().map(|i| i.5).sum();
+    let lines_net = vat_liable && total > items_sum * Decimal::new(11, 1);
+    let net_cols = vat_liable;
+    // Net unit/line for a gross line (POS sale of a VAT company).
+    let to_net = |v: Decimal, rate: Decimal| -> Decimal {
+        if lines_net || !vat_liable { v } else { round2(v / (Decimal::ONE + rate / Decimal::from(100))) }
+    };
     let rows = items
         .iter()
         .enumerate()
-        .map(|(i, (name, unit, qty, price, vat, line))| {
+        .map(|(i, (name, unit, qty, price, vat, line, disc_pct))| {
+            let unit_net = to_net(*price, *vat);
+            let value = round2(unit_net * qty);
             vec![
                 format!("{}.", i + 1),
                 name.clone(),
-                unit.clone(),
-                qty.normalize().to_string(),
-                format!("{} €", eur(*price)),
-                format!("{}%", vat.normalize()),
-                format!("{} €", eur(*line)),
+                format!("{} {}", qty.normalize(), unit),
+                eur(unit_net),
+                eur(value),
+                format!("{}%", disc_pct.normalize()),
+                eur(to_net(*line, *vat)),
             ]
         })
         .collect();
 
     // VAT recap over the charged total (same math as the fiscal message).
-    let items_sum: Decimal = items.iter().map(|i| i.5).sum();
     let factor = if items_sum.is_zero() { Decimal::ONE } else { total / items_sum };
     let mut by_rate: Vec<(Decimal, Decimal)> = vec![];
-    for (_, _, _, _, vat, line) in &items {
+    for (_, _, _, _, vat, line, _) in &items {
         match by_rate.iter_mut().find(|(r, _)| r == vat) {
             Some((_, g)) => *g += *line,
             None => by_rate.push((*vat, *line)),
         }
     }
     let mut totals = vec![];
-    if disc > Decimal::ZERO {
+    if vat_liable {
+        if lines_net {
+            // Lines are net: base = item sum, PDV = the rest of the total.
+            totals.push(("Ukupno bez PDV-a".to_string(), format!("{} €", eur(items_sum))));
+            let rate = by_rate.first().map(|(r, _)| *r).unwrap_or(Decimal::from(25));
+            totals.push((format!("PDV {}%", rate.normalize()), format!("{} €", eur(total - items_sum))));
+        } else {
+            if disc > Decimal::ZERO {
+                totals.push(("Popust".to_string(), format!("−{} €", eur(to_net(disc, by_rate.first().map(|(r, _)| *r).unwrap_or(Decimal::from(25)))))));
+            }
+            let mut base_sum = Decimal::ZERO;
+            let mut vat_rows = vec![];
+            for (rate, gross) in &by_rate {
+                let charged = round2(gross * factor);
+                let (base, vat) = vat_split(charged, *rate);
+                base_sum += base;
+                vat_rows.push((format!("PDV {}%", rate.normalize()), format!("{} €", eur(vat))));
+            }
+            totals.push(("Ukupno bez PDV-a".to_string(), format!("{} €", eur(base_sum))));
+            totals.extend(vat_rows);
+        }
+    } else if disc > Decimal::ZERO {
         totals.push(("Popust".to_string(), format!("−{} €", eur(disc))));
     }
-    if vat_liable {
-        for (rate, gross) in by_rate {
-            let charged = round2(gross * factor);
-            let (base, vat) = vat_split(charged, rate);
-            totals.push((format!("Osnovica {}%", rate.normalize()), format!("{} €", eur(base))));
-            totals.push((format!("PDV {}%", rate.normalize()), format!("{} €", eur(vat))));
-        }
-    }
-    totals.push(("UKUPNO".to_string(), format!("{} €", eur(total))));
+    totals.push(("Ukupno".to_string(), format!("{} €", eur(total))));
 
     let mut note = String::new();
     if !vat_liable {
-        note.push_str("Porezni obveznik nije u sustavu PDV-a (čl. 90. st. 2. Zakona o PDV-u). ");
+        note.push_str("Obveznik nije u sustavu PDV-a, PDV nije obračunat temeljem čl. 90. st. 2. Zakona o PDV-u. ");
     }
     if is_b2b {
         note.push_str("Račun se fiskalizira kao eRačun (Fiskalizacija 2.0). ");
@@ -1360,9 +1469,10 @@ pub async fn invoice_pdf(state: &AppState, brand_id: i64, id: i64) -> AppResult<
             qr_url: crate::fiscal::qr_url(jir.as_deref(), z, at, total),
         });
 
-    // HUB3A payment slip at the bottom of the invoice — opt-in per company
-    // (the slip is always available as a standalone 1/3-A4 print).
-    let payment = if pay == PaymentMethod::Transfer && slip_flag {
+    // Transfer invoices always carry the HUB3 PDF417 code at the page bottom
+    // (the wshp layout); the full HUB3A slip replaces it when the company
+    // opted in (the slip is also available as a standalone 1/3-A4 print).
+    let slip = if pay == PaymentMethod::Transfer {
         co_iban
             .as_deref()
             .map(str::trim)
@@ -1371,11 +1481,19 @@ pub async fn invoice_pdf(state: &AppState, brand_id: i64, id: i64) -> AppResult<
     } else {
         None
     };
+    let (payment, payment_barcode) = if slip_flag { (slip, None) } else { (None, slip) };
+
+    let mut issuer = vec![co_name.clone(), co_addr];
+    let mut ids = format!("OIB: {}", co_oib.trim());
+    if !phone.trim().is_empty() {
+        ids.push_str(&format!("   Tel: {}", phone.trim()));
+    }
+    issuer.push(ids);
 
     use crate::pdf::{Col, PdfDoc};
     let bytes = crate::pdf::render(&PdfDoc {
-        title: format!("Račun {num}"),
-        issuer: vec![co_name, co_addr, format!("OIB: {}", co_oib.trim())],
+        title: format!("Račun broj {num}"),
+        issuer,
         legal,
         meta,
         party_label: "Kupac".to_string(),
@@ -1383,11 +1501,11 @@ pub async fn invoice_pdf(state: &AppState, brand_id: i64, id: i64) -> AppResult<
         columns: vec![
             Col { header: "R.br.", weight: 2, right: false },
             Col { header: "Naziv", weight: 11, right: false },
-            Col { header: "JM", weight: 2, right: false },
-            Col { header: "Kol.", weight: 2, right: true },
-            Col { header: "Cijena", weight: 3, right: true },
-            Col { header: "PDV", weight: 2, right: true },
-            Col { header: "Iznos", weight: 3, right: true },
+            Col { header: "Kol.", weight: 3, right: true },
+            Col { header: if net_cols { "Cijena bez PDV" } else { "Cijena" }, weight: 4, right: true },
+            Col { header: if net_cols { "Vrijednost bez PDV" } else { "Vrijednost" }, weight: 4, right: true },
+            Col { header: "Popust", weight: 3, right: true },
+            Col { header: if net_cols { "Iznos bez PDV" } else { "Iznos" }, weight: 4, right: true },
         ],
         rows,
         totals,
@@ -1396,6 +1514,8 @@ pub async fn invoice_pdf(state: &AppState, brand_id: i64, id: i64) -> AppResult<
         signatures: vec![],
         payment,
         qr: None,
+        logo: crate::pdf::company_logo(&co_oib),
+        payment_barcode,
     })?;
     Ok((format!("racun-{}.pdf", num.replace('/', "-")), bytes))
 }
@@ -1700,16 +1820,16 @@ pub async fn send_einvoice_core(state: &AppState, id: i64) -> AppResult<()> {
 }
 
 async fn send_einvoice_inner(state: &AppState, id: i64) -> AppResult<()> {
-    let head: Option<(String, DateTime<Utc>, Decimal, PaymentMethod, Option<i64>, i64, Option<i64>, Option<String>)> =
+    let head: Option<(String, DateTime<Utc>, Decimal, PaymentMethod, Option<i64>, i64, Option<i64>, Option<String>, Option<chrono::NaiveDate>)> =
         sqlx::query_as(
             "SELECT i.display_number, i.issued_at, i.total, i.payment_method, i.reversal_of,
-                    i.company_id, i.einvoice_id, i.buyer_ref
+                    i.company_id, i.einvoice_id, i.buyer_ref, i.delivery_date
              FROM invoices i WHERE i.id = $1",
         )
         .bind(id)
         .fetch_optional(&state.pool)
         .await?;
-    let Some((number, issued_at, total, payment, reversal_of, company_id, already, buyer_ref)) = head else {
+    let Some((number, issued_at, total, payment, reversal_of, company_id, already, buyer_ref, delivery_date)) = head else {
         return Err(AppError::NotFound);
     };
     let (co_name, co_oib, co_addr, co_city, co_iban, vat_liable): (String, String, String, String, Option<String>, bool) =
@@ -1831,6 +1951,7 @@ async fn send_einvoice_inner(state: &AppState, id: i64) -> AppResult<()> {
         issued_at,
         reference,
         buyer_ref,
+        delivery_date,
         supplier: crate::einvoice::DocParty {
             name: co_name,
             oib: Some(co_oib.trim().to_string()),

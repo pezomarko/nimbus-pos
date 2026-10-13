@@ -531,7 +531,9 @@ img.product-thumb { background: #fff; }
 .cart-line { display: flex; align-items: center; gap: .5rem; padding: .35rem 0; border-bottom: 1px solid var(--border); font-size: .93rem; }
 .cart-line .n { flex: 1; min-width: 0; font-weight: 500; line-height: 1.25; }
 .cart-line .qty { display: flex; align-items: center; gap: .15rem; }
-.cart-line .qty .qv { min-width: 1.7rem; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
+.cart-line .qty .qv { width: 3.2rem; min-width: 0; padding: 0 .2rem; height: 36px; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums;
+  border: 1px solid transparent; border-radius: 8px; background: transparent; color: inherit; font: inherit; font-weight: 700; }
+.cart-line .qty .qv:hover, .cart-line .qty .qv:focus { border-color: var(--border); background: var(--surface); outline: none; }
 /* The most-tapped controls on the POS — full finger size. */
 .cart-line .qty button {
   width: 42px; height: 42px; border-radius: 10px; border: 1px solid var(--border);

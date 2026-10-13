@@ -93,6 +93,10 @@ pub struct CartLine {
     pub vat_rate: Decimal,
     pub qty: Decimal,
     pub is_service: bool,
+    /// Predujam (deposit) being taken: a temporary line (negative id) that
+    /// checkout turns into a `deposits` row bound to the cart's customer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deposit: bool,
 }
 
 impl CartLine {

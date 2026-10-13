@@ -10,6 +10,8 @@
 <a class="{{ cls }}{% if active == "customers" %} active{% endif %}" href="/customers"><svg class="ic"><use href="#i-users"/></svg><span class="nav-label">Kupci</span></a>
 {% if s.role.can_sell() || s.role.can_view_reports() %}
 <a class="{{ cls }}{% if active == "vouchers" %} active{% endif %}" href="/bonovi"><svg class="ic"><use href="#i-gift"/></svg><span class="nav-label">Poklon bonovi</span></a>
+<a class="{{ cls }}{% if active == "deposits" %} active{% endif %}" href="/predujmovi"><svg class="ic"><use href="#i-banknote"/></svg><span class="nav-label">Predujmovi</span></a>
+<a class="{{ cls }}{% if active == "service" %} active{% endif %}" href="/reklamacije"><svg class="ic"><use href="#i-refresh"/></svg><span class="nav-label">Reklamacije</span></a>
 {% endif %}
 <div class="nav-group">Roba</div>
 {% if s.role.can_manage_catalog() %}

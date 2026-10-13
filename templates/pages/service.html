@@ -1,0 +1,61 @@
+{% extends "shell.html" %}
+{% block title %}Reklamacije — Nimbus POS{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><h1>Reklamacije i servis</h1><div class="sub">{{ n_open }} {% if n_open == 1 %}otvorena{% else %}otvorenih{% endif %} · svi saloni</div></div>
+  <div class="actions">
+    {% if s.role.can_sell() %}
+    <button class="btn" type="button" onclick="document.getElementById('new-ticket-dlg').showModal()"><svg class="ic"><use href="#i-plus"/></svg> Zaprimi uređaj</button>
+    {% endif %}
+  </div>
+</div>
+<p class="muted">Uređaj kupljen u bilo kojem našem salonu zaprima se ovdje. Kupac dobiva potpisanu potvrdu, a odgovor na reklamaciju dajemo u roku od 15 dana.</p>
+<div class="card table-wrap">
+  <table class="data rows-link">
+    <thead><tr><th>Broj</th><th>Datum</th><th>Salon</th><th>Uređaj</th><th>Kupac</th><th>Status</th></tr></thead>
+    <tbody>
+      {% for r in rows %}
+      <tr class="clickable" onclick="if(!event.target.closest('a'))location.href='/reklamacije/{{ r.id }}'">
+        <td><a href="/reklamacije/{{ r.id }}"><strong>{{ r.number }}</strong></a></td>
+        <td>{{ r.created }}</td>
+        <td>{{ r.office }}</td>
+        <td>{{ r.product }}</td>
+        <td>{{ r.customer }}</td>
+        <td>{% if r.late %}<span class="badge warn">otvorena · rok istekao</span>{% else if r.open %}<span class="badge info">otvorena</span>{% else %}<span class="badge ok">zatvorena</span> <span class="muted">{{ r.outcome }}</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+      {% if rows.is_empty() %}<tr><td colspan="6"><div class="empty"><svg class="ic"><use href="#i-clipboard"/></svg><strong>Nema reklamacija</strong>Kad kupac donese uređaj, zaprimite ga gumbom „Zaprimi uređaj”.</div></td></tr>{% endif %}
+    </tbody>
+  </table>
+</div>
+
+<dialog id="new-ticket-dlg" class="dlg-dismiss ctx-dlg dlg-wide">
+  <div class="dlg-head"><h3>Zaprimi uređaj</h3></div>
+  <button class="dlg-close" type="button" onclick="this.closest('dialog').close()" aria-label="Zatvori">×</button>
+  <form class="dlg-body" method="post" action="/reklamacije" tabindex="-1" hx-boost="false">
+    <div class="form-row">
+      <label class="field"><span>Uređaj *</span><input name="product_name" list="ticket-products" required autofocus autocomplete="off"></label>
+      <label class="field"><span>Serijski broj <span class="muted">(s naljepnice)</span></span><input name="serial_no" autocomplete="off"></label>
+    </div>
+    <datalist id="ticket-products">{% for p in products %}<option value="{{ p }}">{% endfor %}</datalist>
+    <div class="form-row">
+      <label class="field"><span>Račun <span class="muted">(broj i salon kupnje)</span></span><input name="receipt_ref" autocomplete="off"></label>
+      <label class="field"><span>Datum kupnje</span><input type="date" name="purchased_on"></label>
+    </div>
+    <div class="form-row">
+      <label class="field"><span>Kupac *</span><input name="customer_name" required autocomplete="off"></label>
+      <label class="field"><span>Telefon</span><input name="customer_phone" inputmode="tel" autocomplete="off"></label>
+    </div>
+    <label class="field"><span>E-mail</span><input type="email" name="customer_email" autocomplete="off"></label>
+    <label class="field"><span>Opis kvara *</span><textarea name="fault" rows="2" required></textarea></label>
+    <label class="field"><span>Stanje i pribor <span class="muted">(oštećenja, nastavci, kutija)</span></span><textarea name="condition" rows="2"></textarea></label>
+    <div class="check-list">
+      <label class="check"><input type="checkbox" name="swapped" value="true"> Kupcu je odmah izdan novi uređaj (reklamacija se zatvara)</label>
+    </div>
+    <div style="display:flex;gap:.5rem;justify-content:flex-end">
+      <button class="btn secondary" type="button" onclick="this.closest('dialog').close()">Odustani</button>
+      <button class="btn" type="submit">Spremi i ispiši potvrdu</button>
+    </div>
+  </form>
+</dialog>
+{% endblock %}
