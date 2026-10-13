@@ -1560,6 +1560,71 @@ pub async fn checkout(
     render_done(&state, &s, invoice_id, partner.is_none()).await
 }
 
+// ---------- kasa opened from booking ----------
+
+#[derive(Deserialize, Default)]
+pub struct KupacQuery {
+    #[serde(default)]
+    pub uuid: String,
+    #[serde(default)]
+    pub phone: String,
+    #[serde(default)]
+    pub name: String,
+}
+
+/// `GET /pos/kupac?uuid=…&phone=…&name=…` — the „Naplati” link in the booking
+/// appointment popup: find the customer (booking user uuid, then phone),
+/// create them when unknown but named, and open the till with them selected
+/// so loyalty, bonovi and an open predujam apply by themselves.
+pub async fn kupac(
+    State(state): State<AppState>,
+    s: Session,
+    Query(q): Query<KupacQuery>,
+) -> AppResult<axum::response::Redirect> {
+    s.require(s.role.can_sell())?;
+    let uuid = q.uuid.trim();
+    let phone = q.phone.trim();
+    let name = q.name.trim();
+    let mut id: Option<i64> = None;
+    if !uuid.is_empty() {
+        id = sqlx::query_as::<_, (i64,)>("SELECT id FROM customers WHERE brand_id = $1 AND active AND user_uuid = $2 LIMIT 1")
+            .bind(s.brand_id)
+            .bind(uuid)
+            .fetch_optional(&state.pool)
+            .await?
+            .map(|(i,)| i);
+    }
+    if id.is_none() && phone.len() >= 6 {
+        id = sqlx::query_as::<_, (i64,)>(
+            "SELECT id FROM customers WHERE brand_id = $1 AND active
+               AND regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') = regexp_replace($2, '[^0-9]', '', 'g')
+             ORDER BY loyalty_member DESC, id LIMIT 1",
+        )
+        .bind(s.brand_id)
+        .bind(phone)
+        .fetch_optional(&state.pool)
+        .await?
+        .map(|(i,)| i);
+    }
+    if id.is_none() && !name.is_empty() {
+        let (new_id,): (i64,) = sqlx::query_as(
+            "INSERT INTO customers (brand_id, name, phone, user_uuid)
+             VALUES ($1, $2, NULLIF($3, ''), COALESCE(NULLIF($4, ''), gen_random_uuid()::text)) RETURNING id",
+        )
+        .bind(s.brand_id)
+        .bind(name)
+        .bind(phone)
+        .bind(uuid)
+        .fetch_one(&state.pool)
+        .await?;
+        id = Some(new_id);
+    }
+    Ok(match id {
+        Some(i) => axum::response::Redirect::to(&format!("/pos?customer={i}")),
+        None => axum::response::Redirect::to("/pos"),
+    })
+}
+
 // ---------- fast operator switching ----------
 
 pub struct OperatorRow {

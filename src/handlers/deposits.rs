@@ -101,6 +101,15 @@ pub async fn open_for_customer(pool: &PgPool, brand_id: i64, customer_id: i64) -
         .collect())
 }
 
+/// Same, for the integration API (no brand scoping — the customer id is the key).
+pub async fn open_for_customer_any(pool: &PgPool, customer_id: i64) -> AppResult<Vec<OpenDeposit>> {
+    let (brand_id,): (i64,) = sqlx::query_as("SELECT brand_id FROM customers WHERE id = $1")
+        .bind(customer_id)
+        .fetch_one(pool)
+        .await?;
+    open_for_customer(pool, brand_id, customer_id).await
+}
+
 /// Plan of how open deposits cover a cart total: (deposit, amount used).
 /// Deposits of other companies never apply (the advance was taxed by the
 /// issuing company; only its own receipt may deduct it).

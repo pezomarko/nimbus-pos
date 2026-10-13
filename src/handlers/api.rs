@@ -8,7 +8,7 @@
 //! generated here on first contact when a customer has none.
 
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{FromRequestParts, Path, State};
+use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -507,6 +507,53 @@ pub async fn customer_by_uuid(
         return Err(ApiError::not_found(format!("Customer not found with user UUID: {uuid}")));
     };
     Ok(Json(customer_json(&state.pool, &c).await?))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct DepositsQuery {
+    user_uuid: Option<String>,
+    phone: Option<String>,
+}
+
+/// Open predujmovi (deposits) of a customer, for the booking appointment popup:
+/// `GET /rest/api/loyalty/deposits?userUuid=…&phone=…` → the customer (by uuid,
+/// then phone) and the deposits that a service receipt will deduct. Unknown
+/// customer → `customerId: null`, empty list (not an error).
+pub async fn deposits(
+    State(state): State<AppState>,
+    _k: ApiKey,
+    Query(q): Query<DepositsQuery>,
+) -> ApiResult<Json<Value>> {
+    let mut found: Option<Cust> = None;
+    if let Some(u) = ne(&q.user_uuid) {
+        found = by_uuid(&state.pool, u).await?;
+    }
+    if found.is_none() {
+        if let Some(p) = ne(&q.phone) {
+            found = by_phone(&state.pool, p).await?;
+        }
+    }
+    let Some(c) = found else {
+        return Ok(Json(json!({ "customerId": null, "open": [], "openTotal": "0.00" })));
+    };
+    let open = super::deposits::open_for_customer_any(&state.pool, c.id)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let total: rust_decimal::Decimal = open.iter().map(|d| d.amount).sum();
+    Ok(Json(json!({
+        "customerId": c.id,
+        "customerName": c.name,
+        "openTotal": format!("{total:.2}"),
+        "open": open.iter().map(|d| json!({
+            "id": d.id,
+            "amount": format!("{:.2}", d.amount),
+            "purpose": d.purpose,
+            "receipt": d.receipt,
+            "date": d.date,
+            "company": d.company_name,
+        })).collect::<Vec<_>>(),
+    })))
 }
 
 fn ne(v: &Option<String>) -> Option<&str> {

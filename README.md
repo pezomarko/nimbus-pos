@@ -169,6 +169,11 @@ sized to serve thousands of clients from a single small server.
   stat tile + Predujmovi table. Reports keep both deposit legs out of
   usluge/proizvodi and show „predujmovi: primljeno · odbijeno" under
   Usluge. Deposit receipts carry no discount, bon or partner.
+  **Booking integration:** `GET /rest/api/loyalty/deposits?userUuid=&phone=`
+  (API key) returns the customer's open deposits for the booking appointment
+  popup, and `GET /pos/kupac?uuid=&phone=&name=` (till session) finds or
+  creates the customer and redirects to `/pos?customer=ID` — the popup's
+  „Naplati na kasi" link, so loyalty, bonovi and the predujam apply on their own.
 - **Operator switching** — the device stays logged in; cashiers switch with
   a single tap on their name, so each receipt carries the right operator
   and OIB. Any active user of the brand is available.
