@@ -7,6 +7,11 @@ pub enum AppError {
     NotFound,
     #[error("unauthorized")]
     Unauthorized,
+    /// Not signed in on a page GET: go to the login page and come back here
+    /// afterwards (the „Naplati na kasi” link from the booking lands on a
+    /// signed-out tab when the two PWAs live in different browsers).
+    #[error("login")]
+    Login(String),
     #[error("forbidden")]
     Forbidden,
     #[error("{0}")]
@@ -52,6 +57,18 @@ impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         match &self {
             AppError::Unauthorized => Redirect::to("/login").into_response(),
+            AppError::Login(next) => {
+                // Percent-encode everything outside the unreserved set, so the
+                // path + query survive as a single query value.
+                let mut q = String::with_capacity(next.len() * 3);
+                for b in next.bytes() {
+                    match b {
+                        b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => q.push(b as char),
+                        _ => q.push_str(&format!("%{b:02X}")),
+                    }
+                }
+                Redirect::to(&format!("/login?next={q}")).into_response()
+            }
             AppError::Forbidden => {
                 (StatusCode::FORBIDDEN, Html("<h1>403</h1><p>Nemate ovlasti za ovu radnju.</p>"))
                     .into_response()

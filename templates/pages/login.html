@@ -8,6 +8,7 @@
     <div class="alert err">{{ err }}</div>
     {% endif %}
     <form method="post" action="/login">
+      {% if !next.is_empty() %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
       <label class="field"><span>Korisničko ime</span>
         <input name="username" autocomplete="username" autofocus required>
       </label>

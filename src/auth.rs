@@ -183,14 +183,25 @@ impl FromRequestParts<AppState> for Session {
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
         let jar = CookieJar::from_headers(&parts.headers);
-        let token = jar.get(COOKIE).map(|c| c.value().to_string()).ok_or(AppError::Unauthorized)?;
+        // A plain page GET without a session remembers where it was going.
+        let unauthorized = || {
+            let page = parts.method == axum::http::Method::GET
+                && !parts.headers.contains_key("hx-request")
+                && !parts.uri.path().starts_with("/rest")
+                && !parts.uri.path().starts_with("/api");
+            match parts.uri.path_and_query() {
+                Some(pq) if page && pq.as_str() != "/" => AppError::Login(pq.as_str().to_string()),
+                _ => AppError::Unauthorized,
+            }
+        };
+        let token = jar.get(COOKIE).map(|c| c.value().to_string()).ok_or_else(unauthorized)?;
         let mut s = decode::<Session>(
             &token,
             &DecodingKey::from_secret(state.config.jwt_secret.as_bytes()),
             &Validation::default(),
         )
         .map(|d| d.claims)
-        .map_err(|_| AppError::Unauthorized)?;
+        .map_err(|_| unauthorized())?;
         // Long-lived cookies need a live check: both the signed-in account and
         // the current operator must still be active, and the account's epoch
         // must match (a password change signs every device of it out).
@@ -204,7 +215,7 @@ impl FromRequestParts<AppState> for Session {
         let ok = |id: i64| rows.iter().find(|r| r.0 == id).is_some_and(|r| r.1);
         let epoch_ok = rows.iter().find(|r| r.0 == login_id).is_some_and(|r| r.2 == s.epoch);
         if !(ok(s.sub) && ok(login_id) && epoch_ok) {
-            return Err(AppError::Unauthorized);
+            return Err(unauthorized());
         }
         // A register can be retired while a tablet stays signed in (13.9.2026:
         // the salons went back to Blagajna 4 to continue the wshp numbering).

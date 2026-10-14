@@ -1,5 +1,5 @@
 use askama::Template;
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::response::{Html, IntoResponse, Redirect};
 use axum::Form;
 use axum_extra::extract::CookieJar;
@@ -13,16 +13,31 @@ use crate::AppState;
 #[template(path = "pages/login.html")]
 struct LoginPage {
     error: Option<String>,
+    next: String,
 }
 
-pub async fn login_page() -> AppResult<Html<String>> {
-    super::html(LoginPage { error: None })
+#[derive(Deserialize)]
+pub struct LoginQuery {
+    #[serde(default)]
+    next: String,
+}
+
+/// Only same-site paths may be a post-login destination (no open redirect).
+fn safe_next(next: &str) -> Option<&str> {
+    let n = next.trim();
+    (n.starts_with('/') && !n.starts_with("//") && !n.starts_with("/login") && !n.contains('\\')).then_some(n)
+}
+
+pub async fn login_page(Query(q): Query<LoginQuery>) -> AppResult<Html<String>> {
+    super::html(LoginPage { error: None, next: safe_next(&q.next).unwrap_or("").to_string() })
 }
 
 #[derive(Deserialize)]
 pub struct LoginForm {
     username: String,
     password: String,
+    #[serde(default)]
+    next: String,
 }
 
 pub async fn login(
@@ -39,11 +54,12 @@ pub async fn login(
         .fetch_optional(&state.pool)
         .await?;
 
+    let next = safe_next(&form.next).unwrap_or("").to_string();
     let Some((id, hash, name, role, brand_id, office_id, oib, tone, epoch)) = row else {
-        return fail().await;
+        return fail(next).await;
     };
     if !verify_password(&form.password, &hash) {
-        return fail().await;
+        return fail(next).await;
     }
 
     // Resolve working context: the user's home office, or the first active
@@ -70,6 +86,7 @@ pub async fn login(
             jar,
             super::html(LoginPage {
                 error: Some("Korisnik nema dodijeljenu poslovnicu s blagajnom.".into()),
+                next,
             })?
             .into_response(),
         ));
@@ -96,15 +113,16 @@ pub async fn login(
         exp: 0,
     };
     let cookie = issue_cookie(&state, session)?;
-    Ok((jar.add(cookie), Redirect::to("/pos").into_response()))
+    let to = if next.is_empty() { "/pos".to_string() } else { next };
+    Ok((jar.add(cookie), Redirect::to(&to).into_response()))
 }
 
-async fn fail() -> AppResult<(CookieJar, axum::response::Response)> {
+async fn fail(next: String) -> AppResult<(CookieJar, axum::response::Response)> {
     // Uniform delay damps credential stuffing on this public endpoint.
     tokio::time::sleep(std::time::Duration::from_millis(400)).await;
     Ok((
         CookieJar::new(),
-        super::html(LoginPage { error: Some("Pogrešno korisničko ime ili lozinka.".into()) })?
+        super::html(LoginPage { error: Some("Pogrešno korisničko ime ili lozinka.".into()), next })?
             .into_response(),
     ))
 }
