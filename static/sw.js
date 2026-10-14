@@ -7,7 +7,7 @@
  * without a working clock+ZKI, so we surface offline state instead.
  */
 // Bump CACHE and the ?v= on the four assets here AND in templates/base.html together.
-const CACHE = 'nimbus-v69';
+const CACHE = 'nimbus-v70';
 const IMG_CACHE = 'nimbus-img-v1';
 const STATIC_ASSETS = [
   '/static/css/app.css?v=68',
