@@ -121,6 +121,11 @@ pub struct Session {
     #[serde(default)]
     pub epoch: i32,
     pub exp: i64,
+    /// Per-request, never in the cookie: the page is framed by the booking
+    /// app (`Sec-Fetch-Dest: iframe` or `?embed=1`), so the shell renders
+    /// without its own sidebar / tab bar (23.10.2026, kasa.html in booking).
+    #[serde(skip)]
+    pub embedded: bool,
 }
 
 /// Eleven digits — the shape fiskalizacija accepts for an operator OIB.
@@ -234,6 +239,15 @@ impl FromRequestParts<AppState> for Session {
         if let Some((rid,)) = reg {
             s.register_id = rid;
         }
+        s.embedded = parts
+            .headers
+            .get("sec-fetch-dest")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.eq_ignore_ascii_case("iframe"))
+            || parts
+                .uri
+                .query()
+                .is_some_and(|q| q.split('&').any(|kv| kv == "embed=1"));
         Ok(s)
     }
 }

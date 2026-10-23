@@ -168,6 +168,12 @@ main.content { flex: 1; padding: 1.25rem 1.5rem 2rem; max-width: 1320px; min-wid
   html.nav-collapsed main.content { padding-left: 1.25rem; }
 }
 
+/* Framed by the booking app (kasa.html, 23.10.2026): the booking sidebar
+   navigates, so no sidebar / tab bar of our own and no bottom padding for one. */
+html.embedded .sidebar, html.embedded .tabbar { display: none; }
+.shell.embedded main.content, html.embedded main.content { max-width: none; padding: .9rem 1rem 1.25rem; }
+@media (max-width: 768px) { .shell.embedded main.content, html.embedded main.content { padding: .75rem .6rem 1.25rem; } }
+
 /* Phone tab bar + "Više" sheet (the sidebar is hidden below 769 px). */
 .tabbar { display: none; }
 .more-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: .45rem; }
@@ -1298,3 +1304,11 @@ details.steps li { margin: .25rem 0; }
 #wo-banner .wo-done { opacity: .7; margin-left: auto; }
 tr.hl td { background: #fef9c3 !important; box-shadow: inset 3px 0 0 #f59e0b; }
 [data-theme="dark"] tr.hl td { background: #3b2f0a !important; }
+
+/* Pisač → „Što napraviti u ovom salonu” checklist (23.10.2026) */
+.diag-steps { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: .55rem; }
+.diag-steps li { padding: .55rem .8rem; border-radius: 8px; background: var(--surface-2, rgba(127,127,127,.08)); border-left: 4px solid var(--success); }
+.diag-steps li.open { border-left-color: var(--warn); }
+.diag-steps .diag-head { display: flex; gap: .4rem; align-items: baseline; }
+.diag-steps .diag-detail { margin: .2rem 0 0 1.6rem; font-size: .88rem; }
+.diag-steps .diag-actions { margin: .4rem 0 0 1.6rem; display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }

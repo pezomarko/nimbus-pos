@@ -174,6 +174,19 @@ sized to serve thousands of clients from a single small server.
   popup, and `GET /pos/kupac?uuid=&phone=&name=` (till session) finds or
   creates the customer and redirects to `/pos?customer=ID` — the popup's
   „Naplati na kasi" link, so loyalty, bonovi and the predujam apply on their own.
+  **Framed in the booking app (23.10.2026):** booking's `kasa.html` embeds the
+  till in an iframe (tabs Kasa = `/pos`, Stanje blagajne = `/register`; the
+  popup link is `kasa.html?go=/pos/kupac?…`), so the salon tablets never
+  switch apps. When framed the shell drops its sidebar + tab bar: client-side
+  `window.self !== window.top` → `html.embedded` (base.html; the service
+  worker re-fetches navigations without `Sec-Fetch-Dest`, so this is the one
+  that always works) plus server-side `Session.embedded` (`Sec-Fetch-Dest:
+  iframe` or `?embed=1`) for the first load. The POS must be **same-site**
+  with the booking app, its cookie is `SameSite=Lax`: test = pos.test ↔
+  booking.test; prod = **kasa.nimbus-development.hr** (DNS A → 128.140.10.139
+  created 23.10.2026; nginx `server_name` + certificate expand on the POS box
+  via `deploy/kasa-hostname.sh`, run with sudo by Pezo). That hostname is a
+  separate browser origin: the frame needs one salon login of its own.
 - **Operator switching** — the device stays logged in; cashiers switch with
   a single tap on their name, so each receipt carries the right operator
   and OIB. Any active user of the brand is available.
@@ -207,10 +220,22 @@ sized to serve thousands of clients from a single small server.
   are sold online with **live stock per salon**: sellable = `office_products.stock −
   reserved`. A paid pickup order arrives through the shop API as a `web_orders`
   row and reserves the units at the pickup office (also when the office has none —
-  then `transfer_needed`); the salon hands over on **Web narudžbe** ("Preuzeto"
-  books the `sale` stock movement without an invoice — the fiscal receipt for web
-  sales is a separate step; "Otkaži" releases the reservation, the refund is done
-  in Stripe). The dashboard flags open web orders of the office. Web **gift
+  then `transfer_needed`). **The fiscal receipt is issued automatically at
+  payment** (`web_orders::issue_invoice`, called from the API's `create_order`):
+  card payment, lines as frozen on the order, issued by the brand's online seller
+  on its web register (`brands.webshop_register_id` — its own business premises
+  for internet sales, e.g. `N/WSHP/1`) by the system operator
+  `brands.webshop_user_id` ("Web shop", cannot log in, no OIB → fiscalization
+  reports the company OIB as OibOper), ZKI before commit, CIS at once (sweeper
+  retries), PDF e-mailed to the buyer, R1 business (sent by the site as
+  `company`) put on the receipt as the customer. Failures land in
+  `web_orders.invoice_error` and show on Web narudžbe as „nije izdan” with an
+  „Izdaj račun” retry (a repeat API POST retries too). The salon hands over on
+  **Web narudžbe** ("Preuzeto" books the `sale` stock movement against that
+  receipt at the pickup office; "Otkaži" releases the reservation and issues the
+  storno from the web register — the web office's own stock is never moved; the
+  refund is done in Stripe; a storno straight from the receipt page is refused
+  while the order is open). The dashboard flags open web orders of the office. Web **gift
   vouchers** are issued by the API (channel `web`, issuer =
   `brands.voucher_online_issuer_company_id`, active at once, holder = the buyer
   found or created by e-mail/phone, PDF with QR e-mailed) and listed per holder
@@ -311,6 +336,31 @@ sized to serve thousands of clients from a single small server.
   operator with OIB — JOPPD payout basis; tips are outside turnover and
   VAT) and **naplata B2B CSV** (paid-invoice report for eIzvještavanje, due
   the 20th for the previous month). The page also shows tips per operator.
+- **Paket za knjigovođu (ZIP)** — `/reports/paket.zip?month=` (handler
+  `handlers/paket.rs`): the month for the accountant in one archive, PDFs
+  only (Pezo 20.10.2026: no CSVs, no invoice lists; 21.10.: no README, no
+  "ostali poslodavci" šihterice — "only real ones, no bloat").
+  `knjigovodstvo_YYYY-MM/` = one folder per company with `01_promet` (promet
+  po poslovnici i načinu plaćanja, promet po vrsti = services / products /
+  deposits / voucher-paid part / vouchers sold / web shop / tips per office,
+  PDV po stopama), `02_napojnice` (every operator tipped on that company's
+  receipts, incl. lent workers, with OIB and the booking employer — JOPPD 74
+  basis), `03_poklon-bonovi[-i-webshop]` (issuer summary: sold = liability,
+  redeemed = income, liability at month end; the month's voucher ledger as
+  issuer or redeemer; on the brand's online company
+  `brands.voucher_online_issuer_company_id` also the Stripe web shop list),
+  `04_sihterice` (only the company's own contract holders, employer matched
+  by OIB). Files with nothing to show are skipped, companies with no activity
+  get no folder; workers whose booking employer is not a POS company are not
+  in the package at all. **Šihterice** come from the booking
+  app: set `BOOKING_URL` (e.g. `https://nimbus-development.hr/resources`)
+  and a full-scope `BOOKING_API_KEY` in `.env`; `sihterica.rs` pulls
+  `/statistics/work-hours` and aggregates it exactly like booking's own
+  "Šihterice (PDF)" export (row per worker, page per legal employer, employer
+  matched to the POS company by OIB; landscape via `pdf::render_report_landscape`).
+  Without the two variables (or when booking is unreachable) the package is
+  built without šihterice and the reason is logged. The monthly PDF (also the single export)
+  gained the "Promet po vrsti" table.
 
 Deliberate fixes vs. the legacy system: ZKI amount uses the spec's 2-decimal
 format (legacy leaked Java `Double.toString`), invoice numbers come from an
@@ -461,7 +511,7 @@ KPD dataset are compiled in; SQLx speaks the Postgres wire protocol directly,
 so no libpq). Put nginx with TLS in front — the PWA service worker requires
 HTTPS.
 
-### ePOS printer certificate + browser print log (21.9.2026)
+### ePOS printer certificate + browser print log (21.9.2026, server-issued 23.10.2026)
 
 Epson ePOS printing is browser → printer over `https://<printer-ip>`; the
 factory certificate is self-signed and Chrome / Samsung Internet keep the
@@ -469,18 +519,33 @@ factory certificate is self-signed and Chrome / Samsung Internet keep the
 Chrome tab and Samsung Internet each count separately). That was the
 "printer stops every few days" — see the Pisač page, card *Certifikat pisača*:
 
-- `deploy/printer-cert/make_printer_cert.sh [ip…]` — private CA in
-  `~/studio-marcela-printer-ca/` (key stays on this PC) + one 10-year server
-  certificate with every salon printer IP as SAN, exported to
-  `printer-cert/{ca.crt,ca.pem,printers.pfx,password.txt}` (git-ignored,
-  rsynced by `deploy/deploy.sh`, path overridable with `PRINTER_CERT_DIR`).
-  Served to signed-in users at `/printer/cert/ca.crt` / `printers.pfx`;
-  the .pfx password is shown on the page to company admins.
+- **Server-issued since 23.10.2026** (`src/printer_cert.rs`, migration
+  0048): the private CA lives in `PRINTER_CERT_DIR` (default
+  `printer-cert/` next to the binary: `ca.key`, `ca.pem`, `ca.crt`,
+  `password.txt`; the key was copied there once from
+  `~/studio-marcela-printer-ca/`, a missing key makes the server create a
+  new CA and log a warning). Whenever the Pisač page opens in ePOS mode the
+  server compares the set of `registers.printer_addr` hosts of all ePOS
+  registers with the latest `printer_certs` row and, if it differs, issues
+  `printers-v<N>.pfx` (10 y, SAN = every host, SHA1/3DES PKCS#12 for the
+  Epson firmware) via the `openssl` CLI and records the version + IP list.
+  Served to signed-in users at `/printer/cert/ca.crt` and
+  `/printer/cert/printers-v<N>.pfx` (`printers.pfx` = current). The old
+  hand-run `deploy/printer-cert/make_printer_cert.sh` is superseded.
 - Install once per tablet (Settings → Security → Install from storage → CA
   certificate → `ca.crt`) and once per printer (Web Config → SSL/TLS →
-  Certificate Import, PKCS#12 → then Certificate List → Server Certificate =
-  CA-Signed Certificate 1). New printer IP = rerun the script with the full
-  list, redeploy, re-import on that printer only.
+  Certificate Import, PKCS#12 → Server Certificate = CA-signed → Reboot
+  Network). A printer whose IP changes needs the new version imported
+  again — give the printers static IPs.
+- Pisač card **„Što napraviti u ovom salonu”**: a 4-step checklist per
+  register — stable IP (hops seen in `print_log.printer` over 60 d),
+  certificate on the printer (mark button stores `printer_cert_version`
+  + who/when; the page says whether that version covers the current IP),
+  CA on the tablet (`tablet_ca_at/by`), and what the browser reports (no
+  `tls` refusal in 10 d). Company admins also get **„Svi ePOS pisači”**, the
+  same verdict for every salon, to plan a visit from home. Marks are
+  manual (`POST /printer/cert/mark`, undo button) — the server cannot see
+  what certificate a LAN printer serves.
 - `print_log` (migration 0037): `static/js/print.js` reports every ePOS
   attempt and certificate probe to `POST /printer/log` (stage `tls` =
   refused fast, `unreachable` = slow failure, `timeout`, `printer` = ePOS
@@ -584,7 +649,10 @@ fallbacks) and `reset-remigrate.sh` (see below).
    `DATABASE_URL`, `BIND_ADDR=127.0.0.1:<port>`,
    `JWT_SECRET=$(openssl rand -hex 32)`, `PUBLIC_URL=https://<host>` (QR
    verification links on vouchers), `API_KEYS=<key>` once the website /
-   Booking are pointed at this instance (see `docs/cutover-runbook.md`). Leave `EPOSLOVANJE_API_KEY` and
+   Booking are pointed at this instance (see `docs/cutover-runbook.md`),
+   `BOOKING_URL` + `BOOKING_API_KEY` (full-scope booking API key, created on
+   the booking *API ključevi* page) for the šihterice in the accountant
+   package. Leave `EPOSLOVANJE_API_KEY` and
    `SMTP_*` unset until go-live — with them unset, eRačun and invoice email
    are inert, and fiscalization is additionally off while companies have
    `fiscal_env='disabled'` / no certificate.

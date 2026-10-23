@@ -111,6 +111,7 @@ pub async fn login(
         office_locked: role == Role::Cashier && office_id.is_some(),
         epoch,
         exp: 0,
+        embedded: false,
     };
     let cookie = issue_cookie(&state, session)?;
     let to = if next.is_empty() { "/pos".to_string() } else { next };

@@ -40,7 +40,8 @@
 {#- One definition of the navigation, rendered twice: sidebar (desktop/tablet)
     and the "Više" sheet behind the phone tab bar. -#}
 
-<div class="shell">
+<div class="shell{% if s.embedded %} embedded{% endif %}">
+  {% if !s.embedded %}
   <nav class="sidebar" aria-label="Glavni izbornik">
     <div class="brand"><span class="dot"></span><span class="brand-name">Nimbus</span>
       <button class="nav-toggle" type="button" onclick="nimbusToggleNav()"
@@ -73,12 +74,15 @@
       </form>
     </div>
   </nav>
+  {% endif %}
   <main class="content">
     {% block content %}{% endblock %}
   </main>
 </div>
 
-{#- Phones: five-slot tab bar; everything else lives in the "Više" sheet. -#}
+{#- Phones: five-slot tab bar; everything else lives in the "Više" sheet.
+    Framed by the booking app (s.embedded): no tab bar, the booking sidebar navigates. -#}
+{% if !s.embedded %}
 <nav class="tabbar" aria-label="Glavna navigacija">
   {% if s.role.can_sell() %}
   <a class="tab{% if active == "pos" %} active{% endif %}" href="/pos"><svg class="ic"><use href="#i-cart"/></svg><span>Kasa</span></a>
@@ -90,6 +94,7 @@
   <a class="tab{% if active == "customers" %} active{% endif %}" href="/customers"><svg class="ic"><use href="#i-users"/></svg><span>Kupci</span></a>
   <button class="tab" type="button" onclick="document.getElementById('more-sheet').showModal()"><svg class="ic"><use href="#i-more"/></svg><span>Više</span></button>
 </nav>
+{% endif %}
 <dialog id="more-sheet" class="dlg-dismiss ctx-dlg">
   <div class="dlg-head"><h3>Izbornik</h3></div>
   <button class="dlg-close" type="button" onclick="this.closest('dialog').close()" aria-label="Zatvori">×</button>
