@@ -184,7 +184,7 @@ sized to serve thousands of clients from a single small server.
   iframe` or `?embed=1`) for the first load. The POS must be **same-site**
   with the booking app, its cookie is `SameSite=Lax`: test = pos.test ↔
   booking.test; prod = **kasa.nimbus-development.hr** (DNS A → 128.140.10.139
-  created 23.10.2026; nginx `server_name` + certificate expand on the POS box
+  created 23.10.2026; nginx `server_name` + certificate expand done 25.10.2026 on the POS box
   via `deploy/kasa-hostname.sh`, run with sudo by Pezo). That hostname is a
   separate browser origin: the frame needs one salon login of its own.
 - **Operator switching** — the device stays logged in; cashiers switch with
@@ -790,3 +790,7 @@ by a printed one). A retired card cannot be registered (`POST /loyalty/customers
 → 410), linked, or carry a voucher (`brand_card` refuses it); `discounts/card/{uid}`
 answers 410 `card_retired` so the website shows "kartica je poništena" instead of
 the registration form. Its vouchers were moved to the replacement card.
+
+## Cjenik 25.10.2026 — flat šišanje/fen stavke
+
+`deploy/sql/2026-10-25_sisanje_flat_items.sql` dodaje uz postojeće stavke po duljini (koje ostaju radi kompatibilnosti) četiri fiksne: ŽENSKO ŠIŠANJE - na suho 20 €, ŽENSKO ŠIŠANJE - bez frizure 30 €, ŠIŠANJE I FEN FRIZURA - sve duljine 40 €, FEN FRIZURA - sve duljine 20 € (iste obitelji 6/14/7, cjenik 1, uredi kao stavka 322). Primijenjeno na TEST 25.10.2026; prod čeka Pezu. Rollback: `_rollback.sql` (soft delete).
