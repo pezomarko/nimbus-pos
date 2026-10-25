@@ -42,6 +42,11 @@ pub struct Config {
     pub api_keys: Vec<String>,
     /// Brand that API-created customers join when their card isn't in the registry.
     pub loyalty_brand_id: i64,
+    /// Nimbus Booking REST base (e.g. https://nimbus-development.hr/resources) +
+    /// a full-scope booking API key: the accountant package pulls the month's
+    /// šihterice (work-hours) from it. Empty = šihterice skipped.
+    pub booking_url: String,
+    pub booking_api_key: String,
 }
 
 impl Config {
@@ -92,6 +97,11 @@ impl Config {
                 .map(str::to_string)
                 .collect(),
             loyalty_brand_id: env::var("LOYALTY_BRAND_ID").ok().and_then(|v| v.parse().ok()).unwrap_or(1),
+            booking_url: env::var("BOOKING_URL")
+                .ok()
+                .map(|v| v.trim().trim_end_matches('/').to_string())
+                .unwrap_or_default(),
+            booking_api_key: env::var("BOOKING_API_KEY").ok().map(|v| v.trim().to_string()).unwrap_or_default(),
         }
     }
 }

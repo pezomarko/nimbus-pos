@@ -105,11 +105,11 @@ pub(crate) fn today_zg() -> NaiveDate {
     Utc::now().with_timezone(&Zagreb).date_naive()
 }
 
-fn fmt_date(d: NaiveDate) -> String {
+pub(crate) fn fmt_date(d: NaiveDate) -> String {
     d.format("%d.%m.%Y.").to_string()
 }
 
-fn fmt_dt(t: DateTime<Utc>) -> String {
+pub(crate) fn fmt_dt(t: DateTime<Utc>) -> String {
     t.with_timezone(&Zagreb).format("%d.%m.%Y %H:%M").to_string()
 }
 
@@ -2240,12 +2240,12 @@ struct ReportPage {
     end_date: String,
 }
 
-struct ReportData {
-    rows: Vec<ReportCompany>,
-    end_date: NaiveDate,
+pub(crate) struct ReportData {
+    pub rows: Vec<ReportCompany>,
+    pub end_date: NaiveDate,
 }
 
-async fn report_data(pool: &PgPool, brand_id: i64, month: &str) -> AppResult<ReportData> {
+pub(crate) async fn report_data(pool: &PgPool, brand_id: i64, month: &str) -> AppResult<ReportData> {
     let (start, end) = month_bounds(month)?;
     let companies: Vec<(i64, String)> = sqlx::query_as("SELECT id, name FROM companies WHERE brand_id = $1 ORDER BY id")
         .bind(brand_id)
@@ -2384,7 +2384,13 @@ fn csv_field(v: &str) -> String {
 pub async fn report_csv(State(state): State<AppState>, s: Session, Query(q): Query<MonthQuery>) -> AppResult<Response> {
     s.require(s.role.can_view_reports())?;
     let month = q.month.filter(|m| !m.is_empty()).unwrap_or_else(prev_month);
-    let data = report_data(&state.pool, s.brand_id, &month).await?;
+    let out = report_csv_body(&state.pool, s.brand_id, &month).await?;
+    Ok(csv_response(&format!("bonovi_{month}.csv"), out))
+}
+
+/// Per-issuer monthly voucher summary as CSV (all companies of the brand).
+pub(crate) async fn report_csv_body(pool: &PgPool, brand_id: i64, month: &str) -> AppResult<String> {
+    let data = report_data(pool, brand_id, month).await?;
     let mut out = String::from(
         "Tvrtka (izdavatelj);Prodano bonova;Prodano ukupno;Gotovina;Kartica;Virman;Iskorišteno interno;Iskorišteno kod drugih firmi;Storno iskorištenja;Istek → prihod;Povrati;Poništeno;Tuđi bonovi iskorišteni kod nas;Saldo obveza na kraju mjeseca\n",
     );
@@ -2407,7 +2413,7 @@ pub async fn report_csv(State(state): State<AppState>, s: Session, Query(q): Que
             r.liability_end
         ));
     }
-    Ok(csv_response(&format!("bonovi_{month}.csv"), out))
+    Ok(out)
 }
 
 #[derive(Deserialize)]
@@ -2422,6 +2428,12 @@ pub async fn open_csv(State(state): State<AppState>, s: Session, Query(q): Query
         Some(d) => d.parse().map_err(|_| AppError::Bad("Neispravan datum.".into()))?,
         None => today_zg(),
     };
+    let out = open_csv_body(&state.pool, s.brand_id, date).await?;
+    Ok(csv_response(&format!("bonovi_saldo_{date}.csv"), out))
+}
+
+/// Open vouchers (balance > 0) of every issuer on `date` as CSV.
+pub(crate) async fn open_csv_body(pool: &PgPool, brand_id: i64, date: NaiveDate) -> AppResult<String> {
     let rows: Vec<(String, String, String, DateTime<Utc>, NaiveDate, Decimal, Option<Decimal>)> = sqlx::query_as(
         "SELECT c.name, v.display_number, v.code, v.sold_at, v.valid_until, v.face_value,
                 (SELECT SUM(t.amount) FROM voucher_transactions t WHERE t.voucher_id = v.id
@@ -2429,9 +2441,9 @@ pub async fn open_csv(State(state): State<AppState>, s: Session, Query(q): Query
          FROM vouchers v JOIN companies c ON c.id = v.issuer_company_id
          WHERE v.brand_id = $1 ORDER BY c.id, v.id",
     )
-    .bind(s.brand_id)
+    .bind(brand_id)
     .bind(date)
-    .fetch_all(&state.pool)
+    .fetch_all(pool)
     .await?;
     let mut out = String::from("Izdavatelj;Broj bona;Kod;Prodano;Vrijedi do;Nominala;Saldo na dan\n");
     let mut total = Decimal::ZERO;
@@ -2453,7 +2465,7 @@ pub async fn open_csv(State(state): State<AppState>, s: Session, Query(q): Query
         ));
     }
     out.push_str(&format!(";;;;;UKUPNO;{}\n", eur(total)));
-    Ok(csv_response(&format!("bonovi_saldo_{date}.csv"), out))
+    Ok(out)
 }
 
 // ---------- settlements (namire) ----------

@@ -1068,6 +1068,29 @@ pub async fn storno(
     Path(id): Path<i64>,
 ) -> AppResult<Html<String>> {
     s.require(s.role.can_view_reports() || s.role.can_sell())?;
+    // A web shop receipt whose order still waits in the salon is reversed by
+    // cancelling the order (that also releases the reservation and keeps the
+    // order ↔ receipt pair consistent).
+    let open_web: Option<(String,)> =
+        sqlx::query_as("SELECT order_ref FROM web_orders WHERE invoice_id = $1 AND status = 'paid'")
+            .bind(id)
+            .fetch_optional(&state.pool)
+            .await?;
+    if let Some((order_ref,)) = open_web {
+        return Err(AppError::Bad(format!(
+            "Račun web narudžbe {order_ref} — stornira se otkazivanjem narudžbe (Web narudžbe → Otkaži); tada se oslobađa i rezervacija."
+        )));
+    }
+    let (new_id, display_number) = storno_inner(&state, &s, id).await?;
+    Ok(Html(format!(
+        "<div class=\"alert ok\">Storno izdan: <a href=\"/invoices/{new_id}\">{display_number}</a></div>"
+    )))
+}
+
+/// Issue the reversal of invoice `id` from the session's register, as the
+/// session's operator. Returns the storno's id and display number. Shared by
+/// the invoice page and the automatic storno of a cancelled web order.
+pub async fn storno_inner(state: &AppState, s: &Session, id: i64) -> AppResult<(i64, String)> {
     // A storno is a fiscal receipt of its own — the operator needs an OIB.
     let operator_oib = s.require_fiscal_oib()?;
     let orig: Option<(i64, i64, Decimal, Decimal, PaymentMethod, Option<i64>, Option<i64>, bool, Option<String>, Decimal)> = sqlx::query_as(
@@ -1098,7 +1121,7 @@ pub async fn storno(
     let mut tx = state.pool.begin().await?;
     // Predujam: a deposit receipt's storno refunds the deposit (refused once
     // used); a service receipt's storno reopens the deposit it deducted.
-    super::deposits::on_storno_in_tx(&mut tx, &s, id).await?;
+    super::deposits::on_storno_in_tx(&mut tx, s, id).await?;
     let year = Utc::now().with_timezone(&Zagreb).format("%Y").to_string().parse::<i32>().unwrap();
     let (number,): (i32,) = sqlx::query_as(
         "INSERT INTO invoice_counters (register_id, year, last_number) VALUES ($1, $2, 1)
@@ -1144,7 +1167,7 @@ pub async fn storno(
     .await?;
 
     // The voucher part goes back on the voucher(s) (never out of the drawer).
-    super::vouchers::reverse_in_tx(&mut tx, &s, id, new_id).await?;
+    super::vouchers::reverse_in_tx(&mut tx, s, id, new_id).await?;
 
     sqlx::query(
         "INSERT INTO invoice_items (invoice_id, product_id, name, quantity, unit_price, discount_pct, vat_rate, line_total)
@@ -1157,30 +1180,38 @@ pub async fn storno(
     .await?;
 
     // Returned goods go back to stock (services too — their usage-tracking
-    // stock must climb back so most-used ordering stays honest).
-    sqlx::query(
-        "UPDATE office_products op SET stock = op.stock + ii.quantity
-         FROM invoice_items ii
-         WHERE ii.invoice_id = $1 AND ii.product_id IS NOT NULL
-           AND op.office_id = $2 AND op.product_id = ii.product_id",
-    )
-    .bind(id)
-    .bind(office_id)
-    .execute(&mut *tx)
-    .await?;
-    sqlx::query(
-        "INSERT INTO stock_movements (office_id, product_id, user_id, kind, qty, stock_after, invoice_id)
-         SELECT $2, ii.product_id, $3, 'storno', ii.quantity, op.stock, $4
-         FROM invoice_items ii
-         JOIN office_products op ON op.office_id = $2 AND op.product_id = ii.product_id
-         WHERE ii.invoice_id = $1",
-    )
-    .bind(id)
-    .bind(office_id)
-    .bind(s.sub)
-    .bind(new_id)
-    .execute(&mut *tx)
-    .await?;
+    // stock must climb back so most-used ordering stays honest). A web shop
+    // receipt never moved stock at its own (web) office: the goods are
+    // reserved at the pickup salon and released by the order's cancellation.
+    let web_sale: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM web_orders WHERE invoice_id = $1)")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    if !web_sale {
+        sqlx::query(
+            "UPDATE office_products op SET stock = op.stock + ii.quantity
+             FROM invoice_items ii
+             WHERE ii.invoice_id = $1 AND ii.product_id IS NOT NULL
+               AND op.office_id = $2 AND op.product_id = ii.product_id",
+        )
+        .bind(id)
+        .bind(office_id)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO stock_movements (office_id, product_id, user_id, kind, qty, stock_after, invoice_id)
+             SELECT $2, ii.product_id, $3, 'storno', ii.quantity, op.stock, $4
+             FROM invoice_items ii
+             JOIN office_products op ON op.office_id = $2 AND op.product_id = ii.product_id
+             WHERE ii.invoice_id = $1",
+        )
+        .bind(id)
+        .bind(office_id)
+        .bind(s.sub)
+        .bind(new_id)
+        .execute(&mut *tx)
+        .await?;
+    }
 
     // ZKI for the reversal. B2B invoices live in the eRačun world: their
     // storno goes out as a CreditNote through ePoslovanje, never to CIS.
@@ -1214,16 +1245,14 @@ pub async fn storno(
     tx.commit().await?;
 
     if is_b2b {
-        if let Err(e) = send_einvoice_core(&state, new_id).await {
+        if let Err(e) = send_einvoice_core(state, new_id).await {
             tracing::warn!(invoice = new_id, error = %e, "storno eRačun failed — resend from invoice detail");
         }
     } else if let Err(e) = crate::fiscal::fiscalize_stored_invoice(&state.pool, &state.http, new_id, false).await {
         tracing::warn!(invoice = new_id, error = %e, "storno fiscalization deferred");
     }
 
-    Ok(Html(format!(
-        "<div class=\"alert ok\">Storno izdan: <a href=\"/invoices/{new_id}\">{display_number}</a></div>"
-    )))
+    Ok((new_id, display_number))
 }
 
 pub async fn refiscalize(
@@ -1649,6 +1678,24 @@ pub async fn email_send(
 ) -> AppResult<Html<String>> {
     s.require(s.role.can_sell() || s.role.can_view_reports())?;
     let to = f.to.trim().to_string();
+    match send_receipt_email(&state, s.brand_id, id, &to).await? {
+        Ok(resp) => {
+            let mut panel = email_panel_data(&state, &s, id).await?;
+            panel.flash_ok = format!("Poslužitelj je prihvatio poruku ({resp}).");
+            super::html(panel)
+        }
+        Err(_) => {
+            let mut panel = email_panel_data(&state, &s, id).await?;
+            panel.to = to; // keep what the operator typed
+            super::html(panel)
+        }
+    }
+}
+
+/// E-mail the receipt PDF to `to` and record the outcome on the invoice
+/// (`email_sent_at` / `email_error`). `Ok(Err(msg))` = the relay refused it.
+pub async fn send_receipt_email(state: &AppState, brand_id: i64, id: i64, to: &str) -> AppResult<Result<String, String>> {
+    let to = to.trim().to_string();
     let Some(mailer) = state.mailer.as_ref() else {
         return Err(AppError::Bad("Slanje e-maila nije konfigurirano na poslužitelju.".into()));
     };
@@ -1659,7 +1706,7 @@ pub async fn email_send(
          WHERE i.id = $1 AND co.brand_id = $2",
     )
     .bind(id)
-    .bind(s.brand_id)
+    .bind(brand_id)
     .fetch_optional(&state.pool)
     .await?;
     let Some((company, co_addr, co_city, co_oib, court, mbs, capital, board, iban, bank, number, total)) = head
@@ -1684,7 +1731,7 @@ pub async fn email_send(
     if !board.is_empty() {
         footer.push_str(&format!(" · Uprava: {board}"));
     }
-    let (pdf_name, pdf) = invoice_pdf(&state, s.brand_id, id).await?;
+    let (pdf_name, pdf) = invoice_pdf(state, brand_id, id).await?;
 
     let result = crate::mailer::send_invoice(
         mailer,
@@ -1711,9 +1758,7 @@ pub async fn email_send(
             .execute(&state.pool)
             .await?;
             tracing::info!(invoice = id, to, "invoice email accepted: {resp}");
-            let mut panel = email_panel_data(&state, &s, id).await?;
-            panel.flash_ok = format!("Poslužitelj je prihvatio poruku ({resp}).");
-            super::html(panel)
+            Ok(Ok(resp))
         }
         Err(e) => {
             sqlx::query("UPDATE invoices SET email_error = $2 WHERE id = $1")
@@ -1722,9 +1767,7 @@ pub async fn email_send(
                 .execute(&state.pool)
                 .await?;
             tracing::warn!(invoice = id, to, error = %e, "invoice email failed");
-            let mut panel = email_panel_data(&state, &s, id).await?;
-            panel.to = to; // keep what the operator typed
-            super::html(panel)
+            Ok(Err(e))
         }
     }
 }

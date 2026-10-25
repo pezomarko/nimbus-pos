@@ -19,6 +19,7 @@ use super::print::{self, load_printer};
 use crate::auth::{Role, Session};
 use crate::error::{AppError, AppResult};
 use crate::escpos::{self, PrinterCfg};
+use crate::printer_cert::{self, host_of, CertVersion};
 use crate::AppState;
 
 const MODES: [&str; 7] = ["browser", "network", "webusb", "rawbt", "epos", "cloudprnt", "escpos_service"];
@@ -201,6 +202,52 @@ struct PrinterPanel {
     cert_ready: bool,
     /// PKCS#12 password for the printer import ("" when the bundle is missing).
     cert_password: String,
+    /// Current server-issued certificate: "printers-v3.pfx", "v3", its IPs.
+    cert_pfx: String,
+    cert_version: i32,
+    cert_ips: String,
+    cert_issued: String,
+    /// On-site diagnosis for this register (ePOS mode).
+    diag: Diag,
+    /// Company admins: every ePOS register in reach, so the next salon visit
+    /// can be planned from home.
+    fleet: Vec<FleetRow>,
+}
+
+/// One item of the on-site checklist.
+struct Step {
+    done: bool,
+    title: String,
+    detail: String,
+    /// "printer" / "tablet": the step has a mark button; "" otherwise.
+    action: &'static str,
+    /// "označio Pezo 6.10.2026 12:40" when marked.
+    marked: String,
+}
+
+/// What the next visit must do here, derived from the checklist marks and
+/// the browser print log.
+#[derive(Default)]
+struct Diag {
+    all_ok: bool,
+    open: usize,
+    headline: String,
+    steps: Vec<Step>,
+    last_ok: String,
+    last_tls: String,
+    tls_days: i64,
+}
+
+struct FleetRow {
+    id: i64,
+    office: String,
+    register: String,
+    host: String,
+    all_ok: bool,
+    open: usize,
+    headline: String,
+    last_ok: String,
+    tls_days: i64,
 }
 
 /// One row of `print_log` as rendered on the page.
@@ -348,17 +395,43 @@ async fn panel_html(state: &AppState, s: &Session, t: &Target, headers: &HeaderM
         epos_log: Vec::new(),
         cert_ready: false,
         cert_password: String::new(),
+        cert_pfx: String::new(),
+        cert_version: 0,
+        cert_ips: String::new(),
+        cert_issued: String::new(),
+        diag: Diag::default(),
+        fleet: Vec::new(),
     };
 
     if raw.mode == "epos" {
         panel.epos_log = load_log(&state.pool, t.id).await?;
-        panel.cert_ready = cert_path(state, "ca.crt").is_file() && cert_path(state, "printers.pfx").is_file();
+        // The server issues the certificate for the current set of printer
+        // addresses (printer_cert.rs); a failure here (no openssl, unwritable
+        // dir) must not take the page down — the card explains instead.
+        let current = match printer_cert::ensure_current(&state.pool, &state.config.printer_cert_dir).await {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::error!(error = %e, "printer certificate issue failed");
+                None
+            }
+        };
+        if let Some(c) = &current {
+            panel.cert_ready = cert_path(state, "ca.crt").is_file() && cert_path(state, &c.pfx_name()).is_file();
+            panel.cert_pfx = c.pfx_name();
+            panel.cert_version = c.version;
+            panel.cert_ips = c.ips.join(", ");
+            panel.cert_issued = c.issued_at.with_timezone(&Zagreb).format("%d.%m.%Y").to_string();
+        }
         // Pezo 21.9.2026: anyone on the tablet may do the install, so the
         // .pfx password is shown to every signed-in user (LAN printer only).
         if panel.cert_ready {
             panel.cert_password = std::fs::read_to_string(cert_path(state, "password.txt"))
                 .map(|p| p.trim().to_string())
                 .unwrap_or_default();
+        }
+        panel.diag = diagnose(&state.pool, t.id, &panel.printer_host, current.as_ref()).await?;
+        if s.role.can_admin_company() {
+            panel.fleet = fleet(state, s, current.as_ref()).await?;
         }
     }
 
@@ -683,10 +756,16 @@ pub async fn log_event(State(state): State<AppState>, s: Session, Json(b): Json<
 /// page for admins). The private key inside the .pfx only ever protects the
 /// LAN hop to a receipt printer.
 pub async fn cert_file(State(state): State<AppState>, _s: Session, Path(name): Path<String>) -> AppResult<Response> {
+    let versioned = name
+        .strip_prefix("printers-v")
+        .and_then(|r| r.strip_suffix(".pfx"))
+        .map(|v| v.parse::<i32>().is_ok())
+        .unwrap_or(false);
     let ctype = match name.as_str() {
         "ca.crt" => "application/x-x509-ca-cert",
         "ca.pem" => "application/x-pem-file",
         "printers.pfx" => "application/x-pkcs12",
+        _ if versioned => "application/x-pkcs12",
         _ => return Err(AppError::NotFound),
     };
     let bytes = tokio::fs::read(cert_path(&state, &name)).await.map_err(|_| AppError::NotFound)?;
@@ -699,4 +778,242 @@ pub async fn cert_file(State(state): State<AppState>, _s: Session, Path(name): P
         bytes,
     )
         .into_response())
+}
+
+// ---------- on-site diagnosis + checklist marks ----------
+
+fn fmt_at(at: Option<chrono::DateTime<chrono::Utc>>) -> String {
+    at.map(|a| a.with_timezone(&Zagreb).format("%d.%m.%Y %H:%M").to_string()).unwrap_or_default()
+}
+
+/// Build the checklist for one register. `host` = the printer's IP as the
+/// browser addresses it; `current` = the certificate the server offers now.
+async fn diagnose(pool: &sqlx::PgPool, register_id: i64, host: &str, current: Option<&CertVersion>) -> AppResult<Diag> {
+    type At = Option<chrono::DateTime<chrono::Utc>>;
+    let (pv, pat, pby, tat, tby): (Option<i32>, At, Option<String>, At, Option<String>) = sqlx::query_as(
+        "SELECT printer_cert_version, printer_cert_at, printer_cert_by, tablet_ca_at, tablet_ca_by
+         FROM registers WHERE id = $1",
+    )
+    .bind(register_id)
+    .fetch_one(pool)
+    .await?;
+    let marked_cert = match pv {
+        Some(v) => printer_cert::by_version(pool, v).await?,
+        None => None,
+    };
+    let (tls_days, last_tls, last_ok, ok_browser): (i64, At, At, Option<String>) = sqlx::query_as(
+        "SELECT count(DISTINCT (created_at AT TIME ZONE 'Europe/Zagreb')::date)
+                  FILTER (WHERE NOT ok AND stage = 'tls' AND created_at > now() - interval '30 days'),
+                max(created_at) FILTER (WHERE NOT ok AND stage = 'tls'),
+                max(created_at) FILTER (WHERE ok),
+                (array_agg(browser ORDER BY id DESC) FILTER (WHERE ok))[1]
+         FROM print_log WHERE register_id = $1 AND created_at > now() - interval '60 days'",
+    )
+    .bind(register_id)
+    .fetch_one(pool)
+    .await?;
+    let hops: Vec<(String,)> = sqlx::query_as(
+        "SELECT printer FROM print_log
+         WHERE register_id = $1 AND printer <> '' AND created_at > now() - interval '60 days'
+         GROUP BY printer ORDER BY min(created_at)",
+    )
+    .bind(register_id)
+    .fetch_all(pool)
+    .await?;
+    let mut seen: Vec<String> = Vec::new();
+    for (p,) in hops {
+        let h = host_of(&p);
+        if !h.is_empty() && !seen.contains(&h) {
+            seen.push(h);
+        }
+    }
+
+    let mut steps = Vec::new();
+
+    // 1 · the address must stay put — every hop means a certificate miss.
+    let hopped = seen.len() > 1;
+    steps.push(Step {
+        done: !hopped,
+        title: if hopped {
+            format!("IP adresa pisača se mijenjala: {}", seen.join(" → "))
+        } else {
+            format!("Pisač ima stalnu IP adresu {host}")
+        },
+        detail: if hopped {
+            format!("Svaka promjena adrese = certifikat više ne vrijedi za nju. U web sučelju pisača: Network → TCP/IP → Manual (statična), upišite {host} izvan DHCP raspona routera (ili je rezervirajte u routeru), pa ovdje u postavkama držite istu adresu.")
+        } else {
+            "U zadnjih 60 dana ispis je išao samo na ovu adresu. Ako pisač dobiva adresu od routera (DHCP), svejedno mu je postavite statičnu — hotelske mreže je mijenjaju.".into()
+        },
+        action: "",
+        marked: String::new(),
+    });
+
+    // 2 · the certificate on the printer must list this address.
+    let cur_v = current.map(|c| c.version).unwrap_or(0);
+    let cur_pfx = current.map(|c| c.pfx_name()).unwrap_or_default();
+    let (p_done, p_title, p_detail) = match (&marked_cert, current) {
+        (_, None) => (false, "Certifikat poslužitelja nije dostupan".to_string(),
+            "Poslužitelj nije uspio izdati certifikat (openssl / mapa printer-cert) — vidi dnevnik aplikacije.".to_string()),
+        (Some(m), Some(c)) if m.covers(host) => (true,
+            format!("Na pisaču je certifikat v{} koji pokriva {host}", m.version),
+            if m.version == c.version { format!("Uvezen {}. To je i trenutna verzija.", fmt_at(pat)) }
+            else { format!("Uvezen {}. Postoji novija v{} (zbog drugih salona), ali za ovaj pisač nije potrebna.", fmt_at(pat), c.version) }),
+        (Some(m), Some(c)) => (false,
+            format!("Na pisaču je stari certifikat v{} bez adrese {host}", m.version),
+            format!("v{} (uvezen {}) pokriva samo: {}. Zato preglednik svakih 7 dana opet traži potvrdu. Uvezite {} (korak B dolje), pa označite ovdje. Trenutna verzija v{} pokriva: {}.",
+                m.version, fmt_at(pat), m.ips.join(", "), c.pfx_name(), c.version, c.ips.join(", "))),
+        (None, Some(c)) => (false,
+            "Certifikat na pisaču nije označen".to_string(),
+            format!("Nije zabilježeno da je naš certifikat ikad uvezen na ovaj pisač (ili je uvezen prije ove evidencije). Napravite korak B s {} i označite; ako je sigurno već uvezen s ovom adresom, samo označite.", c.pfx_name())),
+    };
+    steps.push(Step {
+        done: p_done,
+        title: p_title,
+        detail: p_detail,
+        action: if current.is_some() { "printer" } else { "" },
+        marked: match (pv, &pby) {
+            (Some(v), Some(b)) => format!("v{v} · {} · {}", fmt_at(pat), b),
+            _ => String::new(),
+        },
+    });
+
+    // 3 · our CA must be in the tablet's trust store.
+    steps.push(Step {
+        done: tat.is_some(),
+        title: if tat.is_some() { "CA certifikat je instaliran na tabletu".into() } else { "CA certifikat nije označen kao instaliran na tabletu".into() },
+        detail: if tat.is_some() {
+            "Vrijedi za sve preglednike na tom tabletu. Novi ili resetirani tablet = ponoviti korak A i ponovno označiti.".into()
+        } else {
+            "Korak A dolje (Postavke → Sigurnost → Instaliraj s pohrane uređaja → CA certifikat → ca.crt), pa označite. Ako je sigurno već instaliran (Postavke → Korisnički certifikati → „Studio Marcela Printer CA”), samo označite.".into()
+        },
+        action: "tablet",
+        marked: match &tby {
+            Some(b) => format!("{} · {}", fmt_at(tat), b),
+            None => String::new(),
+        },
+    });
+
+    // 4 · what the browser actually reports.
+    let recent_tls = last_tls.map(|t| (chrono::Utc::now() - t).num_days() < 10).unwrap_or(false);
+    let trusts = !recent_tls && last_ok.is_some();
+    let both_marked = p_done && tat.is_some();
+    let (t_title, t_detail) = if last_ok.is_none() && last_tls.is_none() {
+        ("Preglednik još nije ništa javio".to_string(), "Nema zapisa u dnevniku — nakon prvog ispisa ili „Provjeri certifikat” ovdje će pisati vjeruje li preglednik pisaču.".to_string())
+    } else if trusts {
+        (format!("Preglednik vjeruje pisaču (zadnji uspješan ispis {}{})", fmt_at(last_ok), ok_browser.as_deref().map(|b| format!(", {b}")).unwrap_or_default()),
+         if both_marked { "Bez odbijanja u zadnjih 10 dana i oba koraka označena — ovdje nema posla.".to_string() }
+         else { "Trenutno ispisuje, ali koraci iznad nisu označeni: ako nisu stvarno napravljeni, ovo je 7-dnevna iznimka i ispis će opet stati. Napravite ih (ili označite ako jesu).".to_string() })
+    } else {
+        let days = if tls_days > 0 { format!(" — u zadnjih 30 dana na {tls_days} različitih dana") } else { String::new() };
+        (format!("Preglednik je odbio vezu s pisačem {}{days}", fmt_at(last_tls)),
+         if both_marked {
+             format!("Oba koraka su označena, a preglednik i dalje odbija — nešto nije stvarno primijenjeno. Na tabletu u Chromeu otvorite https://{host}/ i pročitajte kod greške: NET::ERR_CERT_COMMON_NAME_INVALID = na pisaču je certifikat bez ove adrese (ponovite korak B s {cur_pfx}); NET::ERR_CERT_AUTHORITY_INVALID = pisač vraća Epsonov tvornički certifikat (Server Certificate nije prebačen na CA-signed + Reboot Network) ili CA nije na tabletu (ponovite korak A). Nakon toga „Provjeri certifikat” mora reći „u redu” bez upozorenja.")
+         } else {
+             "To je 7-dnevna iznimka: osoblje klikne „Nastavi” i radi tjedan dana. Prestaje tek kad su koraci iznad napravljeni — pisač s certifikatom koji sadrži ovu adresu i tablet s našim CA-om.".to_string()
+         })
+    };
+    steps.push(Step { done: trusts, title: t_title, detail: t_detail, action: "", marked: String::new() });
+
+    let open = steps.iter().filter(|s| !s.done).count();
+    let headline = steps.iter().find(|s| !s.done).map(|s| s.title.clone()).unwrap_or_else(|| "Sve u redu — nema posla".into());
+    let _ = cur_v;
+    Ok(Diag {
+        all_ok: open == 0,
+        open,
+        headline,
+        steps,
+        last_ok: fmt_at(last_ok),
+        last_tls: fmt_at(last_tls),
+        tls_days,
+    })
+}
+
+async fn fleet(state: &AppState, s: &Session, current: Option<&CertVersion>) -> AppResult<Vec<FleetRow>> {
+    let rows: Vec<(i64, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT r.id, r.name, o.name, r.printer_addr FROM registers r
+         JOIN offices o ON o.id = r.office_id
+         JOIN companies c ON c.id = o.company_id
+         WHERE r.printer_mode = 'epos' AND ($1 OR c.brand_id = $2)
+         ORDER BY o.name, r.id",
+    )
+    .bind(s.role == Role::Admin)
+    .bind(s.brand_id)
+    .fetch_all(&state.pool)
+    .await?;
+    let mut out = Vec::new();
+    for (id, register, office, addr) in rows {
+        let host = host_of(addr.as_deref().unwrap_or(""));
+        let d = diagnose(&state.pool, id, &host, current).await?;
+        out.push(FleetRow {
+            id,
+            office,
+            register,
+            host,
+            all_ok: d.all_ok,
+            open: d.open,
+            headline: d.headline,
+            last_ok: d.last_ok,
+            tls_days: d.tls_days,
+        });
+    }
+    Ok(out)
+}
+
+#[derive(Deserialize)]
+pub struct MarkForm {
+    pub register_id: i64,
+    /// "printer" (pfx imported on the Epson) or "tablet" (ca.crt installed).
+    pub what: String,
+    #[serde(default)]
+    pub undo: bool,
+}
+
+/// POST /printer/cert/mark — record a checklist step as done (or undo it).
+/// Same rights as the settings form: own device, or an admin for any register.
+pub async fn cert_mark(
+    State(state): State<AppState>,
+    s: Session,
+    headers: HeaderMap,
+    Form(f): Form<MarkForm>,
+) -> AppResult<impl IntoResponse> {
+    let t = resolve(&state, &s, Some(f.register_id)).await?;
+    let msg = match (f.what.as_str(), f.undo) {
+        ("printer", false) => {
+            let cur = printer_cert::ensure_current(&state.pool, &state.config.printer_cert_dir)
+                .await?
+                .ok_or_else(|| AppError::Bad("Certifikat još nije izdan.".into()))?;
+            sqlx::query("UPDATE registers SET printer_cert_version = $2, printer_cert_at = now(), printer_cert_by = $3 WHERE id = $1")
+                .bind(t.id)
+                .bind(cur.version)
+                .bind(&s.name)
+                .execute(&state.pool)
+                .await?;
+            format!("Označeno: na pisaču je certifikat v{}.", cur.version)
+        }
+        ("printer", true) => {
+            sqlx::query("UPDATE registers SET printer_cert_version = NULL, printer_cert_at = NULL, printer_cert_by = NULL WHERE id = $1")
+                .bind(t.id)
+                .execute(&state.pool)
+                .await?;
+            "Oznaka certifikata na pisaču uklonjena.".into()
+        }
+        ("tablet", false) => {
+            sqlx::query("UPDATE registers SET tablet_ca_at = now(), tablet_ca_by = $2 WHERE id = $1")
+                .bind(t.id)
+                .bind(&s.name)
+                .execute(&state.pool)
+                .await?;
+            "Označeno: CA certifikat je na tabletu.".into()
+        }
+        ("tablet", true) => {
+            sqlx::query("UPDATE registers SET tablet_ca_at = NULL, tablet_ca_by = NULL WHERE id = $1")
+                .bind(t.id)
+                .execute(&state.pool)
+                .await?;
+            "Oznaka CA certifikata na tabletu uklonjena.".into()
+        }
+        _ => return Err(AppError::Bad("Nepoznat korak.".into())),
+    };
+    let html = panel_html(&state, &s, &t, &headers).await?;
+    Ok((super::toast(&msg), Html(html)))
 }

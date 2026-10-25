@@ -11,6 +11,8 @@ mod kpd;
 mod mailer;
 mod hub3;
 mod pdf;
+mod printer_cert;
+mod sihterica;
 mod pdf417;
 mod pdf417_tables;
 
@@ -145,6 +147,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/web-narudzbe", get(handlers::web_orders::list))
         .route("/web-narudzbe/{id}/pickup", post(handlers::web_orders::pickup))
         .route("/web-narudzbe/{id}/cancel", post(handlers::web_orders::cancel))
+        .route("/web-narudzbe/{id}/invoice", post(handlers::web_orders::issue))
         .route("/web-narudzbe/{id}/slip", get(handlers::print_queue::order_slip_page))
         .route("/web-narudzbe/{id}/escpos", get(handlers::print_queue::order_escpos))
         .route("/web-narudzbe/{id}/print", post(handlers::print_queue::order_print))
@@ -181,6 +184,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/reports/napojnice.csv", get(handlers::reports::napojnice_csv))
         .route("/reports/mjesecni.pdf", get(handlers::reports::mjesecni_pdf))
         .route("/reports/mjesecni.zip", get(handlers::reports::mjesecni_zip))
+        .route("/reports/paket.zip", get(handlers::paket::paket_zip))
         // Cash register
         .route("/register", get(handlers::register::state))
         .route("/register/movement", post(handlers::register::add_movement))
@@ -205,6 +209,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/printer/ping", post(handlers::printer::ping))
         .route("/printer/log", post(handlers::printer::log_event))
         .route("/printer/cert/{name}", get(handlers::printer::cert_file))
+        .route("/printer/cert/mark", post(handlers::printer::cert_mark))
         // Print queue: remote slips (web shop pickups) pulled by the salon tablet
         .route("/printer/queue", get(handlers::print_queue::poll))
         .route("/printer/queue/{id}/claim", post(handlers::print_queue::claim_job))

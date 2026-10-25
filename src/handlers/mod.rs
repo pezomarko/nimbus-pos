@@ -10,6 +10,7 @@ pub mod einbox;
 pub mod inventory;
 pub mod invoices;
 pub mod orders;
+pub mod paket;
 pub mod pos;
 pub mod pricelists;
 pub mod print;

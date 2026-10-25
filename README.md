@@ -793,4 +793,4 @@ the registration form. Its vouchers were moved to the replacement card.
 
 ## Cjenik 25.10.2026 — flat šišanje/fen stavke
 
-`deploy/sql/2026-10-25_sisanje_flat_items.sql` dodaje uz postojeće stavke po duljini (koje ostaju radi kompatibilnosti) četiri fiksne: ŽENSKO ŠIŠANJE - na suho 20 €, ŽENSKO ŠIŠANJE - bez frizure 30 €, ŠIŠANJE I FEN FRIZURA - sve duljine 40 €, FEN FRIZURA - sve duljine 20 € (iste obitelji 6/14/7, cjenik 1, uredi kao stavka 322). Primijenjeno na TEST 25.10.2026; prod čeka Pezu. Rollback: `_rollback.sql` (soft delete).
+`deploy/sql/2026-10-25_sisanje_flat_items.sql` dodaje uz postojeće stavke po duljini (koje ostaju radi kompatibilnosti) četiri fiksne: ŽENSKO ŠIŠANJE - na suho 20 €, ŽENSKO ŠIŠANJE - bez frizure 30 €, ŠIŠANJE I FEN FRIZURA - sve duljine 40 €, FEN FRIZURA - sve duljine 20 € (iste obitelji 6/14/7, cjenik 1, uredi kao stavka 322). Primijenjeno na TEST 25.10.2026 i na PROD 25.10.2026 08:25 (prod id 1219–1222, cjenici 1/3/4 + webshop NULL, uredi 1/3/4/9/10; Dubrovnik ne, jer stavka 322 nije na cjeniku 5). Rollback: `_rollback.sql` (soft delete).

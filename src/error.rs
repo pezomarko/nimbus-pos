@@ -24,6 +24,12 @@ pub enum AppError {
     Other(#[from] anyhow_like::Error),
 }
 
+impl From<std::io::Error> for AppError {
+    fn from(e: std::io::Error) -> Self {
+        AppError::Bad(format!("datoteka: {e}"))
+    }
+}
+
 /// Minimal stand-in so `?` works on miscellaneous error types.
 pub mod anyhow_like {
     #[derive(Debug)]

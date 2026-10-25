@@ -13,7 +13,7 @@ esac
 test -x target-deploy/release/nimbus-pos || { echo "no release build in target-deploy/"; exit 1; }
 rsync -az target-deploy/release/nimbus-pos target-deploy/release/migrate_legacy "$HOST:$DIR/"
 rsync -az --delete static "$HOST:$DIR/"
-# Printer certificate bundle (deploy/printer-cert/make_printer_cert.sh) → served from /printer/cert/*
-test -d printer-cert && rsync -az printer-cert "$HOST:$DIR/"
+# Printer certificates are issued by the server itself (src/printer_cert.rs) from
+# the CA in $DIR/printer-cert/ (ca.key + ca.pem + password.txt, copied once by hand).
 ssh -o BatchMode=yes "$HOST" "$RESTART; sleep 4; systemctl is-active nimbus-pos"
 echo "deployed to $1"

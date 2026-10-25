@@ -173,12 +173,22 @@ pub struct NewOrderCustomer {
     user_uuid: Option<String>,
 }
 
+/// R1: the buyer wants the receipt on a business.
+#[derive(Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct NewOrderCompany {
+    name: Option<String>,
+    oib: Option<String>,
+    address: Option<String>,
+}
+
 #[derive(Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
 pub struct NewOrder {
     order_ref: String,
     office_id: i64,
     customer: NewOrderCustomer,
+    company: Option<NewOrderCompany>,
     items: Vec<NewOrderLine>,
     total: Option<f64>,
     currency: Option<String>,
@@ -240,11 +250,40 @@ async fn ensure_customer(pool: &PgPool, brand: i64, c: &NewOrderCustomer) -> Api
     Ok(Some(id))
 }
 
-fn order_json(id: i64, order_ref: &str, status: &str, transfer_needed: bool) -> Value {
-    json!({ "id": id, "orderRef": order_ref, "status": status, "transferNeeded": transfer_needed })
+/// Order JSON for the site, with the fiscal receipt issued at payment
+/// (`invoice` = {id, number, jir} or null + `invoiceError`).
+async fn order_json(state: &AppState, id: i64, order_ref: &str, status: &str, transfer_needed: bool) -> ApiResult<Value> {
+    let inv: Option<(Option<i64>, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT w.invoice_id, i.display_number, i.jir, w.invoice_error
+         FROM web_orders w LEFT JOIN invoices i ON i.id = w.invoice_id WHERE w.id = $1",
+    )
+    .bind(id)
+    .fetch_optional(&state.pool)
+    .await?;
+    let (invoice_id, number, jir, error) = inv.unwrap_or_default();
+    let invoice = invoice_id.map(|iid| json!({ "id": iid, "number": number, "jir": jir }));
+    Ok(json!({
+        "id": id,
+        "orderRef": order_ref,
+        "status": status,
+        "transferNeeded": transfer_needed,
+        "invoice": invoice,
+        "invoiceError": error,
+    }))
+}
+
+/// Issue the receipt of a registered order; the failure is stored on the
+/// order (retry button on Web narudžbe) and reported in the JSON, never fatal.
+async fn try_issue(state: &AppState, brand: i64, id: i64, order_ref: &str) {
+    if let Err(e) = super::web_orders::issue_invoice(state, brand, id).await {
+        tracing::error!(order = %order_ref, id, error = %e, "shop api: receipt not issued");
+    }
 }
 
 /// POST /rest/api/shop/orders — a paid pickup order. Idempotent on orderRef.
+/// The fiscal receipt is issued right here (card payment = cash-like, the
+/// receipt is due at payment); a repeat call for an order whose receipt
+/// failed tries again.
 pub async fn create_order(
     State(state): State<AppState>,
     _k: ApiKey,
@@ -256,12 +295,15 @@ pub async fn create_order(
     if order_ref.is_empty() {
         return Err(ApiError::bad("orderRef is required"));
     }
-    if let Some((id, status, tn)) = sqlx::query_as::<_, (i64, String, bool)>("SELECT id, status, transfer_needed FROM web_orders WHERE order_ref = $1")
+    if let Some((id, status, tn, inv)) = sqlx::query_as::<_, (i64, String, bool, Option<i64>)>("SELECT id, status, transfer_needed, invoice_id FROM web_orders WHERE order_ref = $1")
         .bind(&order_ref)
         .fetch_optional(&state.pool)
         .await?
     {
-        return Ok((StatusCode::OK, Json(order_json(id, &order_ref, &status, tn))));
+        if status == "paid" && inv.is_none() {
+            try_issue(&state, brand, id, &order_ref).await;
+        }
+        return Ok((StatusCode::OK, Json(order_json(&state, id, &order_ref, &status, tn).await?)));
     }
     let office: Option<(String,)> = sqlx::query_as(
         "SELECT o.name FROM offices o JOIN companies c ON c.id = o.company_id
@@ -330,10 +372,12 @@ pub async fn create_order(
         items.push(json!({ "productId": l.product_id, "name": name, "qty": l.qty, "unitPrice": num(unit), "atOffice": at_office }));
     }
     let total = o.total.and_then(Decimal::from_f64_retain).unwrap_or(total);
+    let company = o.company.unwrap_or_default();
     let (id,): (i64,) = sqlx::query_as(
         "INSERT INTO web_orders (brand_id, order_ref, office_id, customer_id, customer_name, customer_email, customer_phone,
-                                 note, lang, total, currency, payment_ref, transfer_needed, items)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id",
+                                 note, lang, total, currency, payment_ref, transfer_needed, items,
+                                 company_name, company_oib, company_address)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id",
     )
     .bind(brand)
     .bind(&order_ref)
@@ -349,16 +393,21 @@ pub async fn create_order(
     .bind(ne(&o.payment_ref).unwrap_or(""))
     .bind(transfer_needed)
     .bind(Value::Array(items))
+    .bind(ne(&company.name).unwrap_or(""))
+    .bind(ne(&company.oib).unwrap_or(""))
+    .bind(ne(&company.address).unwrap_or(""))
     .fetch_one(&mut *tx)
     .await?;
     tx.commit().await?;
     tracing::info!(order = %order_ref, id, office = o.office_id, transfer_needed, "shop api: web order registered");
+    // The fiscal receipt, now — the card was charged.
+    try_issue(&state, brand, id, &order_ref).await;
     // Reservation slip for the pickup salon — printed by the salon tablet on its next poll.
     let label = format!("Web narudžba {order_ref} — {}", ne(&o.customer.name).unwrap_or("kupac"));
     if let Err(e) = super::print_queue::enqueue(&state.pool, o.office_id, super::print_queue::KIND_ORDER, id, &label).await {
         tracing::warn!(order = %order_ref, error = %e, "shop api: could not queue the pickup slip");
     }
-    Ok((StatusCode::CREATED, Json(order_json(id, &order_ref, "paid", transfer_needed))))
+    Ok((StatusCode::CREATED, Json(order_json(&state, id, &order_ref, "paid", transfer_needed).await?)))
 }
 
 /// POST /rest/api/shop/orders/{ref}/cancel — releases the reservation.
@@ -370,13 +419,17 @@ pub async fn cancel_order(State(state): State<AppState>, _k: ApiKey, Path(order_
     else {
         return Err(ApiError::not_found("Order not found"));
     };
+    let mut storno = Value::Null;
     if status == "paid" {
-        super::web_orders::cancel_inner(&state.pool, id).await.map_err(app_err)?;
+        let brand = state.config.loyalty_brand_id;
+        if let Some((sid, num)) = super::web_orders::cancel_with_storno(&state, brand, id).await.map_err(app_err)? {
+            storno = json!({ "id": sid, "number": num });
+        }
         if let Err(e) = super::print_queue::on_order_cancelled(&state.pool, office_id, id, order_ref.trim()).await {
             tracing::warn!(order = %order_ref, error = %e, "shop api: could not queue the cancellation slip");
         }
     }
-    Ok(Json(json!({ "id": id, "status": if status == "paid" { "cancelled" } else { status.as_str() } })))
+    Ok(Json(json!({ "id": id, "status": if status == "paid" { "cancelled" } else { status.as_str() }, "storno": storno })))
 }
 
 // ---------------------------------------------------------------- vouchers

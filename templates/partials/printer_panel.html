@@ -104,6 +104,58 @@
   </div>
 
   {% if mode == "epos" %}
+  <div class="card" id="epos-diag-card">
+    <h2>Što napraviti u ovom salonu
+      {% if diag.all_ok %}<span class="badge ok">sve u redu</span>{% else %}<span class="badge warn">{{ diag.open }} otvoreno</span>{% endif %}</h2>
+    <p style="margin:.2rem 0 .8rem"><strong>{{ diag.headline }}</strong></p>
+    <ol class="diag-steps">
+      {% for st in diag.steps %}
+      <li class="{% if st.done %}done{% else %}open{% endif %}">
+        <div class="diag-head"><span class="diag-mark">{% if st.done %}✅{% else %}⬜{% endif %}</span> <strong>{{ st.title }}</strong></div>
+        <div class="muted diag-detail">{{ st.detail }}</div>
+        {% if !st.action.is_empty() %}
+        <form class="diag-actions" hx-post="/printer/cert/mark" hx-target="#printer-panel" hx-swap="outerHTML">
+          <input type="hidden" name="register_id" value="{{ register_id }}">
+          <input type="hidden" name="what" value="{{ st.action }}">
+          {% if st.marked.is_empty() %}
+          <button class="btn secondary sm" type="submit">✔ Označi napravljeno{% if st.action == "printer" %} (v{{ cert_version }}){% endif %}</button>
+          {% else %}
+          <span class="muted">označeno: {{ st.marked }}</span>
+          <button class="btn ghost sm" type="submit" name="undo" value="true" title="Ukloni oznaku (npr. nakon zamjene tableta ili pisača)">poništi</button>
+          {% endif %}
+        </form>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ol>
+    <p class="muted" style="margin:.6rem 0 0">Trenutni certifikat: <strong>v{{ cert_version }}</strong> ({{ cert_issued }}) pokriva {{ cert_ips }}. Poslužitelj ga sam izdaje iznova čim se promijeni IP bilo kojeg ePOS pisača — nova verzija znači da taj pisač treba ponovno uvesti datoteku (korak B).</p>
+  </div>
+
+  {% if !fleet.is_empty() %}
+  <div class="card" id="epos-fleet-card">
+    <h2>Svi ePOS pisači — stanje po salonu</h2>
+    <p class="muted">Isti pregled kao gore, za planiranje obilaska: gdje treba intervencija i što točno.</p>
+    <div class="table-wrap">
+      <table class="data">
+        <thead><tr><th>Salon</th><th>Pisač</th><th>Stanje</th><th>Prvi otvoreni korak</th><th>Zadnji uspjeh</th><th class="num">Odbijanja (30 d)</th><th></th></tr></thead>
+        <tbody>
+          {% for f in fleet %}
+          <tr>
+            <td>{{ f.office }}{% if f.id == register_id %} <span class="badge info">ova</span>{% endif %}</td>
+            <td class="mono">{{ f.host }}</td>
+            <td>{% if f.all_ok %}<span class="badge ok">u redu</span>{% else %}<span class="badge warn">{{ f.open }} otvoreno</span>{% endif %}</td>
+            <td>{{ f.headline }}</td>
+            <td class="mono">{{ f.last_ok }}</td>
+            <td class="num">{% if f.tls_days > 0 %}{{ f.tls_days }} dana{% else %}—{% endif %}</td>
+            <td class="right">{% if f.id != register_id %}<a class="btn secondary sm" href="/printer?register={{ f.id }}">Otvori</a>{% endif %}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+
   <div class="card" id="epos-cert-card">
     <h2>Certifikat pisača (ePOS)</h2>
     <p class="muted">Ispis iz aplikacije ide preko <span class="mono">https://{{ printer_host }}</span>. Pisač tvornički ima <em>samopotpisani</em> certifikat, a preglednik ga pamti kao iznimku <strong>samo 7 dana i samo za taj preglednik</strong> (Chrome, Samsung Internet i instalirana aplikacija svaki za sebe). Zato ispis „sam od sebe" stane svakih tjedan dana.</p>
@@ -134,18 +186,18 @@
     <details class="steps">
       <summary><strong>B · Pisač (Epson TM-T20IV, web sučelje) — uvoz printers.pfx, jednom po pisaču</strong></summary>
       <ol>
-        <li>Na istom tabletu dodirnite <a href="/printer/cert/printers.pfx" hx-boost="false">preuzmi printers.pfx</a>{% if !cert_password.is_empty() %} — lozinka datoteke: <span class="mono">{{ cert_password }}</span>{% else %} (lozinka datoteke nedostaje na poslužitelju — javite Pezi){% endif %}.</li>
+        <li>Na istom tabletu dodirnite <a href="/printer/cert/{{ cert_pfx }}" hx-boost="false">preuzmi {{ cert_pfx }}</a>{% if !cert_password.is_empty() %} — lozinka datoteke: <span class="mono">{{ cert_password }}</span>{% else %} (lozinka datoteke nedostaje na poslužitelju — javite Pezi){% endif %}. U Preuzimanjima koristite <strong>točno tu datoteku</strong> (starije printers-v… su zastarjele).</li>
         <li>Otvorite <a href="https://{{ printer_host }}/" target="_blank" rel="noopener" hx-boost="false">https://{{ printer_host }}/</a> (upozorenje o certifikatu → <em>Napredno → Nastavi</em>; zadnji put). Gore desno <em>Advanced Settings</em> → <em>Administrator Login</em> → lozinka = <strong>serijski broj pisača</strong> (naljepnica na dnu / samotest, npr. X6QF…).</li>
         <li>Kartica <em>Network Security</em> → lijevo <em>SSL/TLS</em> → <em>Certificate</em>. U bloku <em>CA-signed Certificate</em> dodirnite <em>Import</em>.</li>
-        <li><em>File Format</em> = <strong>Certificate with Private Key (PKCS#12)</strong>. <em>Server Certificate</em> → odaberite datoteku <span class="mono">printers.pfx</span> iz Preuzimanja. <em>Password</em> = lozinka gore. <em>OK</em> → „Setup Complete".</li>
+        <li><em>File Format</em> = <strong>Certificate with Private Key (PKCS#12)</strong>. <em>Server Certificate</em> → odaberite datoteku <span class="mono">{{ cert_pfx }}</span> iz Preuzimanja. <em>Password</em> = lozinka gore. <em>OK</em> → „Setup Complete".</li>
         <li>Natrag na <em>SSL/TLS → Certificate</em>: padajući izbornik <em>Server Certificate</em> = <strong>CA-signed Certificate</strong> → <em>Next</em> → potvrdite. Zatim <em>Reboot Network</em> (ili ugasite/upalite pisač). Pričekajte ~30 s.</li>
         <li>Stariji Epson (TM-T20II, TM-T88V — izbornik izgleda drukčije): <em>SSL/TLS → Certificate Import</em> → File Type <em>Password Protected PKCS#12 Certificate</em> → datoteka + lozinka → <em>Import</em> → <em>Reset</em>; nakon restarta <em>SSL/TLS → Certificate List</em> → Server Certificate = <em>CA-Signed Certificate 1</em> → <em>Send</em> → <em>Reset</em>.</li>
-        <li>Provjera: <a href="https://{{ printer_host }}/" target="_blank" rel="noopener" hx-boost="false">https://{{ printer_host }}/</a> otvara se <strong>bez upozorenja</strong> (lokot), a <em>Provjeri certifikat</em> gore javlja „u redu". Testni ispis.</li>
+        <li>Provjera: <a href="https://{{ printer_host }}/" target="_blank" rel="noopener" hx-boost="false">https://{{ printer_host }}/</a> otvara se <strong>bez upozorenja</strong> (lokot), a <em>Provjeri certifikat</em> gore javlja „u redu". Testni ispis. Zatim gore u checklisti <em>Označi napravljeno</em>.</li>
       </ol>
-      <p class="muted" style="margin:.4rem 0 0">Isti <span class="mono">printers.pfx</span> vrijedi za sve naše pisače (u njemu su IP adrese svih salona) do 2036.; <span class="mono">ca.crt</span> do 2046. Novi pisač ili nova IP adresa = Pezo ponovno generira paket (<span class="mono">deploy/printer-cert/make_printer_cert.sh</span>) i ponavlja samo korak B na tom pisaču.</p>
+      <p class="muted" style="margin:.4rem 0 0">Ista datoteka <span class="mono">{{ cert_pfx }}</span> vrijedi za sve naše pisače (sadrži IP adrese svih ePOS blagajni: {{ cert_ips }}) 10 godina; <span class="mono">ca.crt</span> do 2046. Nova IP adresa bilo kojeg pisača = poslužitelj sam izda novu verziju; ponavlja se samo korak B na pisaču kojem se adresa promijenila.</p>
     </details>
     {% else %}
-    <p class="muted" style="margin:0">Paket certifikata (ca.crt + printers.pfx) nije postavljen na ovom poslužitelju — vidi <span class="mono">deploy/printer-cert/make_printer_cert.sh</span>.</p>
+    <p class="muted" style="margin:0">Poslužitelj nije uspio izdati certifikat (mapa <span class="mono">printer-cert</span> nije zapisiva ili nema <span class="mono">openssl</span>) — vidi dnevnik aplikacije.</p>
     {% endif %}
   </div>
 

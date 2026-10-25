@@ -371,7 +371,7 @@ pub async fn overview(
 
 // ---------- accountant exports (CSV, ; separator, HR decimal comma) ----------
 
-fn csv_response(filename: &str, body: String) -> Response {
+pub(crate) fn csv_response(filename: &str, body: String) -> Response {
     use axum::http::header;
     // UTF-8 BOM so Excel opens Croatian diacritics correctly.
     let mut bytes = vec![0xef, 0xbb, 0xbf];
@@ -386,7 +386,7 @@ fn csv_response(filename: &str, body: String) -> Response {
         .into_response()
 }
 
-fn csv_field(v: &str) -> String {
+pub(crate) fn csv_field(v: &str) -> String {
     if v.contains(';') || v.contains('"') || v.contains('\n') {
         format!("\"{}\"", v.replace('"', "\"\""))
     } else {
@@ -394,7 +394,7 @@ fn csv_field(v: &str) -> String {
     }
 }
 
-fn csv_num(v: Decimal) -> String {
+pub(crate) fn csv_num(v: Decimal) -> String {
     format!("{:.2}", round2(v)).replace('.', ",")
 }
 
@@ -415,23 +415,64 @@ pub async fn ira_csv(
     let today = chrono::Utc::now().with_timezone(&Zagreb).date_naive();
     let from = q.from.filter(|v| !v.is_empty()).unwrap_or_else(|| today.with_day0(0).unwrap_or(today).to_string());
     let to = q.to.filter(|v| !v.is_empty()).unwrap_or_else(|| today.to_string());
+    let out = ira_csv_body(&state.pool, s.brand_id, &from, &to, 0, None).await?;
+    Ok(csv_response(&format!("IRA_{from}_{to}.csv"), out))
+}
 
-    let heads: Vec<(i64, String, chrono::DateTime<chrono::Utc>, String, Option<String>, Option<String>, String, Decimal, Option<String>, Option<String>, bool, bool, Option<chrono::NaiveDate>, bool, Decimal)> =
-        sqlx::query_as(
-            "SELECT i.id, i.display_number, i.issued_at, cx.name, c.name, c.oib,
-                    i.payment_method::text, i.total, i.jir, i.zki,
-                    (i.reversal_of IS NOT NULL), i.is_b2b, i.paid_at, cx.vat_liable, i.voucher_amount
-             FROM invoices i
-             JOIN companies cx ON cx.id = i.company_id
-             LEFT JOIN customers c ON c.id = i.customer_id
-             WHERE cx.brand_id = $1 AND i.issued_at >= $2::date AND i.issued_at < ($3::date + 1)
-             ORDER BY cx.id, i.id",
-        )
-        .bind(s.brand_id)
-        .bind(&from)
-        .bind(&to)
-        .fetch_all(&state.pool)
-        .await?;
+#[derive(sqlx::FromRow)]
+struct IraHead {
+    id: i64,
+    display_number: String,
+    issued_at: chrono::DateTime<chrono::Utc>,
+    company: String,
+    customer: Option<String>,
+    customer_oib: Option<String>,
+    payment_method: String,
+    total: Decimal,
+    jir: Option<String>,
+    zki: Option<String>,
+    storno: bool,
+    is_b2b: bool,
+    paid_at: Option<chrono::NaiveDate>,
+    vat_liable: bool,
+    voucher_amount: Decimal,
+    office: String,
+    eracun: bool,
+    einvoice_status: Option<String>,
+}
+
+/// I-RA rows as CSV. `from`/`to` are inclusive ISO dates, `company` 0 = all
+/// companies of the brand, `eracun` = only invoices handed to the eRačun
+/// channel (Some(true)) / only the rest (Some(false)) / everything (None).
+pub(crate) async fn ira_csv_body(
+    pool: &sqlx::PgPool,
+    brand_id: i64,
+    from: &str,
+    to: &str,
+    company: i64,
+    eracun: Option<bool>,
+) -> AppResult<String> {
+    let heads: Vec<IraHead> = sqlx::query_as(
+        "SELECT i.id, i.display_number, i.issued_at, cx.name AS company, c.name AS customer, c.oib AS customer_oib,
+                i.payment_method::text AS payment_method, i.total, i.jir, i.zki,
+                (i.reversal_of IS NOT NULL) AS storno, i.is_b2b, i.paid_at, cx.vat_liable, i.voucher_amount,
+                o.name AS office, (i.einvoice_id IS NOT NULL) AS eracun, i.einvoice_status
+         FROM invoices i
+         JOIN companies cx ON cx.id = i.company_id
+         JOIN offices o ON o.id = i.office_id
+         LEFT JOIN customers c ON c.id = i.customer_id
+         WHERE cx.brand_id = $1 AND i.issued_at >= $2::date AND i.issued_at < ($3::date + 1)
+           AND ($4 = 0 OR cx.id = $4)
+           AND ($5::bool IS NULL OR (i.einvoice_id IS NOT NULL) = $5)
+         ORDER BY cx.id, i.id",
+    )
+    .bind(brand_id)
+    .bind(from)
+    .bind(to)
+    .bind(company)
+    .bind(eracun)
+    .fetch_all(pool)
+    .await?;
 
     // Per-invoice per-rate gross sums in one pass.
     let vat_rows: Vec<(i64, Decimal, Decimal)> = sqlx::query_as(
@@ -440,12 +481,14 @@ pub async fn ira_csv(
          JOIN invoices i ON i.id = ii.invoice_id
          JOIN companies cx ON cx.id = i.company_id
          WHERE cx.brand_id = $1 AND i.issued_at >= $2::date AND i.issued_at < ($3::date + 1)
+           AND ($4 = 0 OR cx.id = $4)
          GROUP BY ii.invoice_id, ii.vat_rate",
     )
-    .bind(s.brand_id)
-    .bind(&from)
-    .bind(&to)
-    .fetch_all(&state.pool)
+    .bind(brand_id)
+    .bind(from)
+    .bind(to)
+    .bind(company)
+    .fetch_all(pool)
     .await?;
     let mut per_invoice: std::collections::HashMap<i64, Vec<(Decimal, Decimal)>> =
         std::collections::HashMap::new();
@@ -454,18 +497,23 @@ pub async fn ira_csv(
     }
 
     let mut out = String::from(
-        "Tvrtka;Broj računa;Datum;Kupac;OIB kupca;Način plaćanja;Osnovica 25%;PDV 25%;Osnovica 13%;PDV 13%;Osnovica 5%;PDV 5%;Oslobođeno/0%;Ukupno;JIR;ZKI;Storno;B2B (eRačun);Naplaćeno\n",
+        "Tvrtka;Broj računa;Datum;Kupac;OIB kupca;Način plaćanja;Osnovica 25%;PDV 25%;Osnovica 13%;PDV 13%;Osnovica 5%;PDV 5%;Oslobođeno/0%;Ukupno;JIR;ZKI;Storno;B2B (eRačun);Naplaćeno;Poslovnica;eRačun status\n",
     );
-    for (id, num, at, company, cust, cust_oib, pay, total, jir, zki, storno, b2b, paid, vat_liable, voucher_amount) in heads {
-        let rates = per_invoice.remove(&id).unwrap_or_default();
+    let mut sum_total = Decimal::ZERO;
+    let mut sum_bases = [Decimal::ZERO; 3];
+    let mut sum_vats = [Decimal::ZERO; 3];
+    let mut sum_exempt = Decimal::ZERO;
+    let n = heads.len();
+    for h in heads {
+        let rates = per_invoice.remove(&h.id).unwrap_or_default();
         let items_sum: Decimal = rates.iter().map(|(_, g)| *g).sum();
-        let factor = if items_sum.is_zero() { Decimal::ONE } else { total / items_sum };
+        let factor = if items_sum.is_zero() { Decimal::ONE } else { h.total / items_sum };
         let mut bases = [Decimal::ZERO; 3]; // 25, 13, 5
         let mut vats = [Decimal::ZERO; 3];
         let mut exempt = Decimal::ZERO;
         for (rate, gross) in rates {
             let charged = round2(gross * factor);
-            if !vat_liable || rate.is_zero() {
+            if !h.vat_liable || rate.is_zero() {
                 exempt += charged;
                 continue;
             }
@@ -480,21 +528,27 @@ pub async fn ira_csv(
             bases[idx] += base;
             vats[idx] += vat;
         }
-        let method = crate::domain::PaymentMethod::parse(&pay).map(|p| p.label()).unwrap_or("?");
-        let pay_label = if voucher_amount.is_zero() {
+        for i in 0..3 {
+            sum_bases[i] += bases[i];
+            sum_vats[i] += vats[i];
+        }
+        sum_exempt += exempt;
+        sum_total += h.total;
+        let method = crate::domain::PaymentMethod::parse(&h.payment_method).map(|p| p.label()).unwrap_or("?");
+        let pay_label = if h.voucher_amount.is_zero() {
             method.to_string()
-        } else if total - voucher_amount == Decimal::ZERO {
+        } else if h.total - h.voucher_amount == Decimal::ZERO {
             "Ostalo (poklon bon)".to_string()
         } else {
-            format!("Ostalo (poklon bon {} + {method} {})", csv_num(voucher_amount), csv_num(total - voucher_amount))
+            format!("Ostalo (poklon bon {} + {method} {})", csv_num(h.voucher_amount), csv_num(h.total - h.voucher_amount))
         };
         out.push_str(&format!(
-            "{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{}\n",
-            csv_field(&company),
-            csv_field(&num),
-            at.with_timezone(&Zagreb).format("%d.%m.%Y %H:%M"),
-            csv_field(&cust.unwrap_or_default()),
-            cust_oib.unwrap_or_default().trim(),
+            "{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{};{}\n",
+            csv_field(&h.company),
+            csv_field(&h.display_number),
+            h.issued_at.with_timezone(&Zagreb).format("%d.%m.%Y %H:%M"),
+            csv_field(&h.customer.unwrap_or_default()),
+            h.customer_oib.unwrap_or_default().trim(),
             pay_label,
             csv_num(bases[0]),
             csv_num(vats[0]),
@@ -503,15 +557,30 @@ pub async fn ira_csv(
             csv_num(bases[2]),
             csv_num(vats[2]),
             csv_num(exempt),
-            csv_num(total),
-            jir.unwrap_or_default(),
-            zki.unwrap_or_default(),
-            if storno { "DA" } else { "" },
-            if b2b { "DA" } else { "" },
-            paid.map(|d| d.format("%d.%m.%Y").to_string()).unwrap_or_default(),
+            csv_num(h.total),
+            h.jir.unwrap_or_default(),
+            h.zki.unwrap_or_default(),
+            if h.storno { "DA" } else { "" },
+            if h.is_b2b { "DA" } else { "" },
+            h.paid_at.map(|d| d.format("%d.%m.%Y").to_string()).unwrap_or_default(),
+            csv_field(&h.office),
+            if h.eracun { h.einvoice_status.unwrap_or_else(|| "poslan".into()) } else { String::new() },
         ));
     }
-    Ok(csv_response(&format!("IRA_{from}_{to}.csv"), out))
+    if n > 0 {
+        out.push_str(&format!(
+            "UKUPNO ({n} računa);;;;;;{};{};{};{};{};{};{};{};;;;;;;\n",
+            csv_num(sum_bases[0]),
+            csv_num(sum_vats[0]),
+            csv_num(sum_bases[1]),
+            csv_num(sum_vats[1]),
+            csv_num(sum_bases[2]),
+            csv_num(sum_vats[2]),
+            csv_num(sum_exempt),
+            csv_num(sum_total),
+        ));
+    }
+    Ok(out)
 }
 
 #[derive(Deserialize)]
@@ -574,7 +643,7 @@ pub async fn naplata_csv(
 }
 
 /// "YYYY-MM" → [start, end) dates; default = previous month.
-fn month_bounds(month: Option<String>) -> AppResult<(String, chrono::NaiveDate, chrono::NaiveDate)> {
+pub(crate) fn month_bounds(month: Option<String>) -> AppResult<(String, chrono::NaiveDate, chrono::NaiveDate)> {
     let today = chrono::Utc::now().with_timezone(&Zagreb).date_naive();
     let month = month.filter(|v| !v.is_empty()).unwrap_or_else(|| {
         let prev = today.with_day0(0).unwrap_or(today) - chrono::Duration::days(1);
@@ -602,7 +671,19 @@ pub async fn promet_csv(
 ) -> AppResult<Response> {
     s.require(s.role.can_view_reports())?;
     let (month, start, end) = month_bounds(q.month)?;
+    let out = promet_csv_body(&state.pool, s.brand_id, &month, start, end, 0).await?;
+    Ok(csv_response(&format!("promet_{month}.csv"), out))
+}
 
+/// CSV body of the promet report; `company` 0 = every company of the brand.
+pub(crate) async fn promet_csv_body(
+    pool: &sqlx::PgPool,
+    brand_id: i64,
+    month: &str,
+    start: chrono::NaiveDate,
+    end: chrono::NaiveDate,
+    company: i64,
+) -> AppResult<String> {
     // Payment split per office (gross, net of storno).
     let heads: Vec<(i64, String, String, String, bool, Decimal, Decimal, Decimal, Decimal, Decimal, i64, i64, i64)> = sqlx::query_as(
         "SELECT o.id, cx.name, cx.oib, o.name, cx.vat_liable,
@@ -617,14 +698,15 @@ pub async fn promet_csv(
          JOIN companies cx ON cx.id = i.company_id
          JOIN offices o ON o.id = i.office_id
          WHERE cx.brand_id = $1 AND (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date >= $2
-           AND (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date < $3
+           AND (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date < $3 AND ($4 = 0 OR cx.id = $4)
          GROUP BY o.id, cx.id, cx.name, cx.oib, o.name, cx.vat_liable
          ORDER BY cx.id, o.name",
     )
-    .bind(s.brand_id)
+    .bind(brand_id)
     .bind(start)
     .bind(end)
-    .fetch_all(&state.pool)
+    .bind(company)
+    .fetch_all(pool)
     .await?;
 
     // VAT breakdown per office: item lines scaled to each invoice's charged total.
@@ -636,13 +718,14 @@ pub async fn promet_csv(
          JOIN companies cx ON cx.id = i.company_id
          JOIN (SELECT invoice_id, SUM(line_total) AS total_lines FROM invoice_items GROUP BY invoice_id) sub ON sub.invoice_id = i.id
          WHERE cx.brand_id = $1 AND (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date >= $2
-           AND (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date < $3
+           AND (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date < $3 AND ($4 = 0 OR cx.id = $4)
          GROUP BY i.office_id, ii.vat_rate",
     )
-    .bind(s.brand_id)
+    .bind(brand_id)
     .bind(start)
     .bind(end)
-    .fetch_all(&state.pool)
+    .bind(company)
+    .fetch_all(pool)
     .await?;
     let mut per_office: std::collections::HashMap<i64, Vec<(Decimal, Decimal)>> = std::collections::HashMap::new();
     for (oid, rate, gross) in vat_rows {
@@ -690,7 +773,7 @@ pub async fn promet_csv(
             b2b,
         ));
     }
-    Ok(csv_response(&format!("promet_{month}.csv"), out))
+    Ok(out)
 }
 
 /// Napojnice u mjesecu po djelatniku i poslovnici (izvan prometa; podloga za
@@ -702,6 +785,22 @@ pub async fn napojnice_csv(
 ) -> AppResult<Response> {
     s.require(s.role.can_view_reports())?;
     let (month, start, end) = month_bounds(q.month)?;
+    let out = napojnice_csv_body(&state.pool, s.brand_id, &month, start, end, 0, None).await?;
+    Ok(csv_response(&format!("napojnice_{month}.csv"), out))
+}
+
+/// CSV body of the tips report; `company` 0 = all. `employer_of` (lower-cased
+/// worker name → legal employer from the booking contracts) adds a trailing
+/// "Poslodavac (ugovor)" column when given.
+pub(crate) async fn napojnice_csv_body(
+    pool: &sqlx::PgPool,
+    brand_id: i64,
+    month: &str,
+    start: chrono::NaiveDate,
+    end: chrono::NaiveDate,
+    company: i64,
+    employer_of: Option<&std::collections::HashMap<String, String>>,
+) -> AppResult<String> {
     let rows: Vec<(String, String, String, String, Option<String>, Decimal, Decimal, Decimal, i64)> = sqlx::query_as(
         "SELECT cx.name, cx.oib, o.name, u.display_name, u.oib,
                 COALESCE(SUM(CASE WHEN COALESCE(i.tip_method, i.payment_method) = 'cash' THEN i.tip_amount ELSE 0 END), 0),
@@ -713,19 +812,29 @@ pub async fn napojnice_csv(
          JOIN users u ON u.id = i.user_id
          WHERE cx.brand_id = $1 AND i.tip_amount <> 0
            AND (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date >= $2
-           AND (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date < $3
+           AND (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date < $3 AND ($4 = 0 OR cx.id = $4)
          GROUP BY cx.id, cx.name, cx.oib, o.name, u.display_name, u.oib
          ORDER BY cx.id, o.name, 8 DESC",
     )
-    .bind(s.brand_id)
+    .bind(brand_id)
     .bind(start)
     .bind(end)
-    .fetch_all(&state.pool)
+    .bind(company)
+    .fetch_all(pool)
     .await?;
-    let mut out = String::from("Mjesec;Tvrtka;OIB tvrtke;Poslovnica;Djelatnik;OIB djelatnika;Napojnice gotovina;Napojnice kartica;Napojnice ukupno;Broj računa s napojnicom\n");
+    let mut out = String::from("Mjesec;Tvrtka;OIB tvrtke;Poslovnica;Djelatnik;OIB djelatnika;Napojnice gotovina;Napojnice kartica;Napojnice ukupno;Broj računa s napojnicom");
+    if employer_of.is_some() {
+        out.push_str(";Poslodavac (ugovor)");
+    }
+    out.push('\n');
+    let (mut sum_cash, mut sum_card, mut sum_total, mut sum_n) = (Decimal::ZERO, Decimal::ZERO, Decimal::ZERO, 0i64);
     for (company, coib, office, name, oib, cash, card, total, n) in rows {
+        sum_cash += cash;
+        sum_card += card;
+        sum_total += total;
+        sum_n += n;
         out.push_str(&format!(
-            "{};{};{};{};{};{};{};{};{};{}\n",
+            "{};{};{};{};{};{};{};{};{};{}",
             month,
             csv_field(&company),
             coib.trim(),
@@ -737,52 +846,101 @@ pub async fn napojnice_csv(
             csv_num(total),
             n,
         ));
+        if let Some(map) = employer_of {
+            let employer = map.get(&name.trim().to_lowercase()).cloned().unwrap_or_default();
+            out.push_str(&format!(";{}", csv_field(&employer)));
+        }
+        out.push('\n');
     }
-    Ok(csv_response(&format!("napojnice_{month}.csv"), out))
+    if sum_n > 0 {
+        out.push_str(&format!(
+            "{};UKUPNO;;;;;{};{};{};{}{}\n",
+            month,
+            csv_num(sum_cash),
+            csv_num(sum_card),
+            csv_num(sum_total),
+            sum_n,
+            if employer_of.is_some() { ";" } else { "" },
+        ));
+    }
+    Ok(out)
 }
 
 // ---------- monthly accountant PDF (one section per company) ----------
 
-struct MonthOffice {
-    name: String,
-    cash: Decimal,
-    card: Decimal,
-    transfer: Decimal,
-    other: Decimal,
-    total: Decimal,
-    n: i64,
-    storno: i64,
+pub(crate) struct MonthOffice {
+    pub name: String,
+    pub cash: Decimal,
+    pub card: Decimal,
+    pub transfer: Decimal,
+    pub other: Decimal,
+    pub total: Decimal,
+    pub n: i64,
+    pub storno: i64,
     /// (base, vat) for 25 / 13 / 5 % and the exempt/0 % gross.
-    bases: [Decimal; 3],
-    vats: [Decimal; 3],
-    exempt: Decimal,
+    pub bases: [Decimal; 3],
+    pub vats: [Decimal; 3],
+    pub exempt: Decimal,
+    /// Turnover by kind (receipt lines scaled to the charged total; deposit
+    /// legs separate): services, products, deposits net.
+    pub services: Decimal,
+    pub products: Decimal,
+    pub deposits: Decimal,
+    /// Part of the receipts paid with gift vouchers.
+    pub voucher_paid: Decimal,
+    /// Tips (outside the turnover).
+    pub tips: Decimal,
+    /// Gift vouchers sold at this office in the month (liability, not turnover).
+    pub vouchers_sold_n: i64,
+    pub vouchers_sold: Decimal,
 }
 
-struct MonthTip {
-    office: String,
-    name: String,
-    oib: String,
-    cash: Decimal,
-    card: Decimal,
-    total: Decimal,
-    n: i64,
+pub(crate) struct MonthTip {
+    pub office: String,
+    pub name: String,
+    pub oib: String,
+    pub cash: Decimal,
+    pub card: Decimal,
+    pub total: Decimal,
+    pub n: i64,
 }
 
-struct MonthCompany {
-    id: i64,
-    name: String,
-    oib: String,
-    address: String,
-    city: String,
-    vat_liable: bool,
-    offices: Vec<MonthOffice>,
-    tips: Vec<MonthTip>,
+pub(crate) struct MonthCompany {
+    pub id: i64,
+    pub name: String,
+    pub oib: String,
+    pub address: String,
+    pub city: String,
+    pub vat_liable: bool,
+    pub offices: Vec<MonthOffice>,
+    pub tips: Vec<MonthTip>,
+    /// Gift vouchers sold online / by transfer (no selling office).
+    pub online_vouchers_n: i64,
+    pub online_vouchers: Decimal,
+    /// Web shop (Stripe) orders of the month — only on the brand's online
+    /// company: (orders, amount) net of cancelled ones.
+    pub web_orders: Option<(i64, Decimal)>,
+}
+
+impl MonthCompany {
+    pub fn total(&self) -> Decimal {
+        self.offices.iter().map(|o| o.total).sum()
+    }
+    pub fn receipts(&self) -> i64 {
+        self.offices.iter().map(|o| o.n).sum()
+    }
+    pub fn tips_total(&self) -> Decimal {
+        self.tips.iter().map(|t| t.total).sum()
+    }
+    pub fn vouchers_sold(&self) -> Decimal {
+        self.offices.iter().map(|o| o.vouchers_sold).sum::<Decimal>() + self.online_vouchers
+    }
 }
 
 /// Every company of the brand that is active (has an active office) or had
 /// receipts in the month, with its per-office turnover/VAT and per-operator
 /// tips. Storno receipts carry negative amounts, so everything nets.
-async fn load_month(pool: &sqlx::PgPool, brand_id: i64, start: chrono::NaiveDate, end: chrono::NaiveDate) -> AppResult<Vec<MonthCompany>> {
+pub(crate) async fn load_month(pool: &sqlx::PgPool, brand_id: i64, start: chrono::NaiveDate, end: chrono::NaiveDate) -> AppResult<Vec<MonthCompany>> {
     let companies: Vec<(i64, String, String, String, String, bool)> = sqlx::query_as(
         "SELECT c.id, c.name, c.oib, c.address, c.city, c.vat_liable FROM companies c
          WHERE c.brand_id = $1 AND (
@@ -798,7 +956,7 @@ async fn load_month(pool: &sqlx::PgPool, brand_id: i64, start: chrono::NaiveDate
     .fetch_all(pool)
     .await?;
 
-    let heads: Vec<(i64, i64, String, bool, Decimal, Decimal, Decimal, Decimal, Decimal, i64, i64)> = sqlx::query_as(
+    let heads: Vec<(i64, i64, String, bool, Decimal, Decimal, Decimal, Decimal, Decimal, i64, i64, Decimal, Decimal)> = sqlx::query_as(
         "SELECT cx.id, o.id, o.name, cx.vat_liable,
                 COALESCE(SUM(CASE WHEN i.payment_method = 'cash' THEN i.total - i.voucher_amount ELSE 0 END), 0),
                 COALESCE(SUM(CASE WHEN i.payment_method = 'card' THEN i.total - i.voucher_amount ELSE 0 END), 0),
@@ -806,7 +964,8 @@ async fn load_month(pool: &sqlx::PgPool, brand_id: i64, start: chrono::NaiveDate
                 COALESCE(SUM(CASE WHEN i.payment_method IN ('cheque', 'other') THEN i.total - i.voucher_amount ELSE 0 END)
                        + SUM(i.voucher_amount), 0),
                 COALESCE(SUM(i.total), 0),
-                COUNT(*), COUNT(*) FILTER (WHERE i.reversal_of IS NOT NULL)
+                COUNT(*), COUNT(*) FILTER (WHERE i.reversal_of IS NOT NULL),
+                COALESCE(SUM(i.voucher_amount), 0), COALESCE(SUM(i.tip_amount), 0)
          FROM invoices i
          JOIN companies cx ON cx.id = i.company_id
          JOIN offices o ON o.id = i.office_id
@@ -840,6 +999,62 @@ async fn load_month(pool: &sqlx::PgPool, brand_id: i64, start: chrono::NaiveDate
     for (oid, rate, gross) in vat_rows {
         per_office.entry(oid).or_default().push((rate, gross));
     }
+    // Services / products / deposit legs per office (lines scaled to the charged total).
+    let kind_rows: Vec<(i64, Option<Decimal>, Option<Decimal>, Option<Decimal>)> = sqlx::query_as(
+        "SELECT i.office_id,
+                SUM(CASE WHEN ii.deposit_id IS NULL AND COALESCE(p.is_service, true) THEN ii.line_total * i.total / NULLIF(sub.total_lines, 0) END),
+                SUM(CASE WHEN ii.deposit_id IS NULL AND NOT COALESCE(p.is_service, true) THEN ii.line_total * i.total / NULLIF(sub.total_lines, 0) END),
+                SUM(CASE WHEN ii.deposit_id IS NOT NULL THEN ii.line_total * i.total / NULLIF(sub.total_lines, 0) END)
+         FROM invoice_items ii
+         JOIN invoices i ON i.id = ii.invoice_id
+         JOIN companies cx ON cx.id = i.company_id
+         JOIN (SELECT invoice_id, SUM(line_total) AS total_lines FROM invoice_items GROUP BY invoice_id) sub ON sub.invoice_id = i.id
+         LEFT JOIN products p ON p.id = ii.product_id
+         WHERE cx.brand_id = $1 AND (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date >= $2
+           AND (i.issued_at AT TIME ZONE 'Europe/Zagreb')::date < $3
+         GROUP BY i.office_id",
+    )
+    .bind(brand_id)
+    .bind(start)
+    .bind(end)
+    .fetch_all(pool)
+    .await?;
+    let mut kinds: std::collections::HashMap<i64, (Decimal, Decimal, Decimal)> = std::collections::HashMap::new();
+    for (oid, svc, prod, dep) in kind_rows {
+        kinds.insert(oid, (round2(svc.unwrap_or_default()), round2(prod.unwrap_or_default()), round2(dep.unwrap_or_default())));
+    }
+    // Gift vouchers sold in the month per issuer × selling office (NULL = online/transfer).
+    let sold_rows: Vec<(i64, Option<i64>, i64, Option<Decimal>)> = sqlx::query_as(
+        "SELECT v.issuer_company_id, v.sold_office_id, COUNT(*), SUM(t.amount)
+         FROM voucher_transactions t JOIN vouchers v ON v.id = t.voucher_id
+         WHERE v.brand_id = $1 AND t.kind = 'sale'
+           AND (t.created_at AT TIME ZONE 'Europe/Zagreb')::date >= $2
+           AND (t.created_at AT TIME ZONE 'Europe/Zagreb')::date < $3
+         GROUP BY 1, 2",
+    )
+    .bind(brand_id)
+    .bind(start)
+    .bind(end)
+    .fetch_all(pool)
+    .await?;
+    // Web shop orders (Stripe) of the month, net of cancelled ones.
+    let online_company: Option<i64> =
+        sqlx::query_scalar("SELECT voucher_online_issuer_company_id FROM brands WHERE id = $1")
+            .bind(brand_id)
+            .fetch_optional(pool)
+            .await?
+            .flatten();
+    let (web_n, web_sum): (i64, Option<Decimal>) = sqlx::query_as(
+        "SELECT COUNT(*), SUM(total) FROM web_orders
+         WHERE brand_id = $1 AND status <> 'cancelled' AND payment_ref LIKE 'pi_%'
+           AND (created_at AT TIME ZONE 'Europe/Zagreb')::date >= $2
+           AND (created_at AT TIME ZONE 'Europe/Zagreb')::date < $3",
+    )
+    .bind(brand_id)
+    .bind(start)
+    .bind(end)
+    .fetch_one(pool)
+    .await?;
     let tips: Vec<(i64, String, String, Option<String>, Decimal, Decimal, Decimal, i64)> = sqlx::query_as(
         "SELECT cx.id, o.name, u.display_name, u.oib,
                 COALESCE(SUM(CASE WHEN COALESCE(i.tip_method, i.payment_method) = 'cash' THEN i.tip_amount ELSE 0 END), 0),
@@ -861,14 +1076,27 @@ async fn load_month(pool: &sqlx::PgPool, brand_id: i64, start: chrono::NaiveDate
     .fetch_all(pool)
     .await?;
 
+    let online_company = online_company.or_else(|| companies.first().map(|c| c.0));
     let mut out: Vec<MonthCompany> = companies
         .into_iter()
         .map(|(id, name, oib, address, city, vat_liable)| MonthCompany {
             id, name, oib, address, city, vat_liable, offices: vec![], tips: vec![],
+            online_vouchers_n: 0, online_vouchers: Decimal::ZERO,
+            web_orders: (Some(id) == online_company).then_some((web_n, web_sum.unwrap_or_default())),
         })
         .collect();
-    for (cid, oid, oname, vat_liable, cash, card, transfer, other, total, n, storno) in heads {
+    let mut sold_used: std::collections::HashSet<(i64, i64)> = std::collections::HashSet::new();
+    for (cid, oid, oname, vat_liable, cash, card, transfer, other, total, n, storno, voucher_paid, tips_sum) in heads {
         let Some(c) = out.iter_mut().find(|c| c.id == cid) else { continue };
+        let (services, products, deposits) = kinds.remove(&oid).unwrap_or_default();
+        let (vouchers_sold_n, vouchers_sold) = sold_rows
+            .iter()
+            .find(|r| r.0 == cid && r.1 == Some(oid))
+            .map(|r| {
+                sold_used.insert((cid, oid));
+                (r.2, r.3.unwrap_or_default())
+            })
+            .unwrap_or_default();
         let mut bases = [Decimal::ZERO; 3];
         let mut vats = [Decimal::ZERO; 3];
         let mut exempt = Decimal::ZERO;
@@ -883,7 +1111,36 @@ async fn load_month(pool: &sqlx::PgPool, brand_id: i64, start: chrono::NaiveDate
             bases[idx] += base;
             vats[idx] += vat;
         }
-        c.offices.push(MonthOffice { name: oname, cash, card, transfer, other, total, n, storno, bases, vats, exempt });
+        c.offices.push(MonthOffice {
+            name: oname, cash, card, transfer, other, total, n, storno, bases, vats, exempt,
+            services, products, deposits, voucher_paid, tips: tips_sum, vouchers_sold_n, vouchers_sold,
+        });
+    }
+    // Vouchers sold at an office without receipts in the month, or without an office.
+    for (cid, oid, n, sum) in &sold_rows {
+        let Some(c) = out.iter_mut().find(|c| c.id == *cid) else { continue };
+        match oid {
+            None => {
+                c.online_vouchers_n += n;
+                c.online_vouchers += sum.unwrap_or_default();
+            }
+            Some(oid) => {
+                if sold_used.contains(&(*cid, *oid)) {
+                    continue;
+                }
+                let name: String = sqlx::query_scalar("SELECT name FROM offices WHERE id = $1")
+                    .bind(oid)
+                    .fetch_optional(pool)
+                    .await?
+                    .unwrap_or_else(|| format!("Poslovnica {oid}"));
+                c.offices.push(MonthOffice {
+                    name, cash: Decimal::ZERO, card: Decimal::ZERO, transfer: Decimal::ZERO, other: Decimal::ZERO,
+                    total: Decimal::ZERO, n: 0, storno: 0, bases: [Decimal::ZERO; 3], vats: [Decimal::ZERO; 3],
+                    exempt: Decimal::ZERO, services: Decimal::ZERO, products: Decimal::ZERO, deposits: Decimal::ZERO,
+                    voucher_paid: Decimal::ZERO, tips: Decimal::ZERO, vouchers_sold_n: *n, vouchers_sold: sum.unwrap_or_default(),
+                });
+            }
+        }
     }
     for (cid, office, name, oib, cash, card, total, n) in tips {
         if let Some(c) = out.iter_mut().find(|c| c.id == cid) {
@@ -893,12 +1150,102 @@ async fn load_month(pool: &sqlx::PgPool, brand_id: i64, start: chrono::NaiveDate
     Ok(out)
 }
 
-fn month_label(start: chrono::NaiveDate) -> String {
+pub(crate) fn month_label(start: chrono::NaiveDate) -> String {
     const M: [&str; 12] = ["siječanj", "veljača", "ožujak", "travanj", "svibanj", "lipanj", "srpanj", "kolovoz", "rujan", "listopad", "studeni", "prosinac"];
     format!("{} {}.", M[start.month0() as usize], start.year())
 }
 
-fn month_section(c: &MonthCompany, start: chrono::NaiveDate, generated: &str) -> crate::pdf::ReportSection {
+/// Rows of the "Promet po vrsti" table: one per office (+ online vouchers,
+/// + web shop on the online company) — name, services, products, deposits,
+/// receipts total, voucher-paid part, vouchers sold (n, €), tips.
+pub(crate) struct KindRow {
+    pub name: String,
+    pub services: Decimal,
+    pub products: Decimal,
+    pub deposits: Decimal,
+    pub total: Decimal,
+    pub voucher_paid: Decimal,
+    pub vouchers_sold_n: i64,
+    pub vouchers_sold: Decimal,
+    pub tips: Decimal,
+}
+
+pub(crate) fn kind_rows(c: &MonthCompany) -> Vec<KindRow> {
+    let mut rows: Vec<KindRow> = c
+        .offices
+        .iter()
+        .map(|o| KindRow {
+            name: o.name.clone(),
+            services: o.services,
+            products: o.products,
+            deposits: o.deposits,
+            total: o.total,
+            voucher_paid: o.voucher_paid,
+            vouchers_sold_n: o.vouchers_sold_n,
+            vouchers_sold: o.vouchers_sold,
+            tips: o.tips,
+        })
+        .collect();
+    if c.online_vouchers_n > 0 {
+        rows.push(KindRow {
+            name: "Online / virman (poklon bonovi)".into(),
+            services: Decimal::ZERO, products: Decimal::ZERO, deposits: Decimal::ZERO, total: Decimal::ZERO,
+            voucher_paid: Decimal::ZERO, vouchers_sold_n: c.online_vouchers_n, vouchers_sold: c.online_vouchers, tips: Decimal::ZERO,
+        });
+    }
+    if let Some((n, sum)) = c.web_orders {
+        if n > 0 {
+            rows.push(KindRow {
+                name: format!("Web shop studiomarcela.hr (Stripe, {n} narudžbi)"),
+                services: Decimal::ZERO, products: sum, deposits: Decimal::ZERO, total: Decimal::ZERO,
+                voucher_paid: Decimal::ZERO, vouchers_sold_n: 0, vouchers_sold: Decimal::ZERO, tips: Decimal::ZERO,
+            });
+        }
+    }
+    rows
+}
+
+fn kinds_table(c: &MonthCompany) -> crate::pdf::ReportTable {
+    use crate::pdf::{Col, ReportTable};
+    let rows = kind_rows(c);
+    let sum = |f: &dyn Fn(&KindRow) -> Decimal| rows.iter().map(f).sum::<Decimal>();
+    let sold = |r: &KindRow| if r.vouchers_sold_n > 0 { format!("{} ({})", eur(r.vouchers_sold), r.vouchers_sold_n) } else { eur(Decimal::ZERO) };
+    let sold_n: i64 = rows.iter().map(|r| r.vouchers_sold_n).sum();
+    ReportTable {
+        caption: "Promet po vrsti".into(),
+        columns: vec![
+            Col { header: "Poslovnica / kanal", weight: 7, right: false },
+            Col { header: "Usluge", weight: 3, right: true },
+            Col { header: "Proizvodi", weight: 3, right: true },
+            Col { header: "Predujmovi", weight: 3, right: true },
+            Col { header: "Računi ukupno", weight: 3, right: true },
+            Col { header: "Od toga bonom", weight: 3, right: true },
+            Col { header: "Prodano bonova", weight: 4, right: true },
+            Col { header: "Napojnice", weight: 3, right: true },
+        ],
+        rows: rows
+            .iter()
+            .map(|r| vec![
+                r.name.clone(), eur(r.services), eur(r.products), eur(r.deposits), eur(r.total), eur(r.voucher_paid), sold(r), eur(r.tips),
+            ])
+            .collect(),
+        total: vec![
+            "Ukupno".into(),
+            eur(sum(&|r| r.services)), eur(sum(&|r| r.products)), eur(sum(&|r| r.deposits)), eur(sum(&|r| r.total)),
+            eur(sum(&|r| r.voucher_paid)),
+            if sold_n > 0 { format!("{} ({sold_n})", eur(sum(&|r| r.vouchers_sold))) } else { eur(Decimal::ZERO) },
+            eur(sum(&|r| r.tips)),
+        ],
+        empty: "Nema prometa u mjesecu.".into(),
+    }
+}
+
+pub(crate) fn month_section(c: &MonthCompany, start: chrono::NaiveDate, generated: &str) -> crate::pdf::ReportSection {
+    month_section_opts(c, start, generated, true)
+}
+
+/// `with_tips` false = promet + PDV only (the accountant package puts tips in their own PDF).
+pub(crate) fn month_section_opts(c: &MonthCompany, start: chrono::NaiveDate, generated: &str, with_tips: bool) -> crate::pdf::ReportSection {
     use crate::pdf::{Col, ReportTable};
     let sum = |f: &dyn Fn(&MonthOffice) -> Decimal| c.offices.iter().map(f).sum::<Decimal>();
     let n_sum: i64 = c.offices.iter().map(|o| o.n).sum();
@@ -926,6 +1273,8 @@ fn month_section(c: &MonthCompany, start: chrono::NaiveDate, generated: &str) ->
         ],
         empty: "Nema računa u mjesecu.".into(),
     };
+
+    let kinds = kinds_table(c);
 
     let vat = if c.vat_liable {
         ReportTable {
@@ -993,14 +1342,20 @@ fn month_section(c: &MonthCompany, start: chrono::NaiveDate, generated: &str) ->
     issuer.push(if c.vat_liable { "U sustavu PDV-a".into() } else { "Nije u sustavu PDV-a".into() });
     crate::pdf::ReportSection {
         issuer,
-        title: "Mjesečni izvještaj".into(),
+        title: if with_tips { "Mjesečni izvještaj".into() } else { "Promet".into() },
         subtitle: month_label(start),
-        tables: vec![promet, vat, tips],
-        notes: vec![
-            "Iznosi su bruto (s PDV-om), neto od storna; poklon bon = način plaćanja „ostalo“ u fiskalizaciji. Storno računi ulaze s negativnim iznosom.".into(),
-            "Napojnice su fiskalizirane posebno (element Napojnica), nisu dio prometa ni PDV-a; iskazane su po operateru kao podloga za isplatu.".into(),
-            format!("Izvor: Nimbus POS, generirano {generated}."),
-        ],
+        tables: if with_tips { vec![promet, kinds, vat, tips] } else { vec![promet, kinds, vat] },
+        notes: {
+            let mut n = vec![
+                "Iznosi su bruto (s PDV-om), neto od storna; poklon bon = način plaćanja „ostalo“ u fiskalizaciji. Storno računi ulaze s negativnim iznosom.".to_string(),
+                "Promet po vrsti: usluge/proizvodi iz stavki računa (predujmovi = primljeni − odbijeni); prodani poklon bonovi su obveza (prihod tek pri iskorištenju/isteku) i nisu u računima; web shop (Stripe) nema fiskalni račun u POS-u.".to_string(),
+            ];
+            if with_tips {
+                n.push("Napojnice su fiskalizirane posebno (element Napojnica), nisu dio prometa ni PDV-a; iskazane su po operateru kao podloga za isplatu.".to_string());
+            }
+            n.push(format!("Izvor: Nimbus POS, generirano {generated}."));
+            n
+        },
     }
 }
 
@@ -1074,7 +1429,7 @@ pub async fn mjesecni_zip(
 }
 
 /// "Studio Marcela Premium d.o.o." → "Studio-Marcela-Premium-doo" (ASCII file names).
-fn file_slug(name: &str) -> String {
+pub(crate) fn file_slug(name: &str) -> String {
     let mut out = String::new();
     let mut dash = false;
     for ch in name.chars() {

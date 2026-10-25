@@ -917,11 +917,24 @@ pub struct ReportSection {
 
 /// Render a multi-section A4 report (mjesečni izvještaj za knjigovođu).
 pub fn render_report(doc_title: &str, sections: &[ReportSection]) -> AppResult<Vec<u8>> {
+    render_report_sized(doc_title, sections, false)
+}
+
+/// Same report on landscape A4 (wide tables such as šihterice).
+pub fn render_report_landscape(doc_title: &str, sections: &[ReportSection]) -> AppResult<Vec<u8>> {
+    render_report_sized(doc_title, sections, true)
+}
+
+fn render_report_sized(doc_title: &str, sections: &[ReportSection], landscape: bool) -> AppResult<Vec<u8>> {
     let font = genpdf::fonts::from_files("static/fonts", "DocSans", None)
         .map_err(|e| AppError::Bad(format!("PDF fontovi nisu dostupni (static/fonts): {e}")))?;
     let mut pdf = genpdf::Document::new(font);
     pdf.set_minimal_conformance();
-    pdf.set_paper_size(genpdf::PaperSize::A4);
+    if landscape {
+        pdf.set_paper_size(Size::new(297, 210));
+    } else {
+        pdf.set_paper_size(genpdf::PaperSize::A4);
+    }
     pdf.set_title(doc_title);
     let mut decorator = genpdf::SimplePageDecorator::new();
     decorator.set_margins(Margins::trbl(14, 12, 16, 12));
