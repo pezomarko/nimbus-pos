@@ -55,6 +55,8 @@ function nimbusClientInfo() {
     standalone: nimbusIsStandalone(),
     online: navigator.onLine,
     page: location.pathname,
+    host: location.host,                      // pos2.… = own tab/PWA, kasa.… = framed in the booking app
+    framed: (() => { try { return window.top !== window; } catch (e) { return true; } })(),
     sw: !!(navigator.serviceWorker && navigator.serviceWorker.controller),
     lang: navigator.language,
   };
@@ -455,7 +457,7 @@ function nimbusQueueBanner() {
       row.appendChild(e);
     }
     const open = document.createElement('a');
-    open.href = j.open; open.textContent = 'Otvori narudžbu';
+    open.href = j.open; open.textContent = j.kind === 'invoice' ? 'Otvori račun' : 'Otvori narudžbu';
     row.appendChild(open);
     const closeJob = async (how, msg) => {
       await nimbusQueuePost('/printer/queue/' + j.id + '/done', { how });

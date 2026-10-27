@@ -40,6 +40,8 @@ const CLAIM_LOCK_MINUTES: i64 = 2;
 
 pub const KIND_ORDER: &str = "web_order";
 pub const KIND_CANCEL: &str = "web_order_cancel";
+/// A fiscal receipt reprinted remotely on the salon's printer (`ref_id` = invoices.id, 27.10.2026).
+pub const KIND_INVOICE: &str = "invoice";
 
 // ---------- queue maintenance ----------
 
@@ -323,7 +325,7 @@ pub async fn poll(State(state): State<AppState>, s: Session) -> AppResult<Json<V
             "error": j.last_error,
             "escpos": format!("/printer/queue/{}/escpos", j.id),
             "slip": slip_path(&j.kind, j.ref_id),
-            "open": format!("/web-narudzbe?ref={}", j.order_ref),
+            "open": if j.kind == KIND_INVOICE { format!("/invoices/{}", j.ref_id) } else { format!("/web-narudzbe?ref={}", j.order_ref) },
             "service": service,
         }));
     }
@@ -336,12 +338,25 @@ pub async fn poll(State(state): State<AppState>, s: Session) -> AppResult<Json<V
 }
 
 async fn deliver_server(state: &AppState, s: &Session, cfg: &PrinterCfg, j: &Job) -> AppResult<()> {
-    let row = job_slip(state, s.brand_id, &j.kind, j.ref_id).await?;
-    let bytes = escpos::web_order_slip_bytes(&row.slip, cfg);
+    let bytes = job_bytes(state, s, cfg, &j.kind, j.ref_id).await?;
     super::print::deliver(state, cfg, &j.label, bytes).await
 }
 
+/// The printable bytes of a job: a web-order slip, or a receipt for `invoice` jobs.
+async fn job_bytes(state: &AppState, s: &Session, cfg: &PrinterCfg, kind: &str, ref_id: i64) -> AppResult<Vec<u8>> {
+    if kind == KIND_INVOICE {
+        super::print::invoice_in_brand(state, s, ref_id).await?;
+        let receipt = super::invoices::load_receipt(state, ref_id).await?;
+        return Ok(escpos::receipt_bytes(&receipt, cfg));
+    }
+    let row = job_slip(state, s.brand_id, kind, ref_id).await?;
+    Ok(escpos::web_order_slip_bytes(&row.slip, cfg))
+}
+
 fn slip_path(kind: &str, order_id: i64) -> String {
+    if kind == KIND_INVOICE {
+        return format!("/invoices/{order_id}");
+    }
     if kind == KIND_CANCEL {
         format!("/web-narudzbe/{order_id}/slip?otkazano=1")
     } else {
@@ -351,6 +366,9 @@ fn slip_path(kind: &str, order_id: i64) -> String {
 
 /// Signed, session-free slip page for the Android print-service app.
 pub fn service_path(state: &AppState, kind: &str, order_id: i64) -> String {
+    if kind == KIND_INVOICE {
+        return super::print::service_invoice_path(state, order_id);
+    }
     let c = if kind == KIND_CANCEL { 1 } else { 0 };
     format!("/print/weborder/{order_id}/{c}/{}", super::print::sign(&state.config.jwt_secret, &format!("weborder:{order_id}:{c}")))
 }
@@ -384,8 +402,7 @@ pub async fn job_escpos(State(state): State<AppState>, s: Session, Path(id): Pat
     s.require(s.role.can_sell())?;
     let (kind, ref_id, _) = job_for(&state.pool, id, &s).await?;
     let cfg = super::print::load_printer(&state.pool, s.register_id).await?;
-    let row = job_slip(&state, s.brand_id, &kind, ref_id).await?;
-    Ok(super::print::escpos_response(escpos::web_order_slip_bytes(&row.slip, &cfg)))
+    Ok(super::print::escpos_response(job_bytes(&state, &s, &cfg, &kind, ref_id).await?))
 }
 
 #[derive(Deserialize, Default)]
