@@ -42,6 +42,9 @@ pub const KIND_ORDER: &str = "web_order";
 pub const KIND_CANCEL: &str = "web_order_cancel";
 /// A fiscal receipt reprinted remotely on the salon's printer (`ref_id` = invoices.id, 27.10.2026).
 pub const KIND_INVOICE: &str = "invoice";
+/// A free-form slip: `label` holds a JSON `escpos::SimpleDoc` (27.10.2026, e.g. a card-payment
+/// confirmation for a Stripe link sale); the banner shows its title.
+pub const KIND_DOC: &str = "doc";
 
 // ---------- queue maintenance ----------
 
@@ -299,7 +302,7 @@ pub async fn poll(State(state): State<AppState>, s: Session) -> AppResult<Json<V
                 match deliver_server(&state, &s, &cfg, &j).await {
                     Ok(()) => {
                         mark_printed(&state.pool, j.id, s.register_id, None, "server").await?;
-                        printed.push(j.label.clone());
+                        printed.push(job_label(&j));
                         continue;
                     }
                     Err(e) => {
@@ -319,13 +322,13 @@ pub async fn poll(State(state): State<AppState>, s: Session) -> AppResult<Json<V
             "kind": j.kind,
             "ref": j.order_ref,
             "orderId": j.ref_id,
-            "label": j.label,
+            "label": job_label(&j),
             "auto": auto && !server_side,
             "attempts": j.attempts,
             "error": j.last_error,
             "escpos": format!("/printer/queue/{}/escpos", j.id),
             "slip": slip_path(&j.kind, j.ref_id),
-            "open": if j.kind == KIND_INVOICE { format!("/invoices/{}", j.ref_id) } else { format!("/web-narudzbe?ref={}", j.order_ref) },
+            "open": if j.kind == KIND_INVOICE { format!("/invoices/{}", j.ref_id) } else if j.kind == KIND_DOC { "/pos".to_string() } else { format!("/web-narudzbe?ref={}", j.order_ref) },
             "service": service,
         }));
     }
@@ -338,12 +341,16 @@ pub async fn poll(State(state): State<AppState>, s: Session) -> AppResult<Json<V
 }
 
 async fn deliver_server(state: &AppState, s: &Session, cfg: &PrinterCfg, j: &Job) -> AppResult<()> {
-    let bytes = job_bytes(state, s, cfg, &j.kind, j.ref_id).await?;
+    let bytes = job_bytes(state, s, cfg, &j.kind, j.ref_id, &j.label).await?;
     super::print::deliver(state, cfg, &j.label, bytes).await
 }
 
 /// The printable bytes of a job: a web-order slip, or a receipt for `invoice` jobs.
-async fn job_bytes(state: &AppState, s: &Session, cfg: &PrinterCfg, kind: &str, ref_id: i64) -> AppResult<Vec<u8>> {
+async fn job_bytes(state: &AppState, s: &Session, cfg: &PrinterCfg, kind: &str, ref_id: i64, label: &str) -> AppResult<Vec<u8>> {
+    if kind == KIND_DOC {
+        let doc: escpos::SimpleDoc = serde_json::from_str(label).map_err(|e| AppError::Bad(format!("doc job: {e}")))?;
+        return Ok(escpos::simple_doc_bytes(&doc, cfg));
+    }
     if kind == KIND_INVOICE {
         super::print::invoice_in_brand(state, s, ref_id).await?;
         let receipt = super::invoices::load_receipt(state, ref_id).await?;
@@ -353,7 +360,18 @@ async fn job_bytes(state: &AppState, s: &Session, cfg: &PrinterCfg, kind: &str, 
     Ok(escpos::web_order_slip_bytes(&row.slip, cfg))
 }
 
+/// What the Kasa banner calls the job: the slip title for `doc` jobs, the label otherwise.
+fn job_label(j: &Job) -> String {
+    if j.kind == KIND_DOC {
+        return serde_json::from_str::<escpos::SimpleDoc>(&j.label).map(|d| d.title).unwrap_or_else(|_| j.label.clone());
+    }
+    j.label.clone()
+}
+
 fn slip_path(kind: &str, order_id: i64) -> String {
+    if kind == KIND_DOC {
+        return "/pos".to_string();
+    }
     if kind == KIND_INVOICE {
         return format!("/invoices/{order_id}");
     }
@@ -400,9 +418,9 @@ pub async fn claim_job(State(state): State<AppState>, s: Session, Path(id): Path
 /// GET /printer/queue/{id}/escpos — bytes for this register's printer.
 pub async fn job_escpos(State(state): State<AppState>, s: Session, Path(id): Path<i64>) -> AppResult<Response> {
     s.require(s.role.can_sell())?;
-    let (kind, ref_id, _) = job_for(&state.pool, id, &s).await?;
+    let (kind, ref_id, label) = job_for(&state.pool, id, &s).await?;
     let cfg = super::print::load_printer(&state.pool, s.register_id).await?;
-    Ok(super::print::escpos_response(job_bytes(&state, &s, &cfg, &kind, ref_id).await?))
+    Ok(super::print::escpos_response(job_bytes(&state, &s, &cfg, &kind, ref_id, &label).await?))
 }
 
 #[derive(Deserialize, Default)]
