@@ -7,13 +7,13 @@
  * without a working clock+ZKI, so we surface offline state instead.
  */
 // Bump CACHE and the ?v= on the four assets here AND in templates/base.html together.
-const CACHE = 'nimbus-v73';
+const CACHE = 'nimbus-v76';
 const IMG_CACHE = 'nimbus-img-v1';
 const STATIC_ASSETS = [
   '/static/css/app.css?v=73',
   '/static/js/htmx.min.js?v=68',
-  '/static/js/app.js?v=68',
-  '/static/js/print.js?v=68',
+  '/static/js/app.js?v=71',
+  '/static/js/print.js?v=70',
   '/static/icons/icon-192.png',
   '/static/icons/icon-512.png',
   '/offline'

@@ -394,7 +394,7 @@ pub async fn buttons_for_register(state: &AppState, s: &Session) -> AppResult<St
 
 // ---------- endpoints ----------
 
-async fn invoice_in_brand(state: &AppState, s: &Session, id: i64) -> AppResult<()> {
+pub async fn invoice_in_brand(state: &AppState, s: &Session, id: i64) -> AppResult<()> {
     let ok: Option<(i64,)> = sqlx::query_as(
         "SELECT i.id FROM invoices i JOIN companies cx ON cx.id = i.company_id
          WHERE i.id = $1 AND cx.brand_id = $2",

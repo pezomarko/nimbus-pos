@@ -505,6 +505,8 @@ pub fn test_slip_bytes(t: &TestSlip, cfg: &PrinterCfg) -> Vec<u8> {
 /// A thermal rendering of any business document: title + header lines,
 /// key/value meta, item lines and totals. Shared by the stock documents
 /// and the order printout.
+#[derive(serde::Deserialize, Default)]
+#[serde(default)]
 pub struct SimpleDoc {
     pub title: String,               // "OTPREMNICA OTP-3/2026"
     pub header: Vec<String>,         // issuer block, centered
